@@ -417,8 +417,10 @@
   .set-input.target::placeholder { color: var(--text-d); }
   /* A long target weight (9999.99) fits the narrow LB column on 320px phones.
      Only the placeholder shrinks: the input stays 16px (no iOS focus zoom). */
+  .set-input.ph-sm { padding-left: 2px; padding-right: 2px; }
   .set-input.ph-sm::placeholder { font-size: 13px; }
-  .set-input.ph-xs::placeholder { font-size: 11px; }
+  .set-input.ph-xs { padding-left: 1px; padding-right: 1px; }
+  .set-input.ph-xs::placeholder { font-size: 10.5px; letter-spacing: -0.3px; }
   .set-err.hint { color: var(--text-d); }
   .plan-rel { font-family: var(--mono); font-size: 11px; letter-spacing: 0; color: var(--text-d); margin-left: 8px; white-space: nowrap; }
   .btn-ghost.plan-ghost { margin-top: 0; min-height: 44px; color: var(--text-d); border-color: var(--border-h); }

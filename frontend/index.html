@@ -201,10 +201,19 @@
   .ex-del:active { color: var(--danger); }
   /* Swap: a bordered text button, set apart from the × so neither is hit by
      mistake; it only opens the picker (cancel = nothing happens). */
-  .ex-actions { display: flex; align-items: flex-start; gap: 4px; flex-shrink: 0; }
-  .ex-swap { padding: 0 10px; font-size: 10px; letter-spacing: 1px; }
+  .ex-actions { display: flex; align-items: flex-start; gap: 12px; flex-shrink: 0; }
+  .ex-swap { padding: 0 10px; font-size: 11px; letter-spacing: 1px; color: var(--text); border-color: var(--border-h); }
+  /* Target + PR/avg sit under the header row, so at 320px only the name
+     shares the row with swap and ×. */
+  .ex-card:not(.compact) .ex-header { margin-bottom: 4px; }
+  .ex-meta { margin-bottom: 12px; }
+  .ex-meta .ex-target { margin-top: 0; }
+  @media (max-width: 360px) {
+    .ex-swap { width: 44px; padding: 0; }
+    .ex-swap .l { display: none; }   /* ⇄ only; the aria-label still says "swap" */
+  }
   /* Reorder mode: compact cards with ↑ / ↓ (44px each). */
-  .reorder-bar { display: flex; justify-content: space-between; align-items: center; margin: -8px 0 8px; min-height: 44px; }
+  .order-done { min-width: 44px; padding: 0 12px; margin-right: -12px; }
   .ex-card.compact { padding-top: 10px; padding-bottom: 10px; }
   .ex-card.compact .ex-header { margin-bottom: 0; align-items: center; }
   .order-btns { display: flex; gap: 6px; flex-shrink: 0; }
@@ -212,6 +221,7 @@
   .order-btn:disabled { opacity: 0.25; }
   .order-btn:active:not(:disabled) { background: var(--accent-dim); }
   .ex-from { color: var(--accent-t); }
+  .ex-pick-btn.current { opacity: 0.5; }
   /* "already in this workout" — briefly highlight the existing card */
   @keyframes cardflash { 0%,100% { border-color: var(--border); box-shadow: none; } 25%,60% { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); } }
   .ex-flash { animation: cardflash 1.6s ease; }
@@ -855,6 +865,7 @@ async function finishSession() {
       return;
     }
     if (orderSending) await orderSending;   // the new exercise order is part of the workout
+    if (active !== sess) return;            // finished elsewhere meanwhile: already handled
     try {
       await PATCH(`/sessions/${sess.id}/finish`);
     } catch (err) {
@@ -914,11 +925,7 @@ async function offerDiscard(nothingLogged = true) {
   } catch (err) {
     const code = err.body && err.body.code;
     if (err.status === 409 && code === 'already_finished') {
-      alert('This workout was already finished (on another device?) — it is in your history.');
-      setSaves.dropWhere(t => t.sessionId === sess.id);
-      active = null;
-      try { sessions = await GET('/sessions'); } catch (e) { console.error(e); }
-      showView('home');
+      await workoutFinishedElsewhere();
       return;
     }
     if (err.status === 409 && code === 'has_sets') {
@@ -1019,6 +1026,10 @@ function focusExerciseCard(exId) {
 }
 
 async function removeExercise(exId) {
+  const ex = active && active.exercises.find(e => e.id === exId);
+  if (!ex) return;
+  const saved = ex.sets.filter(st => st.savedAt).length;
+  if (saved && !confirm(`Remove ${ex.name} and its ${plural(saved, 'saved set')}?`)) return;
   await DELETE(`/sessions/${active.id}/exercises/${exId}`);
   const gone = active.exercises.find(e => e.id === exId);
   (gone ? gone.sets : []).forEach(st => setSaves.drop(st.id));
@@ -1041,7 +1052,7 @@ function startSwap(exId) {
 async function swapExercise(name) {
   if (!active || swapBusy) return;
   name = String(name || '').trim();
-  const from = active.exercises.find(e => e.id === swapFromId);
+  let from = active.exercises.find(e => e.id === swapFromId);
   if (!from) { closeOverlay(); return; }
   if (sameName(from.name, name)) { closeOverlay(); return; }
   if (from.sets.some(st => !st.savedAt && setErrorText(st))) {
@@ -1052,7 +1063,12 @@ async function swapExercise(name) {
   }
   swapBusy = true;
   try {
-    // Typed values must reach the server before their rows move.
+    // Typed values and save taps must reach the server before their rows move
+    // (a save landing after the move would be refused), and so must a new order.
+    await settleSetSaves();
+    if (orderSending) await orderSending;
+    from = active && active.exercises.find(e => e.id === swapFromId);   // may have been reloaded meanwhile
+    if (!from) { closeOverlay(); return; }                              // finished / gone meanwhile
     setSaves.dropWhere(t => !setExists(t));
     if (!(await setSaves.flushAll())) {
       alert("Some set changes haven't saved yet — check your connection and try again.");
@@ -1067,7 +1083,7 @@ async function swapExercise(name) {
       if (saved && !rest) { closeOverlay(); focusExerciseCard(into.id); return; }   // nothing to move
       ask = `${target} is already in this workout. ` + (saved
         ? `Keep your ${plural(saved, 'saved set')} on ${from.name} and move the rest to ${target}?`
-        : `Move ${from.name}'s ${plural(rest, 'row')} to ${target} and remove ${from.name}?`);
+        : `Move ${from.name}'s ${plural(rest, 'set')} to ${target} and remove ${from.name}?`);
     } else if (saved) {
       ask = rest
         ? `Keep your ${plural(saved, 'saved set')} on ${from.name} and move the rest to ${target}?`
@@ -1079,16 +1095,23 @@ async function swapExercise(name) {
       r = await POST(`/sessions/${active.id}/exercises/${encodeURIComponent(from.id)}/swap`, { name });
     } catch (err) {
       if (err.status === 409 && err.body && err.body.code === 'already_finished') {
-        closeOverlay();
-        alert('This workout was already finished (on another device?) — it is in your history.');
-        active = null;
-        try { sessions = await GET('/sessions'); } catch (e) { console.error(e); }
-        showView('home');
+        await workoutFinishedElsewhere();
         return;
       }
-      if (err.status === 400) { alert(/different/.test((err.body && err.body.error) || '') ? 'Pick a different exercise.' : nameErrorMsg(err)); return; }
+      const same = err.status === 400 && /different/.test((err.body && err.body.error) || '');
+      if (same || err.status === 404) {
+        // A retry of a swap that already went through (the response was lost):
+        // renamed → "same exercise", merged → old one gone. Reload; if the
+        // workout now has the exercise we asked for, that's a success.
+        closeOverlay();
+        await reloadActive();
+        const done = active && active.exercises.find(e => sameName(e.name, name));
+        if (done) { focusExerciseCard(done.id); return; }
+        alert(same ? 'Pick a different exercise.' : 'That exercise is no longer in this workout — reloaded it.');
+        return;
+      }
+      if (err.status === 400) { alert(nameErrorMsg(err)); return; }
       closeOverlay();
-      if (err.status === 404) { alert('That exercise is no longer in this workout — reloaded it.'); await reloadActive(); return; }
       alert('Could not swap the exercise — check your connection and try again.');
       return;
     }
@@ -1128,6 +1151,7 @@ async function saveOrder() {
   if (orderSending) return;
   const sess = active;
   orderSending = (async () => {
+    await settleSetSaves();
     while (orderDirty && active === sess) {
       orderDirty = false;
       try {
@@ -1136,7 +1160,8 @@ async function saveOrder() {
         orderDirty = false;
         const code = err.body && err.body.code;
         if (err.status === 409 && code === 'already_finished') {
-          alert('This workout was already finished (on another device?) — it is in your history.');
+          await workoutFinishedElsewhere();
+          return;
         } else if (err.status === 400 && code === 'order_mismatch') {
           alert('This workout changed on another device — reloaded it. Try the move again.');
         } else {
@@ -1171,6 +1196,7 @@ const setSaves = createSaveQueue(
     // 400 means the server refused a value the checks below should have caught.
     onRejected(target, fields, err) {
       console.warn('Set update rejected:', err.status, fields);
+      if (err.status === 409 && err.body && err.body.code === 'moved') { setMovedNotice(); return; }
       if (err.status === 400) alert(`A set value was not saved: ${(err.body && err.body.error) || 'invalid value'}.`);
     },
   }
@@ -1232,8 +1258,9 @@ async function saveSet(exId, setId) {
   // values (so a keystroke made meanwhile is what gets saved and shown), and
   // drops the queued save this full PATCH replaces.
   let vals;
+  let inFlight;
   try {
-    vals = await saveNow(setSaves, setId, () => {
+    vals = await (inFlight = trackSave(saveNow(setSaves, setId, () => {
       if (!setExists(target)) return null;              // removed meanwhile
       if (setErrorText(s)) { showSetErrors(setId, s); return null; }
       // Blank planned fields take the target; 0 × 0 is never saved (js/plans.js).
@@ -1241,9 +1268,15 @@ async function saveSet(exId, setId) {
       if (!v) { showEmptySetHint(setId); return null; }
       setRowLocked(setId, true);   // no typing while the PATCH is out: it would be overwritten
       return { ...v, savedAt: new Date().toISOString() };
-    }, (v) => PATCH(`/sessions/${target.sessionId}/exercises/${exId}/sets/${setId}`, v));
+    }, (v) => PATCH(`/sessions/${target.sessionId}/exercises/${exId}/sets/${setId}`, v))));
   } catch (err) {
     setRowLocked(setId, false);
+    if (err.status === 409 && err.body && err.body.code === 'moved') {
+      // The row was moved (swap) while this save was on its way: nothing was saved.
+      setSaves.drop(setId);
+      setMovedNotice();
+      return;
+    }
     // Put the typed values back in the queue so FINISH still sends them.
     queueSetFields(setSaves, setId, target, { reps: s.reps, weight: s.weight });
     if (err.status === 400 && err.body && err.body.code === 'empty_set') { showEmptySetHint(setId); return; }
@@ -1254,6 +1287,43 @@ async function saveSet(exId, setId) {
   if (!vals) return;
   Object.assign(s, vals);
   renderWorkout(setId);
+}
+
+// Explicit "save" taps still on their way (saveNow). A swap must wait for them:
+// a save landing after its row moved would be refused (409 moved).
+const savesInFlight = new Set();
+function trackSave(p) {
+  savesInFlight.add(p);
+  const done = () => savesInFlight.delete(p);
+  p.then(done, done);
+  return p;
+}
+async function settleSetSaves() {
+  while (savesInFlight.size) await Promise.allSettled([...savesInFlight]);
+}
+// A save was refused because its row moved to another exercise (a swap here
+// or on another device): reload so the screen matches, and say so. Once per burst.
+let movedNoticeTimer = null;
+function setMovedNotice() {
+  if (movedNoticeTimer) return;
+  movedNoticeTimer = setTimeout(async () => {
+    await reloadActive();
+    movedNoticeTimer = null;
+    alert('A set moved to another exercise before it saved — reloaded the workout. Check it and tap save again.');
+  }, 0);
+}
+// The live workout was finished somewhere else (another device): drop it and
+// go home, it's in history. Used by every 409 already_finished handler.
+async function workoutFinishedElsewhere() {
+  const id = active && active.id;
+  if (id) setSaves.dropWhere(t => t.sessionId === id);
+  active = null;
+  reorderMode = false;
+  orderDirty = false;
+  closeOverlay();
+  alert('This workout was already finished (on another device?) — it is in your history.');
+  try { sessions = await GET('/sessions'); } catch (e) { console.error(e); }
+  showView('home');
 }
 
 async function removeSet(exId, setId) {
@@ -1316,9 +1386,9 @@ function renderWorkout(flashSetId) {
   if (active.exercises.length < 2) reorderMode = false;
   // Reorder is a mode, so the normal view keeps just swap + × per exercise.
   const bar = active.exercises.length >= 2 ? `
-    <div class="reorder-bar">
-      <span class="text-d" style="margin:0">${reorderMode ? 'tap ↑ ↓ to change the order' : ''}</span>
-      <button class="link-btn" onclick="toggleReorder()">${reorderMode ? 'done' : 'reorder'}</button>
+    <div class="section-row" style="margin-top:0">
+      <div class="section-label">${reorderMode ? 'order · tap ↑ ↓' : `exercises · ${active.exercises.length}`}</div>
+      <button class="link-btn ${reorderMode ? 'order-done' : ''}" onclick="toggleReorder()">${reorderMode ? 'done' : 'reorder'}</button>
     </div>` : '';
   if (reorderMode) {
     const n = active.exercises.length;
@@ -1327,7 +1397,7 @@ function renderWorkout(flashSetId) {
         <div class="ex-header">
           <div class="flex-fill">
             <div class="disp-md">${esc(ex.name)}</div>
-            <div class="text-d">${plural(ex.sets.filter(st => st.savedAt).length, 'set')} saved · ${plural(ex.sets.length, 'row')}</div>
+            <div class="text-d">${ex.sets.filter(st => st.savedAt).length} of ${plural(ex.sets.length, 'set')} saved</div>
           </div>
           <div class="order-btns">
             <button class="mini-btn order-btn" ${i === 0 ? 'disabled' : ''} onclick="moveExercise(${jsArg(ex.id)},-1)" aria-label="move ${esc(ex.name)} up">↑</button>
@@ -1392,14 +1462,13 @@ function renderWorkout(flashSetId) {
         <div class="ex-header">
           <div class="flex-fill">
             <div class="disp-md">${esc(ex.name)}</div>
-            ${targetHtml}
-            ${statsHtml}
           </div>
           <div class="ex-actions">
-            <button class="mini-btn ex-swap" onclick="startSwap(${jsArg(ex.id)})" aria-label="swap ${esc(ex.name)} for another exercise">⇄ swap</button>
+            <button class="mini-btn ex-swap" onclick="startSwap(${jsArg(ex.id)})" aria-label="swap ${esc(ex.name)} for another exercise">⇄<span class="l">&nbsp;swap</span></button>
             <button class="ex-del" onclick="removeExercise(${jsArg(ex.id)})" aria-label="remove ${esc(ex.name)}">×</button>
           </div>
         </div>
+        <div class="ex-meta">${targetHtml}${statsHtml}</div>
         ${setsHeaderHtml}
         ${setsHtml}
         <button class="btn-ghost" onclick="addSet(${jsArg(ex.id)})">+ add set</button>
@@ -2522,7 +2591,7 @@ function planCard(p, { who = false, open = '', start = false, friend = false, to
   const lines = (p.exercises || []).map(e =>
     `<div class="plan-line"><span class="n">${esc(e.name)}</span><span class="t">${esc(fmtTarget(e))}</span></div>`).join('');
   const startBtn = start
-    ? `<button class="mini-btn ${isToday ? 'accent' : ''}" onclick="event.stopPropagation(); startPlan(${Number(p.id)}${friend ? ', true' : ''})">start</button>` : '';
+    ? `<button class="mini-btn ${isToday && !friend ? 'accent' : ''}" onclick="event.stopPropagation(); startPlan(${Number(p.id)}${friend ? ', true' : ''})">start</button>` : '';
   return `
     <div class="plan-card ${open ? 'clickable' : ''} ${past ? 'past' : ''}" ${open ? `onclick="${open}"` : ''}>
       ${who ? `<div class="who">@${esc(p.username)}</div>` : ''}
@@ -2898,7 +2967,7 @@ function openOverlay(mode = 'workout') {
   if (overlayMode !== 'swap') swapFromId = null;
   const from = overlayMode === 'swap' && active && active.exercises.find(e => e.id === swapFromId);
   el('overlay-title').textContent = from ? 'SWAP EXERCISE' : 'ADD EXERCISE';
-  el('overlay-sub').textContent = from ? `replacing ${from.name}` : '';
+  el('overlay-sub').innerHTML = from ? `replacing <span style="color:var(--text)">${esc(from.name)}</span>` : '';
   el('overlay-sub').style.display = from ? '' : 'none';
   el('ex-filter').value = '';
   renderOverlay();
@@ -2946,7 +3015,7 @@ function renderOverlay() {
   }
 
   el('ex-list').innerHTML = filtered.map(name => `
-    <button class="ex-pick-btn" data-name="${esc(name)}">
+    <button class="ex-pick-btn ${overlayIsCurrent(name) ? 'current' : ''}" data-name="${esc(name)}">
       ${esc(name)}${overlayTag(name)}
     </button>
   `).join('');
@@ -2980,9 +3049,13 @@ function overlayTag(name) {
   if (overlayMode === 'swap') {
     const from = active && active.exercises.find(e => e.id === swapFromId);
     if (from && sameName(from.name, name)) return ' <span style="color:var(--text-d); font-size:10px;">current</span>';
-    return workoutExercise(name) ? ' <span style="color:var(--accent-t); font-size:10px;">in workout · merge</span>' : '';
+    return workoutExercise(name) ? ' <span style="color:var(--warn); font-size:10px;">in workout · merge</span>' : '';
   }
   return overlayHas(name) ? ' <span style="color:var(--accent-t); font-size:10px;">✓ added</span>' : '';
+}
+function overlayIsCurrent(name) {
+  const from = overlayMode === 'swap' && active && active.exercises.find(e => e.id === swapFromId);
+  return !!from && sameName(from.name, name);
 }
 function overlayHas(name) {
   if (overlayMode === 'swap') return false;   // swap handles a name already in the workout itself

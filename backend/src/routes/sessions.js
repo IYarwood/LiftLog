@@ -42,6 +42,24 @@ async function editGate(res, sessionId, exId, userId) {
   return st;
 }
 
+// A set write whose row isn't under :exId any more. If the set is still in
+// this workout (a swap moved it to another exercise), say so: 409
+// { code: 'moved', exId } so the client reloads instead of thinking it saved.
+// Otherwise 404.
+async function setMovedOr404(res, sessionId, setId, userId) {
+  const r = await pool.query(
+    `SELECT se.id FROM sets st
+       JOIN session_exercises se ON se.id = st.session_exercise_id
+       JOIN sessions s ON s.id = se.session_id
+      WHERE st.id = $1 AND se.session_id = $2 AND s.user_id = $3`,
+    [setId, sessionId, userId]
+  );
+  if (r.rows.length) {
+    return res.status(409).json({ error: 'this set moved to another exercise', code: 'moved', exId: r.rows[0].id });
+  }
+  return res.status(404).json({ error: 'Not found' });
+}
+
 // Stamp a FINISHED session as edited (no-op for an in-progress one).
 async function markEdited(sessionId, st) {
   if (!st.finished) return;
@@ -85,10 +103,10 @@ async function hydrateSession(sess) {
     finishedAt: sess.finished_at,
     editedAt: sess.edited_at || null,
     editableUntil: editableUntil(sess.finished_at),
+    // Started from a FRIEND's plan: their username (routes/plans.js start); else null.
+    fromUsername: await planOwnerName(sess.plan_owner_id),
     exercises,
   };
-  // Started from a FRIEND's plan: their username (routes/plans.js start).
-  if (sess.plan_owner_id != null) out.fromUsername = await planOwnerName(sess.plan_owner_id);
   return out;
 }
 
@@ -521,7 +539,7 @@ router.post('/:id/exercises/:exId/swap', async (req, res) => {
     );
     const savedCount = sets.rows.filter(r => r.saved_at).length;
     const dup = await client.query(
-      'SELECT id FROM session_exercises WHERE session_id = $1 AND id <> $2 AND lower(name) = lower($3)',
+      'SELECT id FROM session_exercises WHERE session_id = $1 AND id <> $2 AND lower(name) = lower($3) FOR UPDATE',
       [req.params.id, from.id, name]
     );
 
@@ -628,8 +646,10 @@ router.patch('/:id/exercises/:exId/sets/:setId', async (req, res) => {
   if (error) return res.status(400).json({ error });
   const has = (k) => Object.prototype.hasOwnProperty.call(fields, k);
   try {
-    const st = await editGate(res, req.params.id, req.params.exId, req.userId);
-    if (!st) return;
+    const st = await ownsSessionExercise(req.params.id, req.params.exId, req.userId);
+    // Exercise gone (e.g. merged away by a swap): the set may live on elsewhere.
+    if (!st) return setMovedOr404(res, req.params.id, req.params.setId, req.userId);
+    if (st.closed) return res.status(403).json({ error: EDIT_CLOSED_MSG, code: 'edit_window_closed' });
     // A FINISHED workout's stored values are never cleared by an edit (only a
     // live workout clears a field with null while you type): fix the value or
     // delete the set instead. Keeps a stray null from wiping a logged lift.
@@ -643,7 +663,8 @@ router.patch('/:id/exercises/:exId/sets/:setId', async (req, res) => {
     if (has('savedAt')) {
       const cur = await pool.query('SELECT reps, weight FROM sets WHERE id = $1 AND session_exercise_id = $2',
         [req.params.setId, req.params.exId]);
-      if (cur.rows.length) {
+      if (!cur.rows.length) return setMovedOr404(res, req.params.id, req.params.setId, req.userId);
+      {
         const reps = has('reps') ? fields.reps : cur.rows[0].reps;
         const weight = has('weight') ? fields.weight : cur.rows[0].weight;
         if (!(Number(reps) > 0) && !(Number(weight) > 0)) {
@@ -653,7 +674,7 @@ router.patch('/:id/exercises/:exId/sets/:setId', async (req, res) => {
     }
     // $1/$3 say whether reps/weight were sent; if so, $2/$4 (possibly null)
     // replace the stored value.
-    await pool.query(
+    const upd = await pool.query(
       `UPDATE sets SET
          reps     = CASE WHEN $1::boolean THEN $2::integer ELSE reps END,
          weight   = CASE WHEN $3::boolean THEN $4::numeric ELSE weight END,
@@ -664,6 +685,9 @@ router.patch('/:id/exercises/:exId/sets/:setId', async (req, res) => {
        has('savedAt') ? fields.savedAt : null,
        req.params.setId, req.params.exId]
     );
+    // Nothing updated: the row isn't under this exercise (moved by a swap, or
+    // deleted). Never answer ok for a save that saved nothing.
+    if (!upd.rowCount) return setMovedOr404(res, req.params.id, req.params.setId, req.userId);
     await markEdited(req.params.id, st);
     res.json({ ok: true });
   } catch (err) {

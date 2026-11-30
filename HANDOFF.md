@@ -477,6 +477,14 @@ sets locked):
   (Merge rather than block: at the gym "the bench is taken, do the DB press I had later"
   is the common case.)
 - A retried request is harmless (nothing unsaved is left to move).
+- **Late saves.** A set PATCH aimed at the old exercise after its row moved gets **409
+  `{ code: 'moved', exId }`** (never a 200 that saved nothing); also when the old exercise
+  was merged away. The client waits for in-flight "save" taps and the save queue before
+  swapping, and on `moved` reloads the workout and tells the user to save again.
+- Every `409 already_finished` in the live workout (discard, swap, reorder) drops the
+  local live workout and goes home (it's in history) — no ghost live workout.
+- × on an exercise with saved sets confirms ("Remove Bench Press and its 2 saved sets?");
+  with none it is still instant.
 
 **Reorder**: a **reorder** link above the exercises (2+ exercises) switches to compact cards
 with ↑ / ↓ (44px); **done** goes back. A mode rather than always-on arrows keeps the normal

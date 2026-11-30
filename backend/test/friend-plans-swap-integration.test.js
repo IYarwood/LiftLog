@@ -193,6 +193,16 @@ describe('friend plans + exercise swap (integration, real test DB)', { skip }, (
       ['Dumbbell Press', [[null, null, 5, null, false]]],
     ]);
     assert.strictEqual(ex[1].sets[0].id, bench.sets[2].id, 'the unsaved row itself moved');
+    // A save / typed value that lands late, still aimed at the OLD exercise, must
+    // not answer ok (it would update nothing): 409 moved, with where it went.
+    for (const body of [{ reps: 5, weight: 185, savedAt: now() }, { reps: 4 }]) {
+      const late = await patch('ann', setUrl(sid, bench, bench.sets[2]), body);
+      assert.strictEqual(late.status, 409, JSON.stringify(body));
+      assert.strictEqual(late.body.code, 'moved');
+      assert.strictEqual(late.body.exId, r.body.exerciseId);
+    }
+    assert.strictEqual((await patch('ann', setUrl(sid, bench, { id: `_ghost_${tag}` }), { reps: 4 })).status, 404, 'unknown set: 404');
+    assert.strictEqual((await get('ann', '/api/sessions/active')).body.exercises[1].sets[0].reps, null, 'nothing was written');
     // Reload keeps the order.
     assert.deepStrictEqual((await get('ann', '/api/sessions/active')).body.exercises.map(e => e.name),
       ['Bench Press', 'Dumbbell Press', 'Overhead Press', 'Curl']);
@@ -219,6 +229,9 @@ describe('friend plans + exercise swap (integration, real test DB)', { skip }, (
     const s2 = await freshWorkout();
     const r2 = await swap('ann', sid, s2.exercises[0].id, 'Overhead Press');
     assert.strictEqual(r2.body.mode, 'merged');
+    const late = await patch('ann', setUrl(sid, s2.exercises[0], s2.exercises[0].sets[0]), { reps: 5, savedAt: now() });
+    assert.strictEqual(late.status, 409, 'late save to a merged-away exercise');
+    assert.strictEqual(late.body.code, 'moved');
     assert.deepStrictEqual(r2.body.session.exercises.map(e => [e.name, e.sets.length]), [['Overhead Press', 5]]);
   });
 

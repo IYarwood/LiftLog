@@ -253,18 +253,72 @@ describe('plans + routines (integration, real test DB)', { skip }, () => {
     assert.ok(feed.body.items.some(i => i.id === sessionId));
   });
 
-  test('a planned workout finished with nothing filled in leaves no sets and scores nothing', async () => {
+  test('finish with nothing logged: 409 empty_workout, nothing changes, discard deletes it', async () => {
     const s = await post('ann', `/api/plans/${routineId}/start`);
     assert.strictEqual(s.status, 200);
-    assert.strictEqual((await patch('ann', `/api/sessions/${s.body.id}/finish`)).status, 200);
-    const done = await get('ann', `/api/sessions/${s.body.id}`);
-    assert.deepStrictEqual(done.body.exercises, []);
-    const r = await pool.query(
-      'SELECT count(*)::int AS n FROM sets st JOIN session_exercises se ON se.id = st.session_exercise_id WHERE se.session_id = $1',
-      [s.body.id]);
-    assert.strictEqual(r.rows[0].n, 0);
+    const sid = s.body.id;
+    // A normal set added by hand and left blank doesn't count as logged either.
+    const squat = s.body.exercises[0];
+    await post('ann', `/api/sessions/${sid}/exercises/${squat.id}/sets`, { id: `_blank_${tag}` });
+    const fin = await patch('ann', `/api/sessions/${sid}/finish`);
+    assert.strictEqual(fin.status, 409);
+    assert.strictEqual(fin.body.code, 'empty_workout');
+    // Rolled back: still live, planned rows still there.
+    const live = await get('ann', '/api/sessions/active');
+    assert.strictEqual(live.body.id, sid);
+    assert.deepStrictEqual(live.body.exercises.map(e => e.sets.length), [5, 2]);
+    // Nothing reached history, the feed or the board.
+    assert.ok(!(await get('ann', '/api/sessions')).body.some(x => x.id === sid));
+    assert.ok(!(await get('ben', '/api/feed')).body.items.some(x => x.id === sid));
+    // Discard = the existing delete of an in-progress workout.
+    assert.strictEqual((await del('ann', `/api/sessions/${sid}`)).status, 200);
+    assert.strictEqual((await get('ann', '/api/sessions/active')).body, null);
     const me = (await get('ann', '/api/leaderboard/weekly')).body.entries.find(e => e.username === names.ann);
     assert.strictEqual(me.consistency.days, 1, 'still only the earlier workout counts');
+  });
+
+  test('saving a set needs reps or weight (empty_set); typing and edits are unaffected', async () => {
+    const s = await post('ann', `/api/plans/${routineId}/start`);
+    const sid = s.body.id;
+    const [squat] = s.body.exercises;
+    const url = (st) => `/api/sessions/${sid}/exercises/${squat.id}/sets/${st}`;
+    const now = new Date().toISOString();
+    // Untouched planned row, saved as is → refused (the client fills the target first).
+    let r = await patch('ann', url(squat.sets[0].id), { savedAt: now });
+    assert.strictEqual(r.status, 400);
+    assert.strictEqual(r.body.code, 'empty_set');
+    // 0 × 0 → refused; a normal blank row → refused.
+    assert.strictEqual((await patch('ann', url(squat.sets[0].id), { reps: 0, weight: 0, savedAt: now })).body.code, 'empty_set');
+    await post('ann', `/api/sessions/${sid}/exercises/${squat.id}/sets`, { id: `_n_${tag}` });
+    assert.strictEqual((await patch('ann', url(`_n_${tag}`), { reps: '', weight: '', savedAt: now })).status, 400);
+    // What the client sends for an untouched planned row: the target values.
+    r = await patch('ann', url(squat.sets[0].id), { reps: 8, weight: 225, savedAt: now });
+    assert.strictEqual(r.status, 200);
+    // Bodyweight (weight 0, reps > 0) is fine; so is weight with reps typed earlier.
+    assert.strictEqual((await patch('ann', url(squat.sets[1].id), { reps: 12, weight: 0, savedAt: now })).status, 200);
+    await patch('ann', url(squat.sets[2].id), { weight: 100 });
+    assert.strictEqual((await patch('ann', url(squat.sets[2].id), { savedAt: now })).status, 200, 'stored weight counts');
+    // Typing without savedAt may still clear fields on a live workout.
+    assert.strictEqual((await patch('ann', url(squat.sets[3].id), { reps: null, weight: null })).status, 200);
+    const live = (await get('ann', '/api/sessions/active')).body;
+    assert.deepStrictEqual(live.exercises[0].sets.slice(0, 3).map(x => [x.reps, x.weight, !!x.savedAt]),
+      [[8, 225, true], [12, 0, true], [null, 100, true]]);
+    assert.strictEqual((await patch('ann', `/api/sessions/${sid}/finish`)).status, 200);
+  });
+
+  test('normal start is one-at-a-time too: 409 with activeId while a workout is live', async () => {
+    const a = await post('ann', '/api/sessions', { id: `_live_${tag}`, startedAt: new Date().toISOString() });
+    assert.strictEqual(a.status, 200);
+    const b = await post('ann', '/api/sessions', { id: `_second_${tag}`, startedAt: new Date().toISOString() });
+    assert.strictEqual(b.status, 409);
+    assert.strictEqual(b.body.activeId, `_live_${tag}`);
+    // A retried start (same id) also gets the 409 pointing at itself.
+    assert.strictEqual((await post('ann', '/api/sessions', { id: `_live_${tag}`, startedAt: new Date().toISOString() })).body.activeId, `_live_${tag}`);
+    assert.strictEqual((await post('ann', `/api/plans/${routineId}/start`)).body.activeId, `_live_${tag}`);
+    // Another user is not blocked by ann's workout.
+    assert.strictEqual((await post('ben', '/api/sessions', { id: `_ben_${tag}`, startedAt: new Date().toISOString() })).status, 200);
+    await del('ann', `/api/sessions/_live_${tag}`);
+    await del('ben', `/api/sessions/_ben_${tag}`);
   });
 
   test('delete a routine; deleting twice is 404', async () => {

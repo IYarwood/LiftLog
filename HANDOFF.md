@@ -197,12 +197,12 @@ All `/api/sessions/*` routes now require `Authorization: Bearer <token>`.
 | GET | `/api/sessions` | — | All completed sessions, full shape |
 | GET | `/api/sessions/active` | — | In-progress session or `null` |
 | GET | `/api/sessions/:id` | — | Single session, full shape |
-| POST | `/api/sessions` | `{ id, startedAt }` | Start session |
-| PATCH | `/api/sessions/:id/finish` | — | Sets finished_at = NOW() |
+| POST | `/api/sessions` | `{ id, startedAt }` | Start session. **409** `{ error, activeId }` if one is already in progress (one live workout per user; the user row is locked `FOR NO KEY UPDATE`) |
+| PATCH | `/api/sessions/:id/finish` | — | Sets finished_at = NOW(), drops unfilled planned rows. **409** `{ code: 'empty_workout' }` (nothing changed) if no set has reps > 0 or weight > 0 — the client offers to discard (DELETE) |
 | POST | `/api/sessions/:id/exercises` | `{ id, name }` | Add exercise to session. Position = last + 1 (server-assigned; a sent `position` is ignored). **409** `{ error, id, name }` if the session already has that name ignoring case; re-sending the same `{ id, name }` is a 200 no-op |
 | DELETE | `/api/sessions/:id/exercises/:exId` | — | Remove exercise |
 | POST | `/api/sessions/:id/exercises/:exId/sets` | `{ id }` | Add empty set. Position = last + 1 (server-assigned) |
-| PATCH | `/api/sessions/:id/exercises/:exId/sets/:setId` | `{ reps?, weight?, savedAt? }` | Update set fields. Omitted field = unchanged; `null` (or `''`) = clear. reps 0–9999 whole, weight 0–9999.99, else **400** |
+| PATCH | `/api/sessions/:id/exercises/:exId/sets/:setId` | `{ reps?, weight?, savedAt? }` | Update set fields. Omitted field = unchanged; `null` (or `''`) = clear. reps 0–9999 whole, weight 0–9999.99, else **400**. With `savedAt` (the save tap), a set that would have neither reps nor weight (> 0) is **400** `{ code: 'empty_set' }` |
 | DELETE | `/api/sessions/:id/exercises/:exId/sets/:setId` | — | Remove set |
 | DELETE | `/api/sessions/:id` | — | Delete a whole workout (owner only; a finished one only inside the edit window) |
 
@@ -382,6 +382,12 @@ Home → **planned** section (next 3 plans, each with **start**) and **plans & r
   exercise per planned exercise and N set rows (N = target sets) with `reps`/`weight` NULL
   and `sets.target_reps` / `sets.target_weight` holding the target (shown as placeholders).
   409 `{ activeId }` if a workout is already in progress.
+- **Saving a planned row** ("save" tap) fills its blank fields from the target
+  (`setSaveValues` in `frontend/js/plans.js`); no target weight → 0, as for normal rows.
+  A normal row with both fields blank isn't saved (inline hint); the server refuses
+  any save that would be 0 × 0 (`empty_set`).
+- **FINISH with nothing logged** asks "Nothing logged — discard this workout?" (server:
+  409 `empty_workout`). The workout screen also has a "discard workout" link.
 - **Unfilled planned rows never count.** `PATCH /api/sessions/:id/finish` deletes, in the
   same transaction, planned rows (`target_reps IS NOT NULL`) with no reps, no weight and no
   `saved_at`, and any exercise left with no sets by that. Sets logged the normal way are

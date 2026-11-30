@@ -385,39 +385,46 @@
   .date-row { display: flex; gap: 6px; align-items: stretch; }
   .date-row .search-input { flex: 1; min-width: 0; margin-bottom: 0; min-height: 44px; -webkit-appearance: none; appearance: none; }
   .search-input.invalid { border-color: var(--danger) !important; }
-  .pe-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px 14px; margin-bottom: 10px; }
+  .pe-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px 10px 14px; margin-bottom: 10px; }
   .pe-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
-  .pe-head .ex-del { margin: -10px -12px 0 0; }
-  .pe-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
-  .stepper { display: flex; align-items: center; gap: 2px; }
+  .pe-head .ex-del { margin: -10px -8px 0 0; }
+  /* Joined steppers: [−|4|+] with the label on top; two fit on one line at 320px
+     (2 × 122px + 10px gap inside a 258px card). */
+  .pe-steps { display: flex; gap: 10px; margin-top: 6px; }
+  .st { display: flex; flex-direction: column; gap: 4px; }
+  .st-k { font-size: 11px; color: var(--text-d); }
+  .js-step { display: flex; height: 44px; border: 1px solid var(--border-h); border-radius: 8px; overflow: hidden; background: var(--bg); }
   .step-btn {
-    width: 38px; height: 44px; border-radius: 8px; border: 1px solid var(--border);
-    background: var(--surface); color: var(--text); font-size: 20px; line-height: 1; padding: 0;
+    width: 44px; height: 100%; border: 0; border-radius: 0; background: var(--surface);
+    color: var(--text); font-family: var(--disp); font-size: 22px; line-height: 1; padding: 0;
   }
-  .step-btn:active { border-color: var(--accent); }
+  .step-btn:active { background: var(--accent-dim); }
   .step-input {
-    width: 44px; height: 44px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
-    color: var(--text); font-family: var(--disp); font-size: 22px; text-align: center; padding: 0;
+    width: 32px; height: 100%; background: var(--bg); border: 0; border-left: 1px solid var(--border); border-right: 1px solid var(--border);
+    border-radius: 0; color: var(--text); font-family: var(--disp); font-size: 22px; text-align: center; padding: 0;
   }
-  .step-input.invalid, .w-input.invalid { border-color: var(--danger) !important; }
-  .step-x { color: var(--text-d); font-size: 14px; padding: 0 2px; }
-  .step-unit { font-size: 9px; color: var(--text-d); letter-spacing: 1px; text-transform: uppercase; }
+  .step-input.invalid { box-shadow: inset 0 0 0 1px var(--danger); }
+  .pe-wrow { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
   .w-input {
-    width: 84px; height: 44px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
-    color: var(--text); font-family: var(--mono); font-size: 16px; text-align: center; padding: 0 6px;
+    width: 96px; height: 44px; background: var(--bg); border: 1px solid var(--border-h); border-radius: 8px;
+    color: var(--text); font-family: var(--disp); font-size: 22px; text-align: center; padding: 0 6px;
   }
+  .w-input::placeholder { font-family: var(--mono); font-size: 13px; color: var(--text-d); }
+  .w-input.invalid { border-color: var(--danger) !important; }
   .pe-err { color: var(--danger); font-size: 11px; margin-top: 6px; }
   .pe-err:empty { display: none; }
   .ex-target { font-size: 10px; color: var(--warn); letter-spacing: 0.5px; margin-top: 4px; }
-  .set-input.target::placeholder { color: var(--muted); }
+  .set-input.target::placeholder { color: var(--text-d); }
+  /* A long target weight (9999.99) fits the narrow LB column on 320px phones.
+     Only the placeholder shrinks: the input stays 16px (no iOS focus zoom). */
+  .set-input.ph-sm::placeholder { font-size: 13px; }
+  .set-input.ph-xs::placeholder { font-size: 11px; }
+  .set-err.hint { color: var(--text-d); }
+  .plan-rel { font-family: var(--mono); font-size: 11px; letter-spacing: 0; color: var(--text-d); margin-left: 8px; white-space: nowrap; }
+  .btn-ghost.plan-ghost { margin-top: 0; min-height: 44px; color: var(--text-d); border-color: var(--border-h); }
+  .link-row { display: flex; justify-content: center; gap: 18px; margin: 2px 0 4px; }
+  .link-btn.danger { color: var(--danger); }
   .seg-hint { font-size: 10px; color: var(--text-d); line-height: 1.5; margin: -4px 0 14px; }
-  /* 320px phones: keep "[-] 4 [+] × [-] 8 [+]" on one line. */
-  @media (max-width: 360px) {
-    .pe-card { padding: 12px 10px; }
-    .pe-row { gap: 4px; }
-    .step-btn { width: 32px; }
-    .step-input { width: 38px; }
-  }
 </style>
 </head>
 <body>
@@ -469,6 +476,7 @@
     <div id="exercises-list"></div>
     <button class="btn-secondary" onclick="openOverlay()">+ ADD EXERCISE</button>
     <button class="btn-primary" onclick="finishSession()" style="margin-top:4px; background:var(--accent);">FINISH WORKOUT</button>
+    <div class="link-row"><button class="link-btn danger" onclick="discardWorkout()">discard workout</button></div>
   </div>
 
   <!-- HISTORY -->
@@ -492,7 +500,7 @@
   <!-- FEED (friends' finished workouts) -->
   <div class="view" id="view-feed">
     <div class="disp-lg">FEED</div>
-    <div class="text-d" style="margin-bottom:16px;">your friends' finished workouts</div>
+    <div class="text-d" style="margin-bottom:16px;">what your friends lifted and have planned</div>
     <div id="feed-plans"></div>
     <div id="feed-list"></div>
     <div id="feed-more"></div>
@@ -612,7 +620,7 @@ import { createSaveQueue, saveNow } from './js/saveQueue.js?v=dev';
 import { SET_LIMITS_MSG, setFieldError, setErrorText, setFieldNumber, queueSetFields } from './js/setFields.js?v=dev';
 import { makeDraft, draftChanges, hasDraftChanges } from './js/editDraft.js?v=dev';
 import { buildShareModel, shareCaption, shareFileName, shareCacheKey, hasShareableSets, renderShareImage } from './js/shareCard.js?v=dev';
-import { PLAN_LIMITS, DEFAULT_TARGET, pruneUnfilledPlanned, targetError, stepTarget, fmtTarget, localISODate, addDays, planDate, relativeDay } from './js/plans.js?v=dev';
+import { PLAN_LIMITS, DEFAULT_TARGET, pruneUnfilledPlanned, setSaveValues, hasLoggedSet, plural, targetError, stepTarget, fmtTarget, localISODate, addDays, planDate, relativeDay } from './js/plans.js?v=dev';
 
 // ─── State ────────────────────────────────────────────────────────────────────
 let exercises = [];   // string[]
@@ -702,7 +710,7 @@ function showView(name, opts = {}) {
   // Leaving the exercises page: drop its status/error and any half-done rename.
   if (currentView === 'manage' && name !== 'manage') { manageMsg(''); manageEditing = null; }
   if (currentView === 'plan-edit' && name !== 'plan-edit' && planDirty() &&
-      !confirm('Discard your changes to this plan?')) return;
+      !confirm(`Discard your changes to this ${planDraft.kind === 'routine' ? 'routine' : 'plan'}?`)) return;
   if (currentView === 'session-detail' && name !== 'session-detail' && detailEditing) {
     // Typed values are only saved by "done": leaving discards them.
     if (editDraft && hasDraftChanges(detailSession, editDraft) &&
@@ -773,7 +781,17 @@ async function startSession() {
   if (active) { showView('workout'); return; }
   const id = uid();
   const startedAt = new Date().toISOString();
-  await POST('/sessions', { id, startedAt });
+  try {
+    await POST('/sessions', { id, startedAt });
+  } catch (err) {
+    // One workout at a time: one is already live (another tab/device). Open it.
+    if (err.status === 409) {
+      try { active = await GET('/sessions/active'); } catch (e) { console.error(e); }
+      if (active) { justFinishedId = null; showView('workout'); return; }
+    }
+    alert('Could not start a workout — check your connection and try again.');
+    return;
+  }
   active = { id, startedAt, exercises: [] };
   justFinishedId = null;
   showView('workout');
@@ -792,6 +810,9 @@ async function finishSession() {
       alert(`Fix the highlighted set value before finishing.\n${SET_LIMITS_MSG}`);
       return;
     }
+    // Nothing logged (planned rows left empty don't count): offer to discard
+    // instead of saving an empty workout. The server refuses it too (409).
+    if (!hasLoggedSet(sess)) { await offerDiscard(); return; }
     // Saves for sets/exercises that no longer exist can't succeed: forget them.
     setSaves.dropWhere(t => !setExists(t));
     // Edits typed in the last 600ms are still waiting to be sent: send them
@@ -800,7 +821,13 @@ async function finishSession() {
         !confirm('Some set changes could not be saved. Finish anyway?')) {
       return;
     }
-    await PATCH(`/sessions/${sess.id}/finish`);
+    try {
+      await PATCH(`/sessions/${sess.id}/finish`);
+    } catch (err) {
+      if (err.status === 409 && err.body && err.body.code === 'empty_workout') { await offerDiscard(); return; }
+      alert('Could not finish the workout — check your connection and try again.');
+      return;
+    }
     setSaves.dropWhere(t => t.sessionId === sess.id);   // finished: stop retrying
     // Typed values are strings as typed ("225,5"); the server stored numbers.
     // Store numbers here too, or the share card, the detail view and
@@ -824,6 +851,26 @@ async function finishSession() {
     finishing = false;
   }
 }
+
+// Delete the live workout (DELETE /sessions/:id is allowed for an in-progress
+// one). `nothingLogged`: asked from FINISH, when there is nothing to save.
+async function offerDiscard(nothingLogged = true) {
+  if (!active) return;
+  const msg = nothingLogged ? 'Nothing logged — discard this workout?'
+    : 'Discard this workout? Everything in it is deleted.';
+  if (!confirm(msg)) return;   // cancel: back to the workout
+  const sess = active;
+  try {
+    await DELETE(`/sessions/${sess.id}`);
+  } catch (err) {
+    if (err.status !== 404) { alert('Could not discard the workout — try again.'); return; }
+  }
+  setSaves.dropWhere(t => t.sessionId === sess.id);
+  active = null;
+  showView('home');
+  el('main').scrollTop = 0;
+}
+function discardWorkout() { return offerDiscard(false); }
 
 // ─── Exercise management in session ──────────────────────────────────────────
 // Server caps names at 60 chars (backend/src/validation/exerciseName.js).
@@ -947,7 +994,14 @@ function showSetErrors(setId, s) {
   if (row) row.querySelectorAll('.set-input').forEach(inp =>
     inp.classList.toggle('invalid', !!setFieldError(inp.dataset.field, s[inp.dataset.field])));
   const msg = el('seterr-' + setId);
-  if (msg) msg.textContent = setErrorText(s);
+  if (msg) { msg.textContent = setErrorText(s); msg.classList.remove('hint'); }
+}
+// Gentle note under a row whose save was refused for having no values.
+function showEmptySetHint(setId) {
+  const msg = el('seterr-' + setId);
+  if (!msg) return;
+  msg.textContent = 'enter reps or weight first';
+  msg.classList.add('hint');
 }
 // First unsaved set in the active workout holding a value that can't be saved.
 function firstInvalidSet() {
@@ -983,6 +1037,7 @@ async function saveSet(exId, setId) {
   const s = ex.sets.find(s => s.id === setId);
   if (!s) return;
   if (setErrorText(s)) { showSetErrors(setId, s); return; }
+  if (!setSaveValues(s)) { showEmptySetHint(setId); return; }
   const target = { sessionId: active.id, exId, setId };
   // saveNow waits for an as-you-type save already in flight, THEN reads the
   // values (so a keystroke made meanwhile is what gets saved and shown), and
@@ -992,13 +1047,17 @@ async function saveSet(exId, setId) {
     vals = await saveNow(setSaves, setId, () => {
       if (!setExists(target)) return null;              // removed meanwhile
       if (setErrorText(s)) { showSetErrors(setId, s); return null; }
+      // Blank planned fields take the target; 0 × 0 is never saved (js/plans.js).
+      const v = setSaveValues(s);
+      if (!v) { showEmptySetHint(setId); return null; }
       setRowLocked(setId, true);   // no typing while the PATCH is out: it would be overwritten
-      return { reps: setFieldNumber(s.reps) || 0, weight: setFieldNumber(s.weight) || 0, savedAt: new Date().toISOString() };
+      return { ...v, savedAt: new Date().toISOString() };
     }, (v) => PATCH(`/sessions/${target.sessionId}/exercises/${exId}/sets/${setId}`, v));
   } catch (err) {
     setRowLocked(setId, false);
     // Put the typed values back in the queue so FINISH still sends them.
     queueSetFields(setSaves, setId, target, { reps: s.reps, weight: s.weight });
+    if (err.status === 400 && err.body && err.body.code === 'empty_set') { showEmptySetHint(setId); return; }
     alert(err.status === 400 ? `Not saved: ${(err.body && err.body.error) || 'invalid value'}.`
       : 'Could not save the set — check your connection and try again.');
     return;
@@ -1025,7 +1084,7 @@ function renderHome() {
     banner.classList.add('visible');
     startBtn.style.display = 'none';
     el('banner-title').textContent = fmtDate(active.startedAt);
-    el('banner-sub').textContent = `started ${fmtTime(active.startedAt)} · ${active.exercises.length} exercises · ${totalSavedSets(active)} sets saved`;
+    el('banner-sub').textContent = `started ${fmtTime(active.startedAt)} · ${plural(active.exercises.length, 'exercise')} · ${plural(totalSavedSets(active), 'set')} saved`;
   } else {
     banner.classList.remove('visible');
     startBtn.style.display = '';
@@ -1042,7 +1101,7 @@ function renderHome() {
       <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
         <div class="flex-fill">
           <div class="disp-sm">${fmtDate(s.startedAt)}</div>
-          <div class="text-d">${s.exercises.length} exercises · ${s.exercises.reduce((a,e)=>a+e.sets.length,0)} sets</div>
+          <div class="text-d">${plural(s.exercises.length, 'exercise')} · ${plural(s.exercises.reduce((a,e)=>a+e.sets.length,0), 'set')}</div>
           <div style="margin-top:8px; line-height:2;">${(s.exercises||[]).map(e=>`<span class="pill">${esc(e.name)}</span>`).join('')}</div>
         </div>
         <span class="no-shrink" style="color:var(--text-f); font-size:18px;">›</span>
@@ -1056,7 +1115,7 @@ function renderWorkout(flashSetId) {
   if (!active) return;
   el('workout-title').textContent = fmtDate(active.startedAt);
   el('workout-time').textContent = fmtTime(active.startedAt);
-  el('workout-sub').textContent = `${totalSavedSets(active)} sets saved`;
+  el('workout-sub').textContent = `${plural(totalSavedSets(active), 'set')} saved`;
 
   const list = el('exercises-list');
   if (active.exercises.length === 0) {
@@ -1092,6 +1151,7 @@ function renderWorkout(flashSetId) {
       const tgt = !saved && s.targetReps != null;
       const repsPh = tgt ? esc(s.targetReps) : '—';
       const wPh = tgt && s.targetWeight != null ? esc(s.targetWeight) : '—';
+      const wLong = wPh.length >= 6 ? 'ph-xs' : wPh.length === 5 ? 'ph-sm' : '';
       return `
         <div class="set-row ${flash}" id="setrow-${esc(s.id)}">
           <div class="set-num ${saved ? 'saved' : ''}">${si+1}</div>
@@ -1099,7 +1159,7 @@ function renderWorkout(flashSetId) {
             value="${esc(s.reps)}" ${saved ? 'readonly' : ''}
             onchange="updateSetField(${jsArg(ex.id)},${jsArg(s.id)},'reps',this.value)"
             oninput="updateSetField(${jsArg(ex.id)},${jsArg(s.id)},'reps',this.value)">
-          <input class="set-input ${saved ? 'saved' : ''} ${tgt ? 'target' : ''} ${!saved && setFieldError('weight', s.weight) ? 'invalid' : ''}" data-field="weight" type="text" inputmode="decimal" autocomplete="off" placeholder="${wPh}"
+          <input class="set-input ${saved ? 'saved' : ''} ${tgt ? 'target ' + wLong : ''} ${!saved && setFieldError('weight', s.weight) ? 'invalid' : ''}" data-field="weight" type="text" inputmode="decimal" autocomplete="off" placeholder="${wPh}"
             value="${esc(s.weight)}" ${saved ? 'readonly' : ''}
             onchange="updateSetField(${jsArg(ex.id)},${jsArg(s.id)},'weight',this.value)"
             oninput="updateSetField(${jsArg(ex.id)},${jsArg(s.id)},'weight',this.value)">
@@ -1172,7 +1232,7 @@ function renderDetail() {
   el('detail-who').style.display = detailOwner ? '' : 'none';
   el('detail-who').textContent = detailOwner ? '@' + detailOwner : '';
   el('detail-title').textContent = fmtDate(detailSession.startedAt);
-  el('detail-sub').textContent = `${fmtTime(detailSession.startedAt)}${detailSession.finishedAt ? ' – ' + fmtTime(detailSession.finishedAt) : ''} · ${detailSession.exercises.reduce((a,e)=>a+e.sets.length,0)} total sets`;
+  el('detail-sub').textContent = `${fmtTime(detailSession.startedAt)}${detailSession.finishedAt ? ' – ' + fmtTime(detailSession.finishedAt) : ''} · ${plural(detailSession.exercises.reduce((a,e)=>a+e.sets.length,0), 'set')} in total`;
   el('detail-edited').innerHTML = detailSession.editedAt ? editedTag(detailSession.editedAt) : '';
 
   // Edit button only on MY finished workouts, and only inside the edit window.
@@ -1562,7 +1622,7 @@ function sessionCard(s, onclick, showWho) {
         <div class="flex-fill">
           ${showWho ? `<div class="who">@${esc(s.username)}</div>` : ''}
           <div class="disp-sm">${fmtDate(s.startedAt)}${s.editedAt ? editedTag(s.editedAt) : ''}</div>
-          <div class="text-d">${fmtTime(s.startedAt)}${s.finishedAt ? ' → ' + fmtTime(s.finishedAt) : ''} · ${(s.exercises||[]).length} exercises · ${sets} sets</div>
+          <div class="text-d">${fmtTime(s.startedAt)}${s.finishedAt ? ' → ' + fmtTime(s.finishedAt) : ''} · ${plural((s.exercises||[]).length, 'exercise')} · ${plural(sets, 'set')}</div>
           <div style="margin-top:8px; line-height:2;">${(s.exercises||[]).map(e=>`<span class="pill">${esc(e.name)}</span>`).join('')}</div>
         </div>
         <span class="no-shrink" style="color:var(--text-f); font-size:18px;">›</span>
@@ -2235,19 +2295,21 @@ function planCard(p, { who = false, open = '', start = false, today = localISODa
   const isRoutine = p.kind === 'routine';
   const rel = isRoutine ? '' : relativeDay(p.plannedFor, today);
   const past = !isRoutine && p.plannedFor < today;
-  const tag = isRoutine ? 'routine' : rel === 'today' ? 'today' : past ? 'past' : 'planned';
+  const isToday = rel === 'today';
+  // A tag only when it says something: today, past, or "this is a routine".
+  const tag = isRoutine ? 'routine' : isToday ? 'today' : past ? 'past' : '';
   const title = isRoutine ? esc(p.name)
-    : esc(fmtDate(planDate(p.plannedFor))) + (rel && rel !== 'today' ? ` <span class="text-d">· ${esc(rel)}</span>` : '');
+    : esc(fmtDate(planDate(p.plannedFor))) + (rel && !isToday ? `<span class="plan-rel">${esc(rel)}</span>` : '');
   const sub = !isRoutine && p.name ? `<div class="text-d">${esc(p.name)}</div>` : '';
   const lines = (p.exercises || []).map(e =>
     `<div class="plan-line"><span class="n">${esc(e.name)}</span><span class="t">${esc(fmtTarget(e))}</span></div>`).join('');
   const startBtn = start
-    ? `<button class="mini-btn accent" onclick="event.stopPropagation(); startPlan(${Number(p.id)})">start</button>` : '';
+    ? `<button class="mini-btn ${isToday ? 'accent' : ''}" onclick="event.stopPropagation(); startPlan(${Number(p.id)})">start</button>` : '';
   return `
     <div class="plan-card ${open ? 'clickable' : ''} ${past ? 'past' : ''}" ${open ? `onclick="${open}"` : ''}>
       ${who ? `<div class="who">@${esc(p.username)}</div>` : ''}
       <div class="plan-head">
-        <div class="flex-fill"><span class="plan-tag ${rel === 'today' ? 'soon' : ''}">${tag}</span><span class="plan-title">${title}</span>${sub}</div>
+        <div class="flex-fill">${tag ? `<span class="plan-tag ${isToday ? 'soon' : ''}">${tag}</span>` : ''}<span class="plan-title">${title}</span>${sub}</div>
         ${startBtn}
       </div>
       <div class="plan-lines">${lines}</div>
@@ -2260,7 +2322,7 @@ function renderHomePlans() {
   const upcoming = myPlans.plans.filter(p => p.plannedFor >= today).slice(0, 3);
   el('home-plans').innerHTML = upcoming.map(p =>
     planCard(p, { open: `editPlan(${Number(p.id)})`, start: true, today })).join('') +
-    `<button class="btn-ghost" style="margin-top:0" onclick="newPlan('plan')">+ plan ${upcoming.length ? 'another' : 'a'} workout</button>`;
+    `<button class="btn-ghost plan-ghost" onclick="newPlan('plan')">+ plan ${upcoming.length ? 'another' : 'a'} workout</button>`;
 }
 
 function openPlans(tab) {
@@ -2332,8 +2394,8 @@ function renderPlanEditor() {
     <div class="field-label">date</div>
     <div class="date-row">
       <input class="search-input" id="pe-date" type="date" value="${esc(d.plannedFor || '')}" onchange="planMeta('plannedFor', this.value)">
-      <button class="mini-btn" onclick="planDateQuick(0)">today</button>
-      <button class="mini-btn" onclick="planDateQuick(1)">tmrw</button>
+      <button class="mini-btn date-chip" data-day="0" onclick="planDateQuick(0)">today</button>
+      <button class="mini-btn date-chip" data-day="1" onclick="planDateQuick(1)">tomorrow</button>
     </div>
     <div class="field-label">name <span style="letter-spacing:0; text-transform:none;">(optional)</span></div>
     <input class="search-input" id="pe-name" type="text" maxlength="60" placeholder="e.g. heavy legs" autocomplete="off"
@@ -2342,20 +2404,26 @@ function renderPlanEditor() {
     <input class="search-input" id="pe-name" type="text" maxlength="60" placeholder="e.g. Leg day" autocomplete="off"
       value="${esc(d.name)}" oninput="planMeta('name', this.value)" onkeydown="if(event.key==='Enter'){this.blur();}">`;
   el('pe-save').textContent = isPlan ? 'SAVE PLAN' : 'SAVE ROUTINE';
+  // One primary (save), one secondary (start), the copy action as a link, delete last.
   el('pe-actions').innerHTML = `
     <button class="btn-secondary" onclick="startFromEditor()">START NOW</button>
-    ${d.id && isPlan ? `<button class="btn-secondary" onclick="saveAsRoutine()">SAVE AS ROUTINE</button>` : ''}
-    ${d.id && !isPlan ? `<button class="btn-secondary" onclick="planFromRoutine()">PLAN FOR A DATE</button>` : ''}
-    ${d.id ? `<button class="btn-danger" onclick="deletePlan()">DELETE ${isPlan ? 'PLAN' : 'ROUTINE'}</button>` : ''}`;
+    ${d.id ? `<div class="link-row">${isPlan
+      ? `<button class="link-btn" onclick="saveAsRoutine()">save as routine</button>`
+      : `<button class="link-btn" onclick="planFromRoutine()">plan for a date</button>`}</div>
+    <button class="btn-danger" onclick="deletePlan()">DELETE ${isPlan ? 'PLAN' : 'ROUTINE'}</button>` : ''}`;
+  syncDateChips();
   renderPlanList();
 }
 
 function stepperHtml(i, field, val, label) {
-  return `<div class="stepper">
-      <button class="step-btn" onclick="planStep(${i},'${field}',-1)" aria-label="fewer ${label}">−</button>
-      <input class="step-input ${targetError(field, val) ? 'invalid' : ''}" id="pe-${field}-${i}" type="text" inputmode="numeric" autocomplete="off"
-        aria-label="${label}" value="${esc(val)}" oninput="planField(${i},'${field}',this.value)">
-      <button class="step-btn" onclick="planStep(${i},'${field}',1)" aria-label="more ${label}">+</button>
+  return `<div class="st">
+      <span class="st-k">${label}</span>
+      <div class="js-step">
+        <button class="step-btn" onclick="planStep(${i},'${field}',-1)" aria-label="fewer ${label}">−</button>
+        <input class="step-input ${targetError(field, val) ? 'invalid' : ''}" id="pe-${field}-${i}" type="text" inputmode="numeric" autocomplete="off"
+          aria-label="${label}" value="${esc(val)}" oninput="planField(${i},'${field}',this.value)">
+        <button class="step-btn" onclick="planStep(${i},'${field}',1)" aria-label="more ${label}">+</button>
+      </div>
     </div>`;
 }
 function planExErr(e) {
@@ -2369,19 +2437,14 @@ function renderPlanList() {
         <div class="disp-sm flex-fill">${esc(e.name)}</div>
         <button class="ex-del" onclick="removePlanExercise(${i})" aria-label="remove">×</button>
       </div>
-      <div class="pe-row">
+      <div class="pe-steps">
         ${stepperHtml(i, 'sets', e.sets, 'sets')}
-        <span class="step-x">×</span>
         ${stepperHtml(i, 'reps', e.reps, 'reps')}
       </div>
-      <div class="pe-row">
-        <span class="step-unit" style="width:84px;">sets × reps</span>
-      </div>
-      <div class="pe-row">
-        <span class="step-unit">@</span>
+      <div class="pe-wrow">
         <input class="w-input ${setFieldError('weight', e.weight) ? 'invalid' : ''}" id="pe-weight-${i}" type="text" inputmode="decimal" autocomplete="off"
-          placeholder="—" aria-label="target weight" value="${esc(e.weight)}" oninput="planField(${i},'weight',this.value)">
-        <span class="step-unit">lb · optional</span>
+          placeholder="optional" aria-label="target weight in lb (optional)" value="${esc(e.weight)}" oninput="planField(${i},'weight',this.value)">
+        <span class="st-k">lb</span>
       </div>
       <div class="pe-err" id="pe-err-${i}">${esc(planExErr(e))}</div>
     </div>`).join('')
@@ -2408,12 +2471,20 @@ function planMeta(field, val) {
   planDraft[field] = val;
   const inp = el(field === 'name' ? 'pe-name' : 'pe-date');
   if (inp) inp.classList.remove('invalid');
+  if (field === 'plannedFor') syncDateChips();
 }
 function planDateQuick(n) {
   if (!planDraft) return;
   planDraft.plannedFor = addDays(localISODate(), n);
   el('pe-date').value = planDraft.plannedFor;
   el('pe-date').classList.remove('invalid');
+  syncDateChips();
+}
+// The today / tomorrow chip matching the picked date is highlighted.
+function syncDateChips() {
+  const today = localISODate();
+  document.querySelectorAll('#pe-meta .date-chip').forEach(b =>
+    b.classList.toggle('accent', !!planDraft && planDraft.plannedFor === addDays(today, Number(b.dataset.day))));
 }
 function removePlanExercise(i) {
   if (!planDraft) return;
@@ -2723,6 +2794,7 @@ Object.assign(window, {
   shareWorkout, closeSharePreview, sharePreviewAgain, dismissFinished,
   openPlans, setPlansTab, newPlan, editPlan, startPlan, savePlan, deletePlan, saveAsRoutine,
   planStep, planField, planMeta, planDateQuick, removePlanExercise, startFromEditor, planFromRoutine,
+  discardWorkout,
 });
 
 // ─── Boot: require a valid token before loading the app ───────────────────────

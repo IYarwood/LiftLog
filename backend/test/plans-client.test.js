@@ -60,3 +60,45 @@ test('dates and target text', async () => {
   assert.strictEqual(relativeDay('2026-12-09', '2026-12-01'), '');
   assert.strictEqual(planDate('2026-12-01').getDate(), 1, 'local date, not shifted by UTC');
 });
+
+test('save fills a planned row\'s blank fields from its target', async () => {
+  const { setSaveValues } = await load();
+  const planned = { targetReps: 8, targetWeight: 225 };
+  assert.deepStrictEqual(setSaveValues({ reps: '', weight: '', ...planned }), { reps: 8, weight: 225 }, 'untouched → the target');
+  assert.deepStrictEqual(setSaveValues({ reps: null, weight: null, ...planned }), { reps: 8, weight: 225 });
+  assert.deepStrictEqual(setSaveValues({ reps: '6', weight: '', ...planned }), { reps: 6, weight: 225 }, 'typed reps kept, weight from target');
+  assert.deepStrictEqual(setSaveValues({ reps: '', weight: '200,5', ...planned }), { reps: 8, weight: 200.5 });
+  assert.deepStrictEqual(setSaveValues({ reps: '5', weight: '185', ...planned }), { reps: 5, weight: 185 });
+  // No target weight: blank weight saves as 0, like a normal row (bodyweight).
+  assert.deepStrictEqual(setSaveValues({ reps: '', weight: '', targetReps: 12, targetWeight: null }), { reps: 12, weight: 0 });
+});
+
+test('a normal row with both fields blank (or 0 × 0) is not saved', async () => {
+  const { setSaveValues } = await load();
+  assert.strictEqual(setSaveValues({ reps: '', weight: '', targetReps: null }), null);
+  assert.strictEqual(setSaveValues({ reps: null, weight: null }), null);
+  assert.strictEqual(setSaveValues({ reps: '0', weight: '0' }), null);
+  assert.strictEqual(setSaveValues({ reps: '0', weight: '', targetReps: 8, targetWeight: null }), null, 'typed 0 is not blank');
+  assert.deepStrictEqual(setSaveValues({ reps: '10', weight: '' }), { reps: 10, weight: 0 });
+  assert.deepStrictEqual(setSaveValues({ reps: '', weight: '135' }), { reps: 0, weight: 135 });
+});
+
+test('hasLoggedSet: unfilled planned rows and blank rows are not "logged"', async () => {
+  const { hasLoggedSet } = await load();
+  const t = { targetReps: 8, targetWeight: null };
+  assert.strictEqual(hasLoggedSet({ exercises: [] }), false);
+  assert.strictEqual(hasLoggedSet({ exercises: [{ sets: [{ reps: '', weight: '', savedAt: null, ...t }, { reps: '', weight: '' }] }] }), false);
+  assert.strictEqual(hasLoggedSet({ exercises: [{ sets: [{ reps: '0', weight: '0', savedAt: 'x' }] }] }), false);
+  assert.strictEqual(hasLoggedSet({ exercises: [{ sets: [{ reps: '', weight: '', ...t }, { reps: '5', weight: '', savedAt: null }] }] }), true, 'typed, not yet saved');
+  assert.strictEqual(hasLoggedSet({ exercises: [{ sets: [{ reps: 5, weight: 100, savedAt: 'x', ...t }] }] }), true);
+});
+
+test('plural and "in N days"', async () => {
+  const { plural, relativeDay } = await load();
+  assert.strictEqual(plural(1, 'set'), '1 set');
+  assert.strictEqual(plural(0, 'exercise'), '0 exercises');
+  assert.strictEqual(plural(2, 'exercise'), '2 exercises');
+  assert.strictEqual(relativeDay('2026-12-05', '2026-12-01'), 'in 4 days');
+  assert.strictEqual(relativeDay('2026-12-07', '2026-12-01'), 'in 6 days');
+  assert.strictEqual(relativeDay('2026-12-08', '2026-12-01'), '');
+});

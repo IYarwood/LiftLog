@@ -93,7 +93,7 @@ router.post('/', async (req, res) => {
   try {
     const id = await tx(async (client) => {
       // Serialise this user's creates so the cap can't be raced past.
-      await client.query('SELECT 1 FROM users WHERE id = $1 FOR UPDATE', [req.userId]);
+      await client.query('SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE', [req.userId]);
       const n = await client.query('SELECT count(*)::int AS n FROM plans WHERE user_id = $1', [req.userId]);
       if (n.rows[0].n >= MAX_PLANS_PER_USER) return null;
       const ins = await client.query(
@@ -169,7 +169,7 @@ router.post('/:id/start', async (req, res) => {
     const out = await tx(async (client) => {
       // Lock the user so two starts (double tap, two devices) can't both
       // create a workout, and the plan so it can't be edited/deleted meanwhile.
-      await client.query('SELECT 1 FROM users WHERE id = $1 FOR UPDATE', [req.userId]);
+      await client.query('SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE', [req.userId]);
       const p = await client.query('SELECT id, kind FROM plans WHERE id = $1 AND user_id = $2 FOR UPDATE', [id, req.userId]);
       if (!p.rows.length) return { status: 404 };
       const act = await client.query(

@@ -1,11 +1,43 @@
-// Planned workouts + routines: pure helpers (browser ES module, no
-// dependencies; also imported by backend/test/plans-client.test.js).
+// Planned workouts + routines: pure helpers (browser ES module; also imported
+// by backend/test/plans-client.test.js).
 // Limits match the server (backend/src/validation/plan.js).
+import { setFieldNumber } from './setFields.js?v=dev';
 
 export const PLAN_LIMITS = { sets: [1, 20], reps: [1, 100] };
 export const DEFAULT_TARGET = { sets: 3, reps: 8 };
 
 const isBlank = (v) => v === '' || v === null || v === undefined || (typeof v === 'string' && !v.trim());
+
+// What tapping "save" on a set row stores, or null if there is nothing to
+// save. A blank field of a planned row takes the plan's target (the row shows
+// it as placeholder text, so saving it untouched means "did it as planned");
+// any other blank field is 0, as before. A set with neither reps nor weight
+// (0 × 0) is not a set: null, and the server refuses it too (code empty_set).
+// Expects values that already passed setErrorText (valid or blank).
+export function setSaveValues(s) {
+  let reps = setFieldNumber(s.reps);
+  let weight = setFieldNumber(s.weight);
+  if (s.targetReps != null) {
+    reps = reps ?? s.targetReps;
+    weight = weight ?? s.targetWeight ?? null;
+  }
+  reps = reps ?? 0;
+  weight = weight ?? 0;
+  return reps > 0 || weight > 0 ? { reps, weight } : null;
+}
+
+// Does a (live) workout hold anything worth finishing: a set with reps or
+// weight, typed or saved, once unfilled planned rows are dropped? Same rule as
+// the server's 409 empty_workout on PATCH /finish.
+export function hasLoggedSet(session) {
+  return (pruneUnfilledPlanned(session).exercises || []).some(ex =>
+    (ex.sets || []).some(st => setFieldNumber(st.reps) > 0 || setFieldNumber(st.weight) > 0));
+}
+
+// "1 set", "2 sets", "0 exercises".
+export function plural(n, word) {
+  return `${n} ${word}${n === 1 ? '' : 's'}`;
+}
 
 // A set row created from a plan that the user never filled in: it has a target
 // but no reps, no weight and wasn't saved. Such rows are a target, not a set.
@@ -63,10 +95,12 @@ export function planDate(iso) {
   const [y, m, d] = String(iso).split('-').map(Number);
   return new Date(y, m - 1, d);
 }
-// "today" / "tomorrow" / "yesterday" relative to `today` (YYYY-MM-DD), else ''.
+// "today" / "tomorrow" / "in N days" (up to 6) / "yesterday" relative to
+// `today` (YYYY-MM-DD), else ''.
 export function relativeDay(iso, today = localISODate()) {
   if (iso === today) return 'today';
   if (iso === addDays(today, 1)) return 'tomorrow';
   if (iso === addDays(today, -1)) return 'yesterday';
+  for (let n = 2; n <= 6; n++) if (iso === addDays(today, n)) return `in ${n} days`;
   return '';
 }

@@ -28,10 +28,19 @@ let token;
 let seq = 0;
 
 const authed = (r) => r.set('Authorization', `Bearer ${token}`);
+let userId;
+// The first session goes through POST /api/sessions. Later ones are inserted
+// directly: these tests use several live sessions side by side, which the API
+// no longer allows (one workout in progress at a time → 409), but which old
+// data can still hold.
 async function newSession() {
   const id = ID('sess' + (++seq));
-  const res = await authed(request(app).post('/api/sessions')).send({ id, startedAt: new Date().toISOString() });
-  assert.strictEqual(res.status, 200);
+  if (seq === 1) {
+    const res = await authed(request(app).post('/api/sessions')).send({ id, startedAt: new Date().toISOString() });
+    assert.strictEqual(res.status, 200);
+  } else {
+    await pool.query('INSERT INTO sessions (id, started_at, user_id) VALUES ($1, NOW(), $2)', [id, userId]);
+  }
   return id;
 }
 const addEx = (sid, id, name, position = 0) =>
@@ -52,6 +61,7 @@ describe('session exercises (integration, real test DB)', { skip }, () => {
     const u = await pool.query(
       "INSERT INTO users (username, password_hash) VALUES ($1, 'x') RETURNING id", [`zzsx_user_${tag}`]
     );
+    userId = u.rows[0].id;
     token = signToken({ userId: u.rows[0].id, username: `zzsx_user_${tag}` });
   });
 
@@ -227,7 +237,8 @@ describe('session exercises (integration, real test DB)', { skip }, () => {
     await addEx(sid, ID('t1'), 'Plank');
     const base = `/api/sessions/${sid}/exercises/${ID('t1')}/sets`;
     await authed(request(app).post(base)).send({ id: ID('ts') });
-    const patch = (savedAt) => authed(request(app).patch(`${base}/${ID('ts')}`)).send({ savedAt });
+    // reps sent too: saving a set with neither reps nor weight is refused (empty_set).
+    const patch = (savedAt) => authed(request(app).patch(`${base}/${ID('ts')}`)).send({ savedAt, reps: 1 });
     for (const s of ['2026-11-22T01:00:00.000Z', '2026-11-22T01:00Z', '2026-11-22T01:00:00.123456Z',
                      '2026-11-22T01:00:00+02:00', '2024-02-29T00:00:00Z']) {
       assert.strictEqual((await patch(s)).status, 200, s);

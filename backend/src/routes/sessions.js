@@ -143,18 +143,41 @@ router.get('/:id', async (req, res) => {
 
 // POST /api/sessions — start a new session for this user
 // body: { id: string, startedAt: string }
+// One workout at a time, same rule as POST /api/plans/:id/start: 409
+// { error, activeId } if one is already in progress (also what a retried
+// start gets, with its own id). The user row is locked (FOR NO KEY UPDATE)
+// so two concurrent starts can't both get in.
 router.post('/', async (req, res) => {
   const { id, startedAt } = req.body;
   if (!id || !startedAt) return res.status(400).json({ error: 'id and startedAt required' });
+  let client;
+  let brokenErr;
   try {
-    await pool.query(
+    client = await pool.connect();
+    await client.query('BEGIN');
+    await client.query('SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE', [req.userId]);
+    const act = await client.query(
+      'SELECT id FROM sessions WHERE user_id = $1 AND finished_at IS NULL ORDER BY started_at DESC LIMIT 1',
+      [req.userId]
+    );
+    if (act.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'a workout is already in progress', activeId: act.rows[0].id });
+    }
+    await client.query(
       'INSERT INTO sessions (id, started_at, user_id) VALUES ($1, $2, $3)',
       [id, startedAt, req.userId]
     );
+    await client.query('COMMIT');
     res.json({ ok: true, id });
   } catch (err) {
+    if (client) {
+      try { await client.query('ROLLBACK'); } catch (rbErr) { brokenErr = rbErr; }
+    }
     console.error(err);
     res.status(500).json({ error: 'Failed to create session' });
+  } finally {
+    if (client) client.release(brokenErr);
   }
 });
 
@@ -168,6 +191,10 @@ router.post('/', async (req, res) => {
 // target, not a set: it must never count in history, set counts, PRs, volume,
 // the share card or the leaderboard. Rows logged the normal way (no target)
 // are left exactly as before.
+// A workout with nothing logged (after that prune, no set with reps > 0 or
+// weight > 0) is not finished: 409 { code: 'empty_workout' } and the whole
+// transaction is rolled back, so the planned rows are still there. The client
+// offers to discard it (DELETE /api/sessions/:id) or go back and log a set.
 router.patch('/:id/finish', async (req, res) => {
   let client;
   let brokenErr;
@@ -200,6 +227,15 @@ router.patch('/:id/finish', async (req, res) => {
             AND NOT EXISTS (SELECT 1 FROM sets st WHERE st.session_exercise_id = se.id)`,
         [touched, req.params.id]
       );
+    }
+    const logged = await client.query(
+      `SELECT 1 FROM sets st JOIN session_exercises se ON se.id = st.session_exercise_id
+        WHERE se.session_id = $1 AND (st.reps > 0 OR st.weight > 0) LIMIT 1`,
+      [req.params.id]
+    );
+    if (!logged.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'nothing logged in this workout', code: 'empty_workout' });
     }
     await client.query('COMMIT');
     res.json({ ok: true });
@@ -372,6 +408,21 @@ router.patch('/:id/exercises/:exId/sets/:setId', async (req, res) => {
     // delete the set instead. Keeps a stray null from wiping a logged lift.
     if (st.finished && ((has('reps') && fields.reps === null) || (has('weight') && fields.weight === null))) {
       return res.status(400).json({ error: "a finished workout's set can't be cleared — enter a value or delete the set" });
+    }
+    // Saving (savedAt sent) a set that would end up with neither reps nor
+    // weight (both empty or 0) is refused: a 0 × 0 set is not a set. Only the
+    // "save" tap sends savedAt; typing and the finished-workout edit flow
+    // don't, so neither is affected.
+    if (has('savedAt')) {
+      const cur = await pool.query('SELECT reps, weight FROM sets WHERE id = $1 AND session_exercise_id = $2',
+        [req.params.setId, req.params.exId]);
+      if (cur.rows.length) {
+        const reps = has('reps') ? fields.reps : cur.rows[0].reps;
+        const weight = has('weight') ? fields.weight : cur.rows[0].weight;
+        if (!(Number(reps) > 0) && !(Number(weight) > 0)) {
+          return res.status(400).json({ error: 'enter reps or weight before saving the set', code: 'empty_set' });
+        }
+      }
     }
     // $1/$3 say whether reps/weight were sent; if so, $2/$4 (possibly null)
     // replace the stored value.

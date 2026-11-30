@@ -70,19 +70,43 @@ test('GET /api/sessions/:id returns 404 when the session is not owned', async ()
   assert.strictEqual(res.status, 404);
 });
 
+// POST /api/sessions runs in a transaction on its own client (user lock +
+// "already in progress?" check + insert), so mock pool.connect.
+function mockClient(activeRows) {
+  const calls = [];
+  mock.method(pool, 'connect', async () => ({
+    query: async (sql, params) => {
+      calls.push({ sql, params });
+      if (/finished_at IS NULL/.test(sql)) return { rows: activeRows, rowCount: activeRows.length };
+      return { rows: [], rowCount: 1 };
+    },
+    release() {},
+  }));
+  return calls;
+}
+
 test('POST /api/sessions inserts with the user_id', async () => {
-  let captured;
-  mock.method(pool, 'query', async (sql, params) => {
-    captured = { sql, params };
-    return { rows: [], rowCount: 1 };
-  });
+  const calls = mockClient([]);
   const res = await request(app)
     .post('/api/sessions')
     .set('Authorization', `Bearer ${token}`)
     .send({ id: 'x', startedAt: '2026-01-01T00:00:00.000Z' });
   assert.strictEqual(res.status, 200);
-  assert.match(captured.sql, /user_id/);
-  assert.deepStrictEqual(captured.params, ['x', '2026-01-01T00:00:00.000Z', 7]);
+  const ins = calls.find(c => /INSERT INTO sessions/.test(c.sql));
+  assert.match(ins.sql, /user_id/);
+  assert.deepStrictEqual(ins.params, ['x', '2026-01-01T00:00:00.000Z', 7]);
+  assert.ok(calls.some(c => /FROM users WHERE id = \$1 FOR NO KEY UPDATE/.test(c.sql)), 'locks the user row');
+});
+
+test('POST /api/sessions is a 409 with activeId while a workout is in progress', async () => {
+  const calls = mockClient([{ id: 'live1' }]);
+  const res = await request(app)
+    .post('/api/sessions')
+    .set('Authorization', `Bearer ${token}`)
+    .send({ id: 'y', startedAt: '2026-01-01T00:00:00.000Z' });
+  assert.strictEqual(res.status, 409);
+  assert.strictEqual(res.body.activeId, 'live1');
+  assert.ok(!calls.some(c => /INSERT INTO sessions/.test(c.sql)), 'nothing inserted');
 });
 
 test('POST nested set returns 404 when the exercise is not in the owned session', async () => {

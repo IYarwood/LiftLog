@@ -1,0 +1,228 @@
+const crypto = require('node:crypto');
+const router = require('express').Router();
+const pool = require('../db/pool');
+const { hydrateSessions } = require('../db/hydrate');
+const { PLAN_COLS, hydratePlans } = require('../db/plans');
+const { parsePlan } = require('../validation/plan');
+
+// Planned workouts ("plans", one-off, for a date) and routines (reusable
+// templates). Mounted behind requireAuth: every query is scoped to req.userId,
+// and anything that isn't the caller's own plan is a 404.
+// Plans never touch sessions/sets until started, so they can't count toward
+// stats, PRs, streaks or the leaderboard.
+
+const MAX_PLANS_PER_USER = 200;   // plans + routines together
+
+// Same id style as the client's uid(): '_' + random text.
+const newId = () => '_' + crypto.randomBytes(12).toString('base64url');
+
+// The caller's plan `id` (a positive integer string) or null.
+function planId(raw) {
+  return /^\d{1,9}$/.test(String(raw)) ? Number(raw) : null;
+}
+
+async function fetchOwnPlan(id, userId, client = pool) {
+  const r = await client.query(`SELECT ${PLAN_COLS} FROM plans p WHERE p.id = $1 AND p.user_id = $2 AND p.started_session_id IS NULL`, [id, userId]);
+  if (!r.rows.length) return null;
+  return (await hydratePlans(r.rows))[0];
+}
+
+async function insertExercises(client, id, exercises) {
+  for (let i = 0; i < exercises.length; i++) {
+    const e = exercises[i];
+    await client.query(
+      `INSERT INTO plan_exercises (plan_id, position, name, target_sets, target_reps, target_weight)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [id, i, e.name, e.sets, e.reps, e.weight]
+    );
+  }
+}
+
+// Run fn(client) in a transaction; ROLLBACK on any error.
+async function tx(fn) {
+  const client = await pool.connect();
+  let broken;
+  try {
+    await client.query('BEGIN');
+    const out = await fn(client);
+    await client.query('COMMIT');
+    return out;
+  } catch (err) {
+    try { await client.query('ROLLBACK'); } catch (rbErr) { broken = rbErr; }
+    throw err;
+  } finally {
+    client.release(broken);
+  }
+}
+
+// GET /api/plans — { plans: [...one-off, soonest first], routines: [...by name] }
+router.get('/', async (req, res) => {
+  try {
+    const r = await pool.query(
+      `SELECT ${PLAN_COLS} FROM plans p WHERE p.user_id = $1 AND p.started_session_id IS NULL
+        ORDER BY p.planned_for ASC NULLS LAST, lower(p.name) ASC, p.id ASC`,
+      [req.userId]
+    );
+    const all = await hydratePlans(r.rows);
+    res.json({ plans: all.filter(p => p.kind === 'plan'), routines: all.filter(p => p.kind === 'routine') });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to fetch plans' });
+  }
+});
+
+// GET /api/plans/:id
+router.get('/:id', async (req, res) => {
+  const id = planId(req.params.id);
+  if (!id) return res.status(404).json({ error: 'Not found' });
+  try {
+    const plan = await fetchOwnPlan(id, req.userId);
+    if (!plan) return res.status(404).json({ error: 'Not found' });
+    res.json(plan);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to fetch plan' });
+  }
+});
+
+// POST /api/plans — body { kind: 'plan'|'routine', name?, plannedFor?, exercises: [{ name, sets, reps, weight? }] }
+// "Save as routine" is just a POST with kind 'routine' and the plan's exercises.
+router.post('/', async (req, res) => {
+  const { plan, error } = parsePlan(req.body);
+  if (error) return res.status(400).json({ error });
+  try {
+    const id = await tx(async (client) => {
+      // Serialise this user's creates so the cap can't be raced past.
+      await client.query('SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE', [req.userId]);
+      const n = await client.query('SELECT count(*)::int AS n FROM plans WHERE user_id = $1', [req.userId]);
+      if (n.rows[0].n >= MAX_PLANS_PER_USER) return null;
+      const ins = await client.query(
+        'INSERT INTO plans (user_id, kind, name, planned_for) VALUES ($1, $2, $3, $4) RETURNING id',
+        [req.userId, plan.kind, plan.name, plan.plannedFor]
+      );
+      await insertExercises(client, ins.rows[0].id, plan.exercises);
+      return ins.rows[0].id;
+    });
+    if (id === null) return res.status(400).json({ error: `you can keep at most ${MAX_PLANS_PER_USER} plans and routines` });
+    res.json(await fetchOwnPlan(id, req.userId));
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to save plan' });
+  }
+});
+
+// PUT /api/plans/:id — replace name / date / exercises (kind can't change)
+router.put('/:id', async (req, res) => {
+  const id = planId(req.params.id);
+  if (!id) return res.status(404).json({ error: 'Not found' });
+  try {
+    const cur = await pool.query('SELECT kind FROM plans WHERE id = $1 AND user_id = $2 AND started_session_id IS NULL', [id, req.userId]);
+    if (!cur.rows.length) return res.status(404).json({ error: 'Not found' });
+    const { plan, error } = parsePlan(req.body, cur.rows[0].kind);
+    if (error) return res.status(400).json({ error });
+    const ok = await tx(async (client) => {
+      const u = await client.query(
+        `UPDATE plans SET name = $1, planned_for = $2, updated_at = NOW()
+          WHERE id = $3 AND user_id = $4 AND started_session_id IS NULL`,
+        [plan.name, plan.plannedFor, id, req.userId]
+      );
+      if (!u.rowCount) return false;   // deleted (or started) meanwhile
+      await client.query('DELETE FROM plan_exercises WHERE plan_id = $1', [id]);
+      await insertExercises(client, id, plan.exercises);
+      return true;
+    });
+    if (!ok) return res.status(404).json({ error: 'Not found' });
+    res.json(await fetchOwnPlan(id, req.userId));
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to save plan' });
+  }
+});
+
+// DELETE /api/plans/:id
+router.delete('/:id', async (req, res) => {
+  const id = planId(req.params.id);
+  if (!id) return res.status(404).json({ error: 'Not found' });
+  try {
+    const r = await pool.query('DELETE FROM plans WHERE id = $1 AND user_id = $2 AND started_session_id IS NULL', [id, req.userId]);
+    if (!r.rowCount) return res.status(404).json({ error: 'Not found' });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to delete plan' });
+  }
+});
+
+// POST /api/plans/:id/start — turn a plan into today's live workout.
+// Creates a normal in-progress session with the plan's exercises, and for each
+// exercise N empty set rows (N = target sets) that carry the target reps/weight
+// (sets.target_reps / target_weight) for the UI to show as placeholders. Their
+// reps/weight stay NULL until the user types them; rows still empty when the
+// workout is finished are deleted then (sessions.js PATCH /:id/finish).
+// A one-off plan is used up (hidden until the workout is finished, then
+// deleted; back if the workout is discarded); a routine stays.
+// 409 { error, activeId } if a workout is already in progress.
+// 200 → the new session, same shape as GET /api/sessions/active.
+router.post('/:id/start', async (req, res) => {
+  const id = planId(req.params.id);
+  if (!id) return res.status(404).json({ error: 'Not found' });
+  try {
+    const out = await tx(async (client) => {
+      // Lock the user so two starts (double tap, two devices) can't both
+      // create a workout, and the plan so it can't be edited/deleted meanwhile.
+      await client.query('SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE', [req.userId]);
+      const p = await client.query('SELECT id, kind FROM plans WHERE id = $1 AND user_id = $2 AND started_session_id IS NULL FOR UPDATE', [id, req.userId]);
+      if (!p.rows.length) return { status: 404 };
+      const act = await client.query(
+        'SELECT id FROM sessions WHERE user_id = $1 AND finished_at IS NULL ORDER BY started_at DESC LIMIT 1',
+        [req.userId]
+      );
+      if (act.rows.length) return { status: 409, activeId: act.rows[0].id };
+
+      const ex = await client.query(
+        'SELECT name, target_sets, target_reps, target_weight FROM plan_exercises WHERE plan_id = $1 ORDER BY position ASC, id ASC',
+        [id]
+      );
+      const sessionId = newId();
+      await client.query(
+        'INSERT INTO sessions (id, started_at, user_id) VALUES ($1, NOW(), $2)',
+        [sessionId, req.userId]
+      );
+      for (let i = 0; i < ex.rows.length; i++) {
+        const e = ex.rows[i];
+        const exId = newId();
+        await client.query(
+          'INSERT INTO session_exercises (id, session_id, name, position) VALUES ($1, $2, $3, $4)',
+          [exId, sessionId, e.name, i]
+        );
+        for (let k = 0; k < e.target_sets; k++) {
+          await client.query(
+            `INSERT INTO sets (id, session_exercise_id, position, target_reps, target_weight)
+             VALUES ($1, $2, $3, $4, $5)`,
+            [newId(), exId, k, e.target_reps, e.target_weight]
+          );
+        }
+      }
+      // A one-off plan is used up, but only soft: it points at the workout and
+      // is hidden. Finishing the workout deletes it; discarding the workout
+      // brings it back (FK ON DELETE SET NULL).
+      if (p.rows[0].kind === 'plan') {
+        await client.query('UPDATE plans SET started_session_id = $1 WHERE id = $2', [sessionId, id]);
+      }
+      return { status: 200, sessionId };
+    });
+    if (out.status === 404) return res.status(404).json({ error: 'Not found' });
+    if (out.status === 409) {
+      return res.status(409).json({ error: 'finish the workout in progress first', activeId: out.activeId });
+    }
+    const s = await pool.query('SELECT * FROM sessions WHERE id = $1 AND user_id = $2', [out.sessionId, req.userId]);
+    const [session] = await hydrateSessions(s.rows);
+    session.editableUntil = null;
+    res.json(session);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to start plan' });
+  }
+});
+
+module.exports = router;

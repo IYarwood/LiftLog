@@ -68,6 +68,8 @@ async function hydrateSession(sess) {
         reps: s.reps,
         weight: toWeight(s.weight),
         savedAt: s.saved_at,
+        targetReps: s.target_reps ?? null,
+        targetWeight: toWeight(s.target_weight),
       })),
     };
   }));
@@ -141,18 +143,41 @@ router.get('/:id', async (req, res) => {
 
 // POST /api/sessions — start a new session for this user
 // body: { id: string, startedAt: string }
+// One workout at a time, same rule as POST /api/plans/:id/start: 409
+// { error, activeId } if one is already in progress (also what a retried
+// start gets, with its own id). The user row is locked (FOR NO KEY UPDATE)
+// so two concurrent starts can't both get in.
 router.post('/', async (req, res) => {
   const { id, startedAt } = req.body;
   if (!id || !startedAt) return res.status(400).json({ error: 'id and startedAt required' });
+  let client;
+  let brokenErr;
   try {
-    await pool.query(
+    client = await pool.connect();
+    await client.query('BEGIN');
+    await client.query('SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE', [req.userId]);
+    const act = await client.query(
+      'SELECT id FROM sessions WHERE user_id = $1 AND finished_at IS NULL ORDER BY started_at DESC LIMIT 1',
+      [req.userId]
+    );
+    if (act.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'a workout is already in progress', activeId: act.rows[0].id });
+    }
+    await client.query(
       'INSERT INTO sessions (id, started_at, user_id) VALUES ($1, $2, $3)',
       [id, startedAt, req.userId]
     );
+    await client.query('COMMIT');
     res.json({ ok: true, id });
   } catch (err) {
+    if (client) {
+      try { await client.query('ROLLBACK'); } catch (rbErr) { brokenErr = rbErr; }
+    }
     console.error(err);
     res.status(500).json({ error: 'Failed to create session' });
+  } finally {
+    if (client) client.release(brokenErr);
   }
 });
 
@@ -160,26 +185,95 @@ router.post('/', async (req, res) => {
 // Finishing an already-finished session is a no-op 200 (a retried request): it
 // must NOT move finished_at, or an old workout could be pulled into this week's
 // leaderboard and get a fresh edit window.
+// In the same transaction, before anything is checked:
+//  1. a planned row (from POST /api/plans/:id/start) that is not saved and has
+//     exactly one of reps/weight typed gets the other from its target (weight:
+//     target or 0) — what tapping "save" would have stored;
+//  2. every unsaved set that is still 0/empty x 0/empty is deleted (an
+//     untouched planned row is a target, not a set; a typed 0/0 is not a set
+//     either), and so is an exercise left with no sets by that. Such rows must
+//     never count in history, set counts, PRs, volume, the share card or the
+//     leaderboard;
+//  3. the one-off plan this workout was started from is deleted for good.
+// A workout with nothing logged (after that prune, no set with reps > 0 or
+// weight > 0) is not finished: 409 { code: 'empty_workout' } and the whole
+// transaction is rolled back, so the planned rows are still there. The client
+// offers to discard it (DELETE /api/sessions/:id) or go back and log a set.
 router.patch('/:id/finish', async (req, res) => {
+  let client;
+  let brokenErr;
   try {
-    const result = await pool.query(
+    client = await pool.connect();
+    await client.query('BEGIN');
+    const result = await client.query(
       'UPDATE sessions SET finished_at = NOW() WHERE id = $1 AND user_id = $2 AND finished_at IS NULL',
       [req.params.id, req.userId]
     );
     if (result.rowCount === 0) {
+      await client.query('ROLLBACK');
       const exists = await pool.query('SELECT 1 FROM sessions WHERE id = $1 AND user_id = $2', [req.params.id, req.userId]);
       if (!exists.rows.length) return res.status(404).json({ error: 'Not found' });
+      return res.json({ ok: true });
     }
+    await client.query(
+      `UPDATE sets st SET reps = COALESCE(st.reps, st.target_reps),
+                          weight = COALESCE(st.weight, st.target_weight, 0)
+         FROM session_exercises se
+        WHERE st.session_exercise_id = se.id AND se.session_id = $1
+          AND st.target_reps IS NOT NULL AND st.saved_at IS NULL
+          AND ((st.reps IS NULL) <> (st.weight IS NULL))`,
+      [req.params.id]
+    );
+    const pruned = await client.query(
+      `DELETE FROM sets st USING session_exercises se
+        WHERE st.session_exercise_id = se.id AND se.session_id = $1
+          AND st.saved_at IS NULL
+          AND COALESCE(st.reps, 0) = 0 AND COALESCE(st.weight, 0) = 0
+        RETURNING st.session_exercise_id`,
+      [req.params.id]
+    );
+    const touched = [...new Set(pruned.rows.map(r => r.session_exercise_id))];
+    if (touched.length) {
+      await client.query(
+        `DELETE FROM session_exercises se
+          WHERE se.id = ANY($1) AND se.session_id = $2
+            AND NOT EXISTS (SELECT 1 FROM sets st WHERE st.session_exercise_id = se.id)`,
+        [touched, req.params.id]
+      );
+    }
+    const logged = await client.query(
+      `SELECT 1 FROM sets st JOIN session_exercises se ON se.id = st.session_exercise_id
+        WHERE se.session_id = $1 AND (st.reps > 0 OR st.weight > 0) LIMIT 1`,
+      [req.params.id]
+    );
+    if (!logged.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'nothing logged in this workout', code: 'empty_workout' });
+    }
+    await client.query('DELETE FROM plans WHERE started_session_id = $1 AND user_id = $2', [req.params.id, req.userId]);
+    await client.query('COMMIT');
     res.json({ ok: true });
   } catch (err) {
+    if (client) {
+      try { await client.query('ROLLBACK'); } catch (rbErr) { brokenErr = rbErr; }
+    }
     console.error(err);
     res.status(500).json({ error: 'Failed to finish session' });
+  } finally {
+    if (client) client.release(brokenErr);
   }
 });
 
 // DELETE /api/sessions/:id — delete one of this user's workouts (with its
 // exercises and sets). A finished workout only within its edit window.
+// ?discard=1     — throw away a LIVE workout: 409 { code: 'already_finished' }
+//                  if it was finished meanwhile (e.g. on another device).
+// ?discard=empty — same, and only if nothing is logged in it (no set with
+//                  reps > 0 or weight > 0): else 409 { code: 'has_sets' }.
+// Either way a one-off plan it was started from comes back (plans FK ON
+// DELETE SET NULL); the response says so with planRestored.
 router.delete('/:id', async (req, res) => {
+  if (req.query.discard !== undefined) return discardSession(req, res);
   try {
     const r = await pool.query(
       `SELECT ${EDIT_STATE_SQL(3)} FROM sessions s WHERE s.id = $1 AND s.user_id = $2`,
@@ -194,6 +288,44 @@ router.delete('/:id', async (req, res) => {
     res.status(500).json({ error: 'Failed to delete workout' });
   }
 });
+
+async function discardSession(req, res) {
+  const mode = req.query.discard;
+  if (mode !== '1' && mode !== 'empty') return res.status(400).json({ error: "discard must be '1' or 'empty'" });
+  let client;
+  let brokenErr;
+  try {
+    client = await pool.connect();
+    await client.query('BEGIN');
+    const s = await client.query(
+      'SELECT finished_at FROM sessions WHERE id = $1 AND user_id = $2 FOR UPDATE',
+      [req.params.id, req.userId]
+    );
+    const fail = async (status, body) => { await client.query('ROLLBACK'); res.status(status).json(body); };
+    if (!s.rows.length) return fail(404, { error: 'Not found' });
+    if (s.rows[0].finished_at) return fail(409, { error: 'this workout was already finished', code: 'already_finished' });
+    if (mode === 'empty') {
+      const logged = await client.query(
+        `SELECT 1 FROM sets st JOIN session_exercises se ON se.id = st.session_exercise_id
+          WHERE se.session_id = $1 AND (st.reps > 0 OR st.weight > 0) LIMIT 1`,
+        [req.params.id]
+      );
+      if (logged.rows.length) return fail(409, { error: 'this workout has logged sets', code: 'has_sets' });
+    }
+    const plan = await client.query('SELECT 1 FROM plans WHERE started_session_id = $1', [req.params.id]);
+    await client.query('DELETE FROM sessions WHERE id = $1 AND user_id = $2', [req.params.id, req.userId]);
+    await client.query('COMMIT');
+    res.json({ ok: true, planRestored: plan.rows.length > 0 });
+  } catch (err) {
+    if (client) {
+      try { await client.query('ROLLBACK'); } catch (rbErr) { brokenErr = rbErr; }
+    }
+    console.error(err);
+    res.status(500).json({ error: 'Failed to discard workout' });
+  } finally {
+    if (client) client.release(brokenErr);
+  }
+}
 
 // POST /api/sessions/:id/exercises — add an exercise to this user's session
 // body: { id: string, name: string (trimmed, Title Cased; 1–60 chars) }
@@ -335,6 +467,21 @@ router.patch('/:id/exercises/:exId/sets/:setId', async (req, res) => {
     // delete the set instead. Keeps a stray null from wiping a logged lift.
     if (st.finished && ((has('reps') && fields.reps === null) || (has('weight') && fields.weight === null))) {
       return res.status(400).json({ error: "a finished workout's set can't be cleared — enter a value or delete the set" });
+    }
+    // Saving (savedAt sent) a set that would end up with neither reps nor
+    // weight (both empty or 0) is refused: a 0 × 0 set is not a set. Only the
+    // "save" tap sends savedAt; typing and the finished-workout edit flow
+    // don't, so neither is affected.
+    if (has('savedAt')) {
+      const cur = await pool.query('SELECT reps, weight FROM sets WHERE id = $1 AND session_exercise_id = $2',
+        [req.params.setId, req.params.exId]);
+      if (cur.rows.length) {
+        const reps = has('reps') ? fields.reps : cur.rows[0].reps;
+        const weight = has('weight') ? fields.weight : cur.rows[0].weight;
+        if (!(Number(reps) > 0) && !(Number(weight) > 0)) {
+          return res.status(400).json({ error: 'enter reps or weight before saving the set', code: 'empty_set' });
+        }
+      }
     }
     // $1/$3 say whether reps/weight were sent; if so, $2/$4 (possibly null)
     // replace the stored value.

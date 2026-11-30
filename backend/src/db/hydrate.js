@@ -34,6 +34,9 @@ async function hydrateSessions(rows) {
       reps: s.reps,
       weight: toWeight(s.weight),
       savedAt: s.saved_at,
+      // Set rows created from a plan carry its target (else null), see routes/plans.js.
+      targetReps: s.target_reps ?? null,
+      targetWeight: toWeight(s.target_weight),
     });
   }
   const exBySession = new Map();

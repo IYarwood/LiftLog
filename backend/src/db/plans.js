@@ -1,0 +1,68 @@
+const pool = require('./pool');
+const { toWeight } = require('./hydrate');
+const { TIMEZONE } = require('../leaderboard/points');
+
+// A started one-off plan (started_session_id set) is "in progress" as a
+// workout: every plan query hides it (started_session_id IS NULL). See
+// routes/plans.js start.
+// Columns to SELECT from `plans p`. planned_for is sent as the 'YYYY-MM-DD'
+// text it was stored as: node-postgres would turn a DATE into a JS Date at
+// the server's local midnight, which can shift the day.
+const PLAN_COLS = `p.id, p.user_id, p.kind, p.name, to_char(p.planned_for, 'YYYY-MM-DD') AS planned_for,
+  p.created_at, p.updated_at`;
+
+// "Today" for plans, in the same timezone the leaderboard uses. A plan for an
+// earlier day is no longer "upcoming" to friends. $N is the timezone param.
+const TODAY_SQL = (n) => `(NOW() AT TIME ZONE $${n})::date`;
+
+// Attach exercises to already-fetched plan rows (one query). Adds
+// `username` when the row has one (friend/feed views).
+async function hydratePlans(rows) {
+  if (!rows.length) return [];
+  const ex = await pool.query(
+    `SELECT plan_id, name, target_sets, target_reps, target_weight
+       FROM plan_exercises WHERE plan_id = ANY($1) ORDER BY position ASC, id ASC`,
+    [rows.map(r => r.id)]
+  );
+  const byPlan = new Map();
+  for (const e of ex.rows) {
+    if (!byPlan.has(e.plan_id)) byPlan.set(e.plan_id, []);
+    byPlan.get(e.plan_id).push({
+      name: e.name, sets: e.target_sets, reps: e.target_reps, weight: toWeight(e.target_weight),
+    });
+  }
+  return rows.map(r => {
+    const out = {
+      id: r.id,
+      kind: r.kind,
+      name: r.name,
+      plannedFor: r.planned_for,
+      exercises: byPlan.get(r.id) || [],
+    };
+    if (r.username !== undefined) out.username = r.username;
+    return out;
+  });
+}
+
+// Upcoming one-off plans (today or later) of the given users, soonest first.
+// Routines are templates, not "upcoming workouts", so they're never included.
+// `days` (optional) limits it to the next N days. Returns hydrated plans with
+// `username`; never the owner's user id.
+async function upcomingPlansOf(userIds, { days = null, limit = 20 } = {}) {
+  if (!userIds.length) return [];
+  const params = [userIds, TIMEZONE, limit];
+  let range = '';
+  if (days !== null) { params.push(days); range = `AND p.planned_for < ${TODAY_SQL(2)} + $4::int`; }
+  const r = await pool.query(
+    `SELECT ${PLAN_COLS}, u.username
+       FROM plans p JOIN users u ON u.id = p.user_id
+      WHERE p.user_id = ANY($1) AND p.kind = 'plan' AND p.started_session_id IS NULL
+        AND p.planned_for >= ${TODAY_SQL(2)} ${range}
+      ORDER BY p.planned_for ASC, p.id ASC
+      LIMIT $3`,
+    params
+  );
+  return (await hydratePlans(r.rows)).map(({ id, kind, ...rest }) => rest);
+}
+
+module.exports = { PLAN_COLS, TODAY_SQL, hydratePlans, upcomingPlansOf };

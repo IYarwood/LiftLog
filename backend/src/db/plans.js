@@ -47,7 +47,8 @@ async function hydratePlans(rows) {
 // Upcoming one-off plans (today or later) of the given users, soonest first.
 // Routines are templates, not "upcoming workouts", so they're never included.
 // `days` (optional) limits it to the next N days. Returns hydrated plans with
-// `username`; never the owner's user id.
+// `username` and `id` (so an accepted friend can start their own copy:
+// POST /api/plans/:id/start); never the owner's user id or the kind.
 async function upcomingPlansOf(userIds, { days = null, limit = 20 } = {}) {
   if (!userIds.length) return [];
   const params = [userIds, TIMEZONE, limit];
@@ -62,7 +63,14 @@ async function upcomingPlansOf(userIds, { days = null, limit = 20 } = {}) {
       LIMIT $3`,
     params
   );
-  return (await hydratePlans(r.rows)).map(({ id, kind, ...rest }) => rest);
+  return (await hydratePlans(r.rows)).map(({ kind, ...rest }) => rest);
 }
 
-module.exports = { PLAN_COLS, TODAY_SQL, hydratePlans, upcomingPlansOf };
+// Username of the friend whose plan a workout was started from, or null.
+async function planOwnerName(ownerId) {
+  if (ownerId == null) return null;
+  const r = await pool.query('SELECT username FROM users WHERE id = $1', [ownerId]);
+  return r.rows.length ? r.rows[0].username : null;
+}
+
+module.exports = { PLAN_COLS, TODAY_SQL, hydratePlans, upcomingPlansOf, planOwnerName };

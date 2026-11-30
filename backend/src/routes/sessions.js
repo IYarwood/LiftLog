@@ -1,11 +1,16 @@
+const crypto = require('node:crypto');
 const router = require('express').Router();
 const pool = require('../db/pool');
 const { parseExerciseName } = require('../validation/exerciseName');
 const { toWeight } = require('../db/hydrate');
 const { parseSetFields } = require('../validation/setFields');
 const { EDIT_WINDOW_DAYS, EDIT_CLOSED_MSG, editableUntil } = require('../db/editWindow');
+const { planOwnerName } = require('../db/plans');
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
+
+// Server-made ids (same style as the client's uid(): '_' + random text).
+const newId = () => '_' + crypto.randomBytes(12).toString('base64url');
 
 // Edit gate columns for a session row aliased `s`: is it finished, and if so,
 // has its edit window closed? Compared against the DB clock. $N = window days.
@@ -74,7 +79,7 @@ async function hydrateSession(sess) {
     };
   }));
 
-  return {
+  const out = {
     id: sess.id,
     startedAt: sess.started_at,
     finishedAt: sess.finished_at,
@@ -82,6 +87,9 @@ async function hydrateSession(sess) {
     editableUntil: editableUntil(sess.finished_at),
     exercises,
   };
+  // Started from a FRIEND's plan: their username (routes/plans.js start).
+  if (sess.plan_owner_id != null) out.fromUsername = await planOwnerName(sess.plan_owner_id);
+  return out;
 }
 
 // Fetch a full session by id — scoped to its owner. Returns null if the session
@@ -312,7 +320,9 @@ async function discardSession(req, res) {
       );
       if (logged.rows.length) return fail(409, { error: 'this workout has logged sets', code: 'has_sets' });
     }
-    const plan = await client.query('SELECT 1 FROM plans WHERE started_session_id = $1', [req.params.id]);
+    // Only the caller's own plan can point at their workout (a friend's plan
+    // started as a copy never does), but scope it anyway.
+    const plan = await client.query('SELECT 1 FROM plans WHERE started_session_id = $1 AND user_id = $2', [req.params.id, req.userId]);
     await client.query('DELETE FROM sessions WHERE id = $1 AND user_id = $2', [req.params.id, req.userId]);
     await client.query('COMMIT');
     res.json({ ok: true, planRestored: plan.rows.length > 0 });
@@ -402,6 +412,164 @@ router.post('/:id/exercises', async (req, res) => {
   } finally {
     // release(err) destroys the connection instead of returning it to the pool
     // (it could still be mid-transaction).
+    if (client) client.release(brokenErr);
+  }
+});
+
+// PUT /api/sessions/:id/exercises/order — reorder the exercises of this
+// user's LIVE workout. body: { ids: [every exercise id of the workout, in the
+// new order] }. One transaction with the session row locked; positions become
+// 0..n-1 in that order. Sets belong to their exercise, so saved sets, unsaved
+// rows and typed values all move with it. The order is what the finished
+// workout keeps (history reads ORDER BY position).
+// 400 bad body, or { code: 'order_mismatch' } if the list isn't exactly the
+// workout's exercises (an unknown/other session's id, a duplicate, or one
+// missing — e.g. this screen is stale): nothing changes.
+// 404 not the caller's workout, 409 { code: 'already_finished' }.
+router.put('/:id/exercises/order', async (req, res) => {
+  const ids = req.body && req.body.ids;
+  if (!Array.isArray(ids) || !ids.length || ids.length > 500 || !ids.every(x => typeof x === 'string' && x)) {
+    return res.status(400).json({ error: 'ids must be a list of exercise ids' });
+  }
+  let client;
+  let brokenErr;
+  try {
+    client = await pool.connect();
+    await client.query('BEGIN');
+    const fail = async (status, body) => { await client.query('ROLLBACK'); res.status(status).json(body); };
+    const sess = await client.query(
+      'SELECT finished_at FROM sessions WHERE id = $1 AND user_id = $2 FOR UPDATE',
+      [req.params.id, req.userId]
+    );
+    if (!sess.rows.length) return fail(404, { error: 'Not found' });
+    if (sess.rows[0].finished_at) {
+      return fail(409, { error: 'this workout was already finished', code: 'already_finished' });
+    }
+    const cur = await client.query('SELECT id FROM session_exercises WHERE session_id = $1', [req.params.id]);
+    const have = new Set(cur.rows.map(r => r.id));
+    if (new Set(ids).size !== ids.length || ids.length !== have.size || !ids.every(x => have.has(x))) {
+      return fail(400, { error: "the list doesn't match this workout's exercises", code: 'order_mismatch' });
+    }
+    await client.query(
+      `UPDATE session_exercises se SET position = o.pos - 1
+         FROM unnest($2::text[]) WITH ORDINALITY AS o(id, pos)
+        WHERE se.id = o.id AND se.session_id = $1`,
+      [req.params.id, ids]
+    );
+    await client.query('COMMIT');
+    res.json({ ok: true });
+  } catch (err) {
+    if (client) {
+      try { await client.query('ROLLBACK'); } catch (rbErr) { brokenErr = rbErr; }
+    }
+    console.error(err);
+    res.status(500).json({ error: 'Failed to reorder exercises' });
+  } finally {
+    if (client) client.release(brokenErr);
+  }
+});
+
+// POST /api/sessions/:id/exercises/:exId/swap — swap an exercise of this
+// user's LIVE workout for another one (e.g. the bench is taken).
+// body: { name } — validated like any exercise name (Title Cased, 1–60 chars).
+// One transaction; the session, the exercise and its sets are locked, so a set
+// can't be saved halfway through. Saved sets (saved_at set) NEVER move: they
+// were done on the old exercise and stay there for history, PRs, stats and the
+// leaderboard. Every unsaved row (planned target rows included) moves to the
+// new exercise, keeping its typed / target reps; its weight (typed and target)
+// is cleared, since a weight for a different movement means nothing.
+//   - no saved sets, new name not in the workout → 'renamed': the exercise is
+//     renamed in place (same id, same position, same rows).
+//   - some saved sets, new name not in the workout → 'split': the old exercise
+//     keeps only its saved sets and a new exercise is inserted right after it
+//     with the unsaved rows (none → it starts empty, like a normal add).
+//   - new name already in the workout (any casing) → 'merged': the unsaved rows
+//     are appended to that exercise; the old one keeps its saved sets, or is
+//     removed if it had none.
+// 200 { ok, mode, exerciseId (where the rows went), session (as GET /active) }.
+// 400 bad name / same exercise, 404 not the caller's, 409 already_finished.
+// A retry after success is harmless: nothing unsaved is left to move.
+router.post('/:id/exercises/:exId/swap', async (req, res) => {
+  const { name, error } = parseExerciseName(req.body && req.body.name);
+  if (error) return res.status(400).json({ error });
+  let client;
+  let brokenErr;
+  try {
+    client = await pool.connect();
+    await client.query('BEGIN');
+    const fail = async (status, body) => { await client.query('ROLLBACK'); res.status(status).json(body); };
+    const sess = await client.query(
+      'SELECT finished_at FROM sessions WHERE id = $1 AND user_id = $2 FOR UPDATE',
+      [req.params.id, req.userId]
+    );
+    if (!sess.rows.length) return fail(404, { error: 'Not found' });
+    const src = await client.query(
+      'SELECT id, name, position FROM session_exercises WHERE id = $1 AND session_id = $2 FOR UPDATE',
+      [req.params.exId, req.params.id]
+    );
+    if (!src.rows.length) return fail(404, { error: 'Not found' });
+    if (sess.rows[0].finished_at) {
+      return fail(409, { error: 'this workout was already finished', code: 'already_finished' });
+    }
+    const from = src.rows[0];
+    if (from.name.toLowerCase() === name.toLowerCase()) {
+      return fail(400, { error: 'pick a different exercise to swap to' });
+    }
+    const sets = await client.query(
+      'SELECT id, saved_at FROM sets WHERE session_exercise_id = $1 FOR UPDATE',
+      [from.id]
+    );
+    const savedCount = sets.rows.filter(r => r.saved_at).length;
+    const dup = await client.query(
+      'SELECT id FROM session_exercises WHERE session_id = $1 AND id <> $2 AND lower(name) = lower($3)',
+      [req.params.id, from.id, name]
+    );
+
+    // Move every unsaved row of `from` to exercise `to`, after its rows.
+    const moveUnsaved = (to) => client.query(
+      `UPDATE sets SET session_exercise_id = $2, weight = NULL, target_weight = NULL,
+              position = position + (SELECT COALESCE(MAX(position) + 1, 0) FROM sets WHERE session_exercise_id = $2)
+        WHERE session_exercise_id = $1 AND saved_at IS NULL`,
+      [from.id, to]
+    );
+
+    let mode, exerciseId;
+    if (dup.rows.length) {
+      mode = 'merged';
+      exerciseId = dup.rows[0].id;
+      await moveUnsaved(exerciseId);
+      if (!savedCount) await client.query('DELETE FROM session_exercises WHERE id = $1', [from.id]);
+    } else if (!savedCount) {
+      mode = 'renamed';
+      exerciseId = from.id;
+      await client.query('UPDATE session_exercises SET name = $1 WHERE id = $2', [name, from.id]);
+      await client.query(
+        'UPDATE sets SET weight = NULL, target_weight = NULL WHERE session_exercise_id = $1 AND saved_at IS NULL',
+        [from.id]
+      );
+    } else {
+      mode = 'split';
+      exerciseId = newId();
+      await client.query(
+        'UPDATE session_exercises SET position = position + 1 WHERE session_id = $1 AND position > $2',
+        [req.params.id, from.position]
+      );
+      await client.query(
+        'INSERT INTO session_exercises (id, session_id, name, position) VALUES ($1, $2, $3, $4)',
+        [exerciseId, req.params.id, name, from.position + 1]
+      );
+      await moveUnsaved(exerciseId);
+    }
+    await client.query('COMMIT');
+    const session = await fetchSession(req.params.id, req.userId);
+    res.json({ ok: true, mode, exerciseId, session });
+  } catch (err) {
+    if (client) {
+      try { await client.query('ROLLBACK'); } catch (rbErr) { brokenErr = rbErr; }
+    }
+    console.error(err);
+    res.status(500).json({ error: 'Failed to swap exercise' });
+  } finally {
     if (client) client.release(brokenErr);
   }
 });

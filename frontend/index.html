@@ -39,6 +39,13 @@
   input::placeholder { color: var(--text-f); }
   input:focus { outline: none; border-color: var(--accent) !important; }
   button { cursor: pointer; font-family: var(--mono); }
+  /* iPhone Safari: a fast second tap on a stepper/save/arrow must count as a
+     tap, not zoom the page. `manipulation` only turns off double-tap-to-zoom
+     (and the tap delay); pinch-zoom still works, and the viewport meta stays
+     zoomable on purpose (accessibility). Inputs are all >= 16px so focusing
+     one never auto-zooms either. Not inherited, and Safari checks the tapped
+     element's ancestors, so it goes on everything. */
+  * { touch-action: manipulation; }
   ::-webkit-scrollbar { width: 3px; }
   ::-webkit-scrollbar-track { background: transparent; }
   ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
@@ -192,6 +199,19 @@
   .ex-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 12px; }
   .ex-del { flex-shrink: 0; background: none; border: none; color: var(--text-f); font-size: 20px; line-height: 1; padding: 2px 6px; min-width: 44px; min-height: 44px; }
   .ex-del:active { color: var(--danger); }
+  /* Swap: a bordered text button, set apart from the × so neither is hit by
+     mistake; it only opens the picker (cancel = nothing happens). */
+  .ex-actions { display: flex; align-items: flex-start; gap: 4px; flex-shrink: 0; }
+  .ex-swap { padding: 0 10px; font-size: 10px; letter-spacing: 1px; }
+  /* Reorder mode: compact cards with ↑ / ↓ (44px each). */
+  .reorder-bar { display: flex; justify-content: space-between; align-items: center; margin: -8px 0 8px; min-height: 44px; }
+  .ex-card.compact { padding-top: 10px; padding-bottom: 10px; }
+  .ex-card.compact .ex-header { margin-bottom: 0; align-items: center; }
+  .order-btns { display: flex; gap: 6px; flex-shrink: 0; }
+  .order-btn { width: 44px; height: 44px; font-size: 18px; padding: 0; color: var(--text); }
+  .order-btn:disabled { opacity: 0.25; }
+  .order-btn:active:not(:disabled) { background: var(--accent-dim); }
+  .ex-from { color: var(--accent-t); }
   /* "already in this workout" — briefly highlight the existing card */
   @keyframes cardflash { 0%,100% { border-color: var(--border); box-shadow: none; } 25%,60% { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); } }
   .ex-flash { animation: cardflash 1.6s ease; }
@@ -600,7 +620,8 @@
 <!-- ADD EXERCISE OVERLAY -->
 <div id="overlay" onclick="overlayBgClick(event)">
   <div id="overlay-sheet">
-    <div class="disp-sm" style="font-size:22px; letter-spacing:2px;">ADD EXERCISE</div>
+    <div class="disp-sm" id="overlay-title" style="font-size:22px; letter-spacing:2px;">ADD EXERCISE</div>
+    <div class="text-d" id="overlay-sub" style="display:none"></div>
     <input class="search-input" id="ex-filter" maxlength="60" placeholder="search or type new..." oninput="renderOverlay()" style="margin-top:12px;">
     <div id="create-btn-container"></div>
     <div id="ex-list"></div>
@@ -661,6 +682,9 @@ let planDraftOrig = '';       // JSON of the draft as loaded, to spot unsaved ch
 let planReturn = 'plans';     // view to go back to from the editor
 let overlayMode = 'workout';  // the add-exercise sheet adds to: 'workout' | 'plan'
 let feedPlans = [], fhPlans = [];
+let swapFromId = null;        // exercise the picker is choosing a replacement for (overlayMode 'swap')
+let swapBusy = false;
+let reorderMode = false;      // live workout: compact cards with ↑ / ↓
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 function uid() { return '_' + Math.random().toString(36).slice(2) + Date.now().toString(36); }
@@ -802,6 +826,7 @@ async function startSession() {
   if (!started) { alert('Could not start a workout — check your connection and try again.'); return; }
   active = { id, startedAt, exercises: [] };
   justFinishedId = null;
+  reorderMode = false;
   showView('workout');
 }
 
@@ -829,6 +854,7 @@ async function finishSession() {
         !confirm('Some set changes could not be saved. Finish anyway?')) {
       return;
     }
+    if (orderSending) await orderSending;   // the new exercise order is part of the workout
     try {
       await PATCH(`/sessions/${sess.id}/finish`);
     } catch (err) {
@@ -860,6 +886,7 @@ async function finishSession() {
     };
     sessions = [done, ...sessions];
     active = null;
+    reorderMode = false;
     justFinishedId = sess.id;   // home shows "workout saved" with a share button
     loadPlans();
     showView('home');
@@ -951,28 +978,30 @@ async function reloadActive() {
   setSaves.dropWhere(t => !setExists(t));
   await setSaves.flushAll();
   try {
-    const fresh = await GET('/sessions/active');
-    if (fresh && active && fresh.id === active.id) {
-      // Anything still unsent (a save failed) stays visible instead of being
-      // replaced by the older server value. So does an invalid value the user
-      // typed (it is never stored, the server holds null): it stays on screen,
-      // red, so FINISH still asks for it to be fixed.
-      const local = new Map();
-      for (const ex of active.exercises) for (const st of ex.sets) local.set(st.id, st);
-      for (const ex of fresh.exercises || []) {
-        for (const st of ex.sets || []) {
-          const f = setSaves.pendingFields(st.id);
-          if (f) for (const [k, v] of Object.entries(f)) st[k] = v ?? '';
-          const old = local.get(st.id);
-          if (old && !st.savedAt) {
-            for (const k of ['reps', 'weight']) if (setFieldError(k, old[k])) st[k] = old[k];
-          }
-        }
-      }
-      active = fresh;
-    }
+    adoptActive(await GET('/sessions/active'));
   } catch (err) { console.error(err); }
   renderWorkout();
+}
+// Replace `active` with the server's copy of the same workout. Anything still
+// unsent (a save failed) stays visible instead of being replaced by the older
+// server value. So does an invalid value the user typed (it is never stored,
+// the server holds null): it stays on screen, red, so FINISH still asks for it
+// to be fixed. (Rows keep their ids through swap/reorder, so this still matches.)
+function adoptActive(fresh) {
+  if (!(fresh && active && fresh.id === active.id)) return;
+  const local = new Map();
+  for (const ex of active.exercises) for (const st of ex.sets) local.set(st.id, st);
+  for (const ex of fresh.exercises || []) {
+    for (const st of ex.sets || []) {
+      const f = setSaves.pendingFields(st.id);
+      if (f) for (const [k, v] of Object.entries(f)) st[k] = v ?? '';
+      const old = local.get(st.id);
+      if (old && !st.savedAt) {
+        for (const k of ['reps', 'weight']) if (setFieldError(k, old[k])) st[k] = old[k];
+      }
+    }
+  }
+  active = fresh;
 }
 
 // Scroll an exercise card into view and flash it.
@@ -995,6 +1024,129 @@ async function removeExercise(exId) {
   (gone ? gone.sets : []).forEach(st => setSaves.drop(st.id));
   active.exercises = active.exercises.filter(e => e.id !== exId);
   renderWorkout();
+}
+
+// ── Swap an exercise (live workout) ──
+// "swap" opens the add-exercise sheet in 'swap' mode; picking a name calls
+// POST /sessions/:id/exercises/:exId/swap (one transaction on the server).
+// Saved sets stay on the old exercise (so PRs/stats stay right); unsaved rows
+// move with their reps, without weight. Some sets saved → confirm, and the
+// new exercise goes right after the old one. Name already in the workout →
+// the rows are merged into it (confirmed).
+function startSwap(exId) {
+  if (!active || swapBusy) return;
+  swapFromId = exId;
+  openOverlay('swap');
+}
+async function swapExercise(name) {
+  if (!active || swapBusy) return;
+  name = String(name || '').trim();
+  const from = active.exercises.find(e => e.id === swapFromId);
+  if (!from) { closeOverlay(); return; }
+  if (sameName(from.name, name)) { closeOverlay(); return; }
+  if (from.sets.some(st => !st.savedAt && setErrorText(st))) {
+    closeOverlay();
+    focusExerciseCard(from.id);
+    alert(`Fix the highlighted set value before swapping.\n${SET_LIMITS_MSG}`);
+    return;
+  }
+  swapBusy = true;
+  try {
+    // Typed values must reach the server before their rows move.
+    setSaves.dropWhere(t => !setExists(t));
+    if (!(await setSaves.flushAll())) {
+      alert("Some set changes haven't saved yet — check your connection and try again.");
+      return;
+    }
+    const saved = from.sets.filter(st => st.savedAt).length;
+    const rest = from.sets.length - saved;
+    const into = active.exercises.find(e => e.id !== from.id && sameName(e.name, name));
+    const target = into ? into.name : name;
+    let ask = '';
+    if (into) {
+      if (saved && !rest) { closeOverlay(); focusExerciseCard(into.id); return; }   // nothing to move
+      ask = `${target} is already in this workout. ` + (saved
+        ? `Keep your ${plural(saved, 'saved set')} on ${from.name} and move the rest to ${target}?`
+        : `Move ${from.name}'s ${plural(rest, 'row')} to ${target} and remove ${from.name}?`);
+    } else if (saved) {
+      ask = rest
+        ? `Keep your ${plural(saved, 'saved set')} on ${from.name} and move the rest to ${target}?`
+        : `Keep your ${plural(saved, 'saved set')} on ${from.name} and add ${target} after it?`;
+    }
+    if (ask && !confirm(ask)) return;   // sheet stays open: pick another or close it
+    let r;
+    try {
+      r = await POST(`/sessions/${active.id}/exercises/${encodeURIComponent(from.id)}/swap`, { name });
+    } catch (err) {
+      if (err.status === 409 && err.body && err.body.code === 'already_finished') {
+        closeOverlay();
+        alert('This workout was already finished (on another device?) — it is in your history.');
+        active = null;
+        try { sessions = await GET('/sessions'); } catch (e) { console.error(e); }
+        showView('home');
+        return;
+      }
+      if (err.status === 400) { alert(/different/.test((err.body && err.body.error) || '') ? 'Pick a different exercise.' : nameErrorMsg(err)); return; }
+      closeOverlay();
+      if (err.status === 404) { alert('That exercise is no longer in this workout — reloaded it.'); await reloadActive(); return; }
+      alert('Could not swap the exercise — check your connection and try again.');
+      return;
+    }
+    closeOverlay();
+    adoptActive(r.session);
+    renderWorkout();
+    focusExerciseCard(r.exerciseId);
+  } finally { swapBusy = false; }
+}
+
+// ── Reorder exercises (live workout) ──
+// Arrows move a card one place, on screen at once; the full order is then
+// sent (PUT /sessions/:id/exercises/order). Sends are one at a time and
+// always carry the latest order, so fast taps all count and nothing races.
+let orderSending = null, orderDirty = false;
+async function toggleReorder() {
+  if (!active) return;
+  if (!reorderMode) {
+    // Send typed values first (they belong to the rows, which move as a whole).
+    setSaves.dropWhere(t => !setExists(t));
+    setSaves.flushAll();
+  }
+  reorderMode = !reorderMode;
+  renderWorkout();
+}
+function moveExercise(exId, dir) {
+  if (!active) return;
+  const list = active.exercises;
+  const i = list.findIndex(e => e.id === exId), j = i + dir;
+  if (i < 0 || j < 0 || j >= list.length) return;
+  [list[i], list[j]] = [list[j], list[i]];
+  renderWorkout();
+  saveOrder();
+}
+async function saveOrder() {
+  orderDirty = true;
+  if (orderSending) return;
+  const sess = active;
+  orderSending = (async () => {
+    while (orderDirty && active === sess) {
+      orderDirty = false;
+      try {
+        await PUT(`/sessions/${sess.id}/exercises/order`, { ids: sess.exercises.map(e => e.id) });
+      } catch (err) {
+        orderDirty = false;
+        const code = err.body && err.body.code;
+        if (err.status === 409 && code === 'already_finished') {
+          alert('This workout was already finished (on another device?) — it is in your history.');
+        } else if (err.status === 400 && code === 'order_mismatch') {
+          alert('This workout changed on another device — reloaded it. Try the move again.');
+        } else {
+          alert('Could not save the new order — check your connection. Reloaded the workout.');
+        }
+        await reloadActive();
+      }
+    }
+  })();
+  try { await orderSending; } finally { orderSending = null; }
 }
 
 async function addSet(exId) {
@@ -1152,15 +1304,41 @@ function renderWorkout(flashSetId) {
   if (!active) return;
   el('workout-title').textContent = fmtDate(active.startedAt);
   el('workout-time').textContent = fmtTime(active.startedAt);
-  el('workout-sub').textContent = `${plural(totalSavedSets(active), 'set')} saved`;
+  el('workout-sub').innerHTML = esc(`${plural(totalSavedSets(active), 'set')} saved`) +
+    (active.fromUsername ? ` · <span class="ex-from">from ${esc(active.fromUsername)}'s plan</span>` : '');
 
   const list = el('exercises-list');
   if (active.exercises.length === 0) {
+    reorderMode = false;
     list.innerHTML = `<div style="text-align:center; padding:36px 0; color:var(--text-d); font-size:12px;">no exercises yet — add one below</div>`;
     return;
   }
+  if (active.exercises.length < 2) reorderMode = false;
+  // Reorder is a mode, so the normal view keeps just swap + × per exercise.
+  const bar = active.exercises.length >= 2 ? `
+    <div class="reorder-bar">
+      <span class="text-d" style="margin:0">${reorderMode ? 'tap ↑ ↓ to change the order' : ''}</span>
+      <button class="link-btn" onclick="toggleReorder()">${reorderMode ? 'done' : 'reorder'}</button>
+    </div>` : '';
+  if (reorderMode) {
+    const n = active.exercises.length;
+    list.innerHTML = bar + active.exercises.map((ex, i) => `
+      <div class="ex-card compact" id="excard-${esc(ex.id)}">
+        <div class="ex-header">
+          <div class="flex-fill">
+            <div class="disp-md">${esc(ex.name)}</div>
+            <div class="text-d">${plural(ex.sets.filter(st => st.savedAt).length, 'set')} saved · ${plural(ex.sets.length, 'row')}</div>
+          </div>
+          <div class="order-btns">
+            <button class="mini-btn order-btn" ${i === 0 ? 'disabled' : ''} onclick="moveExercise(${jsArg(ex.id)},-1)" aria-label="move ${esc(ex.name)} up">↑</button>
+            <button class="mini-btn order-btn" ${i === n - 1 ? 'disabled' : ''} onclick="moveExercise(${jsArg(ex.id)},1)" aria-label="move ${esc(ex.name)} down">↓</button>
+          </div>
+        </div>
+      </div>`).join('');
+    return;
+  }
 
-  list.innerHTML = active.exercises.map(ex => {
+  list.innerHTML = bar + active.exercises.map(ex => {
     const stats = exerciseStats(ex.name);
     const statsHtml = stats ? `
       <div class="stat-row">
@@ -1217,7 +1395,10 @@ function renderWorkout(flashSetId) {
             ${targetHtml}
             ${statsHtml}
           </div>
-          <button class="ex-del" onclick="removeExercise(${jsArg(ex.id)})">×</button>
+          <div class="ex-actions">
+            <button class="mini-btn ex-swap" onclick="startSwap(${jsArg(ex.id)})" aria-label="swap ${esc(ex.name)} for another exercise">⇄ swap</button>
+            <button class="ex-del" onclick="removeExercise(${jsArg(ex.id)})" aria-label="remove ${esc(ex.name)}">×</button>
+          </div>
         </div>
         ${setsHeaderHtml}
         ${setsHtml}
@@ -2328,7 +2509,7 @@ async function loadPlans() {
 
 // One plan/routine as a card. Plans are drawn dashed and unfilled so they can
 // never be mistaken for a done workout.
-function planCard(p, { who = false, open = '', start = false, today = localISODate() } = {}) {
+function planCard(p, { who = false, open = '', start = false, friend = false, today = localISODate() } = {}) {
   const isRoutine = p.kind === 'routine';
   const rel = isRoutine ? '' : relativeDay(p.plannedFor, today);
   const past = !isRoutine && p.plannedFor < today;
@@ -2341,7 +2522,7 @@ function planCard(p, { who = false, open = '', start = false, today = localISODa
   const lines = (p.exercises || []).map(e =>
     `<div class="plan-line"><span class="n">${esc(e.name)}</span><span class="t">${esc(fmtTarget(e))}</span></div>`).join('');
   const startBtn = start
-    ? `<button class="mini-btn ${isToday ? 'accent' : ''}" onclick="event.stopPropagation(); startPlan(${Number(p.id)})">start</button>` : '';
+    ? `<button class="mini-btn ${isToday ? 'accent' : ''}" onclick="event.stopPropagation(); startPlan(${Number(p.id)}${friend ? ', true' : ''})">start</button>` : '';
   return `
     <div class="plan-card ${open ? 'clickable' : ''} ${past ? 'past' : ''}" ${open ? `onclick="${open}"` : ''}>
       ${who ? `<div class="who">@${esc(p.username)}</div>` : ''}
@@ -2472,6 +2653,10 @@ function renderPlanList() {
     <div class="pe-card" id="pe-card-${i}">
       <div class="pe-head">
         <div class="disp-sm flex-fill">${esc(e.name)}</div>
+        ${d.exercises.length > 1 ? `<div class="order-btns">
+          <button class="mini-btn order-btn" ${i === 0 ? 'disabled' : ''} onclick="planMove(${i},-1)" aria-label="move up">↑</button>
+          <button class="mini-btn order-btn" ${i === d.exercises.length - 1 ? 'disabled' : ''} onclick="planMove(${i},1)" aria-label="move down">↓</button>
+        </div>` : ''}
         <button class="ex-del" onclick="removePlanExercise(${i})" aria-label="remove">×</button>
       </div>
       <div class="pe-steps">
@@ -2522,6 +2707,14 @@ function syncDateChips() {
   const today = localISODate();
   document.querySelectorAll('#pe-meta .date-chip').forEach(b =>
     b.classList.toggle('accent', !!planDraft && planDraft.plannedFor === addDays(today, Number(b.dataset.day))));
+}
+// Plans store their order (plan_exercises.position = list index on save).
+function planMove(i, dir) {
+  const list = planDraft && planDraft.exercises;
+  const j = i + dir;
+  if (!list || !list[i] || j < 0 || j >= list.length) return;
+  [list[i], list[j]] = [list[j], list[i]];
+  renderPlanList();
 }
 function removePlanExercise(i) {
   if (!planDraft) return;
@@ -2609,7 +2802,9 @@ async function startFromEditor() {
   } finally { planBusy = false; }
   startPlan(id);
 }
-async function startPlan(id) {
+// friend: a FRIEND's plan (feed / their profile). The server copies it into
+// your own workout and leaves their plan as it is.
+async function startPlan(id, friend = false) {
   if (planBusy) return;
   if (active) {
     if (confirm('A workout is already in progress. Finish it before starting a plan.\n\nOpen it now?')) showView('workout');
@@ -2620,7 +2815,8 @@ async function startPlan(id) {
     const sess = await POST(`/plans/${Number(id)}/start`);
     active = sess;
     justFinishedId = null;
-    planDraft = null; planDraftOrig = '';
+    reorderMode = false;
+    if (!friend) { planDraft = null; planDraftOrig = ''; }
     showView('workout');
     el('main').scrollTop = 0;
     loadPlans();
@@ -2630,8 +2826,8 @@ async function startPlan(id) {
       try { active = await GET('/sessions/active'); } catch (e) { console.error(e); }
       if (active && confirm('A workout is already in progress. Finish it before starting a plan.\n\nOpen it now?')) showView('workout');
     } else if (err.status === 404) {
-      alert('That plan no longer exists.');
-      loadPlans();
+      alert(friend ? 'That plan is no longer available.' : 'That plan no longer exists.');
+      if (friend) { loadFeedPlans(); if (fhUser) loadFriendPlans(fhUser); } else loadPlans();
     } else {
       alert('Could not start the plan — check your connection and try again.');
     }
@@ -2679,12 +2875,12 @@ async function loadFriendPlans(user) {
 }
 function renderFriendPlans() {
   el('fh-plans').innerHTML = fhPlans.length
-    ? `<div class="section-label" style="margin-top:8px;">planned</div>${fhPlans.map(p => planCard(p)).join('')}<div style="height:14px"></div>` : '';
+    ? `<div class="section-label" style="margin-top:8px;">planned</div>${fhPlans.map(p => planCard(p, { start: true, friend: true })).join('')}<div style="height:14px"></div>` : '';
 }
 async function loadFeedPlans() {
   try { feedPlans = (await GET('/feed/planned')).items || []; } catch (err) { feedPlans = []; }
   el('feed-plans').innerHTML = feedPlans.length
-    ? `<div class="section-label" style="margin-top:0;">planned · next 7 days</div>${feedPlans.map(p => planCard(p, { who: true })).join('')}
+    ? `<div class="section-label" style="margin-top:0;">planned · next 7 days</div>${feedPlans.map(p => planCard(p, { who: true, start: true, friend: true })).join('')}
        <div class="section-label">finished</div>` : '';
 }
 
@@ -2698,7 +2894,12 @@ function fitOverlayToViewport() {
   o.style.height = vv.height + 'px';
 }
 function openOverlay(mode = 'workout') {
-  overlayMode = mode === 'plan' ? 'plan' : 'workout';
+  overlayMode = mode === 'plan' || mode === 'swap' ? mode : 'workout';
+  if (overlayMode !== 'swap') swapFromId = null;
+  const from = overlayMode === 'swap' && active && active.exercises.find(e => e.id === swapFromId);
+  el('overlay-title').textContent = from ? 'SWAP EXERCISE' : 'ADD EXERCISE';
+  el('overlay-sub').textContent = from ? `replacing ${from.name}` : '';
+  el('overlay-sub').style.display = from ? '' : 'none';
   el('ex-filter').value = '';
   renderOverlay();
   el('overlay').classList.add('open');
@@ -2746,7 +2947,7 @@ function renderOverlay() {
 
   el('ex-list').innerHTML = filtered.map(name => `
     <button class="ex-pick-btn" data-name="${esc(name)}">
-      ${esc(name)}${overlayHas(name) ? ' <span style="color:var(--accent-t); font-size:10px;">✓ added</span>' : ''}
+      ${esc(name)}${overlayTag(name)}
     </button>
   `).join('');
 }
@@ -2775,12 +2976,22 @@ async function createAndAdd(name) {
   pickExercise(name);
 }
 // The sheet is shared by the live workout and the plan editor.
+function overlayTag(name) {
+  if (overlayMode === 'swap') {
+    const from = active && active.exercises.find(e => e.id === swapFromId);
+    if (from && sameName(from.name, name)) return ' <span style="color:var(--text-d); font-size:10px;">current</span>';
+    return workoutExercise(name) ? ' <span style="color:var(--accent-t); font-size:10px;">in workout · merge</span>' : '';
+  }
+  return overlayHas(name) ? ' <span style="color:var(--accent-t); font-size:10px;">✓ added</span>' : '';
+}
 function overlayHas(name) {
+  if (overlayMode === 'swap') return false;   // swap handles a name already in the workout itself
   return overlayMode === 'plan'
     ? !!(planDraft && planDraft.exercises.some(e => sameName(e.name, name)))
     : !!workoutExercise(name);
 }
 function pickExercise(name) {
+  if (overlayMode === 'swap') return swapExercise(name);
   return overlayMode === 'plan' ? addExerciseToPlan(name) : addExerciseToSession(name);
 }
 
@@ -2819,7 +3030,7 @@ el('manage-list').addEventListener('keydown', e => {
 // ─── Expose inline-handler functions (module scope is not global) ─────────────
 Object.assign(window, {
   showView, goBack, startSession, finishSession,
-  removeExercise,
+  removeExercise, startSwap, toggleReorder, moveExercise, planMove,
   addSet, saveSet, removeSet, updateSetField,
   openOverlay, renderOverlay, overlayBgClick, openDetail, renderManage,
   openManage, addLibraryExercise, manageNewKey,

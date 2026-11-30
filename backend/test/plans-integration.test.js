@@ -151,7 +151,7 @@ describe('plans + routines (integration, real test DB)', { skip }, () => {
     const fp = await get('ben', `/api/friends/${names.ann}/plans`);
     assert.strictEqual(fp.status, 200);
     assert.deepStrictEqual(fp.body.items.map(p => p.name), ['Heavy', '<img src=x onerror=alert(1)>']);
-    assert.ok(fp.body.items.every(p => p.username === names.ann && p.id === undefined && p.kind === undefined));
+    assert.ok(fp.body.items.every(p => p.username === names.ann && Number.isInteger(p.id) && p.kind === undefined));
 
     const feed = await get('ben', '/api/feed/planned');
     assert.strictEqual(feed.status, 200);

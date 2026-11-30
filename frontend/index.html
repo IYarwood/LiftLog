@@ -356,6 +356,68 @@
   .share-actions { display: flex; gap: 8px; justify-content: center; }
   .share-actions .mini-btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; line-height: 1; }
   .share-actions .mini-btn:not(.accent) { background: var(--surface); }
+  /* Planned workouts + routines. Plans are not workouts: dashed outline, no
+     fill, outlined tags — never the filled accent pills of a done workout. */
+  .plan-card {
+    background: transparent; border: 1px dashed var(--border-h); border-radius: 12px;
+    padding: 14px 16px; margin-bottom: 10px;
+  }
+  .plan-card.clickable { cursor: pointer; }
+  .plan-card.clickable:active { background: var(--surface); }
+  .plan-card.past { opacity: 0.55; }
+  .plan-tag {
+    display: inline-block; font-size: 9px; letter-spacing: 1.5px; text-transform: uppercase;
+    color: var(--text-d); border: 1px dashed var(--border-h); border-radius: 4px; padding: 0 5px;
+    line-height: 15px; vertical-align: middle; white-space: nowrap; margin-right: 6px;
+  }
+  .plan-tag.soon { color: var(--warn); border-color: rgba(240,160,48,0.45); }
+  .plan-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .plan-title { font-family: var(--disp); font-size: 18px; letter-spacing: 1px; overflow-wrap: anywhere; word-break: break-word; }
+  .plan-lines { margin-top: 8px; }
+  .plan-line { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; padding: 3px 0; color: var(--text); }
+  .plan-line .n { flex: 1; min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
+  .plan-line .t { flex-shrink: 0; color: var(--text-d); }
+  .section-row { display: flex; justify-content: space-between; align-items: center; margin: 24px 0 10px; }
+  .section-row .section-label { margin: 0; }
+  .link-btn { background: none; border: none; color: var(--accent-t); font-size: 11px; letter-spacing: 0.5px; min-height: 44px; padding: 0 2px; }
+  .link-btn:active { opacity: 0.7; }
+  .field-label { font-size: 9px; color: var(--text-d); letter-spacing: 2px; text-transform: uppercase; margin: 14px 0 6px; }
+  .date-row { display: flex; gap: 6px; align-items: stretch; }
+  .date-row .search-input { flex: 1; min-width: 0; margin-bottom: 0; min-height: 44px; -webkit-appearance: none; appearance: none; }
+  .search-input.invalid { border-color: var(--danger) !important; }
+  .pe-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px 14px; margin-bottom: 10px; }
+  .pe-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+  .pe-head .ex-del { margin: -10px -12px 0 0; }
+  .pe-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+  .stepper { display: flex; align-items: center; gap: 2px; }
+  .step-btn {
+    width: 38px; height: 44px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--surface); color: var(--text); font-size: 20px; line-height: 1; padding: 0;
+  }
+  .step-btn:active { border-color: var(--accent); }
+  .step-input {
+    width: 44px; height: 44px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+    color: var(--text); font-family: var(--disp); font-size: 22px; text-align: center; padding: 0;
+  }
+  .step-input.invalid, .w-input.invalid { border-color: var(--danger) !important; }
+  .step-x { color: var(--text-d); font-size: 14px; padding: 0 2px; }
+  .step-unit { font-size: 9px; color: var(--text-d); letter-spacing: 1px; text-transform: uppercase; }
+  .w-input {
+    width: 84px; height: 44px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+    color: var(--text); font-family: var(--mono); font-size: 16px; text-align: center; padding: 0 6px;
+  }
+  .pe-err { color: var(--danger); font-size: 11px; margin-top: 6px; }
+  .pe-err:empty { display: none; }
+  .ex-target { font-size: 10px; color: var(--warn); letter-spacing: 0.5px; margin-top: 4px; }
+  .set-input.target::placeholder { color: var(--muted); }
+  .seg-hint { font-size: 10px; color: var(--text-d); line-height: 1.5; margin: -4px 0 14px; }
+  /* 320px phones: keep "[-] 4 [+] × [-] 8 [+]" on one line. */
+  @media (max-width: 360px) {
+    .pe-card { padding: 12px 10px; }
+    .pe-row { gap: 4px; }
+    .step-btn { width: 32px; }
+    .step-input { width: 38px; }
+  }
 </style>
 </head>
 <body>
@@ -386,6 +448,12 @@
     <div id="finished-slot"></div>
 
     <button class="btn-primary" id="start-btn" onclick="startSession()">START WORKOUT</button>
+
+    <div class="section-row">
+      <div class="section-label">planned</div>
+      <button class="link-btn" onclick="openPlans('plan')">plans &amp; routines ›</button>
+    </div>
+    <div id="home-plans"></div>
 
     <div class="section-label" id="recent-label" style="display:none;">recent sessions</div>
     <div id="recent-list"></div>
@@ -425,6 +493,7 @@
   <div class="view" id="view-feed">
     <div class="disp-lg">FEED</div>
     <div class="text-d" style="margin-bottom:16px;">your friends' finished workouts</div>
+    <div id="feed-plans"></div>
     <div id="feed-list"></div>
     <div id="feed-more"></div>
   </div>
@@ -446,6 +515,7 @@
   <!-- FRIEND HISTORY (read-only) -->
   <div class="view" id="view-friend-history">
     <div class="who" id="fh-who"></div>
+    <div id="fh-plans"></div>
     <div class="disp-lg">HISTORY</div>
     <div id="fh-list"></div>
     <div id="fh-more"></div>
@@ -465,6 +535,29 @@
       autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" style="display:none"
       oninput="renderLeaderboard()" onkeydown="if(event.key==='Enter'){this.blur();}">
     <div id="lb-list"></div>
+  </div>
+
+  <!-- PLANS & ROUTINES (opened from home) -->
+  <div class="view" id="view-plans">
+    <div class="disp-lg">PLANS</div>
+    <div class="seg" id="plans-seg">
+      <button class="seg-btn active" data-kind="plan" onclick="setPlansTab('plan')">planned</button>
+      <button class="seg-btn" data-kind="routine" onclick="setPlansTab('routine')">routines</button>
+    </div>
+    <div class="seg-hint" id="plans-hint"></div>
+    <div id="plans-list"></div>
+  </div>
+
+  <!-- PLAN / ROUTINE EDITOR -->
+  <div class="view" id="view-plan-edit">
+    <div class="disp-lg" id="pe-title"></div>
+    <div id="pe-meta"></div>
+    <div class="field-label">exercises</div>
+    <div id="pe-list"></div>
+    <button class="btn-secondary" onclick="openOverlay('plan')">+ ADD EXERCISE</button>
+    <div class="form-msg" id="pe-msg" style="margin:4px 0 10px;"></div>
+    <button class="btn-primary" id="pe-save" onclick="savePlan()">SAVE</button>
+    <div id="pe-actions"></div>
   </div>
 
   <!-- MANAGE EXERCISES -->
@@ -514,11 +607,12 @@
 </div>
 
 <script type="module">
-import { api, GET, POST, PATCH, DELETE, getToken, clearToken } from './js/api.js?v=dev';
+import { api, GET, POST, PUT, PATCH, DELETE, getToken, clearToken } from './js/api.js?v=dev';
 import { createSaveQueue, saveNow } from './js/saveQueue.js?v=dev';
 import { SET_LIMITS_MSG, setFieldError, setErrorText, setFieldNumber, queueSetFields } from './js/setFields.js?v=dev';
 import { makeDraft, draftChanges, hasDraftChanges } from './js/editDraft.js?v=dev';
 import { buildShareModel, shareCaption, shareFileName, shareCacheKey, hasShareableSets, renderShareImage } from './js/shareCard.js?v=dev';
+import { PLAN_LIMITS, DEFAULT_TARGET, pruneUnfilledPlanned, targetError, stepTarget, fmtTarget, localISODate, addDays, planDate, relativeDay } from './js/plans.js?v=dev';
 
 // ─── State ────────────────────────────────────────────────────────────────────
 let exercises = [];   // string[]
@@ -546,6 +640,15 @@ let searchResults = [];
 let feedItems = [], feedCursor = null;
 let fhUser = null, fhItems = [], fhCursor = null;
 const TAB_VIEWS = ['home', 'history', 'feed', 'friends', 'leaderboard'];
+
+// Plans state (my one-off plans + routines; friends' upcoming plans)
+let myPlans = { plans: [], routines: [] };
+let plansTab = 'plan';        // 'plan' | 'routine' on the plans page
+let planDraft = null;         // plan being edited: { id|null, kind, name, plannedFor, exercises: [{ name, sets, reps, weight }] }
+let planDraftOrig = '';       // JSON of the draft as loaded, to spot unsaved changes
+let planReturn = 'plans';     // view to go back to from the editor
+let overlayMode = 'workout';  // the add-exercise sheet adds to: 'workout' | 'plan'
+let feedPlans = [], fhPlans = [];
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 function uid() { return '_' + Math.random().toString(36).slice(2) + Date.now().toString(36); }
@@ -598,15 +701,22 @@ function jsArg(v) { return esc(JSON.stringify(String(v ?? ''))); }
 function showView(name, opts = {}) {
   // Leaving the exercises page: drop its status/error and any half-done rename.
   if (currentView === 'manage' && name !== 'manage') { manageMsg(''); manageEditing = null; }
+  if (currentView === 'plan-edit' && name !== 'plan-edit' && planDirty() &&
+      !confirm('Discard your changes to this plan?')) return;
   if (currentView === 'session-detail' && name !== 'session-detail' && detailEditing) {
     // Typed values are only saved by "done": leaving discards them.
     if (editDraft && hasDraftChanges(detailSession, editDraft) &&
         !confirm('Discard your unsaved changes to this workout?')) return;
     stopEditing();
   }
+  // #main is the scroller: plan screens (and leaving them) start at the top,
+  // so a just-saved plan or a just-started workout is in view.
+  const planFlow = ['plans', 'plan-edit'];
+  const resetScroll = planFlow.includes(name) || planFlow.includes(currentView);
   document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
   el('view-' + name).classList.add('active');
   currentView = name;
+  if (resetScroll) el('main').scrollTop = 0;
   el('btn-back').style.display = TAB_VIEWS.includes(name) ? 'none' : '';
   // Sub-views keep their parent tab highlighted
   const tab = name === 'session-detail' ? (TAB_VIEWS.includes(detailReturn) ? detailReturn : 'friends')
@@ -624,12 +734,15 @@ function showView(name, opts = {}) {
   if (name === 'session-detail') renderDetail();
   if (name === 'manage') loadManage();
   if (name === 'leaderboard') loadLeaderboard();
+  if (name === 'plans') { renderPlans(); loadPlans(); }
+  if (name === 'plan-edit') renderPlanEditor();
   window.scrollTo(0, 0);
 }
 function goBack() {
   if (currentView === 'session-detail') { showView(detailReturn, { keep: true }); return; }
   if (currentView === 'friend-history') { showView('friends'); return; }
   if (currentView === 'manage') { showView(manageReturn, { keep: true }); return; }
+  if (currentView === 'plan-edit') { showView(planReturn); return; }
   showView('home');
 }
 
@@ -648,6 +761,7 @@ async function init() {
     ]);
     renderHome();
     refreshFriendsBadge();
+    loadPlans();
   } catch (err) {
     console.error('Init failed:', err);
     el('recent-list').innerHTML = `<div class="loading">could not connect to server</div>`;
@@ -691,10 +805,11 @@ async function finishSession() {
     // Typed values are strings as typed ("225,5"); the server stored numbers.
     // Store numbers here too, or the share card, the detail view and
     // exerciseStats read "225,5" as 0 until the next reload.
+    // Planned rows left empty are dropped (the server did the same on finish).
     const done = {
       ...sess,
       finishedAt: new Date().toISOString(),
-      exercises: sess.exercises.map(ex => ({
+      exercises: pruneUnfilledPlanned(sess).exercises.map(ex => ({
         ...ex,
         sets: ex.sets.map(st => ({ ...st, reps: setFieldNumber(st.reps), weight: setFieldNumber(st.weight) })),
       })),
@@ -702,6 +817,7 @@ async function finishSession() {
     sessions = [done, ...sessions];
     active = null;
     justFinishedId = sess.id;   // home shows "workout saved" with a share button
+    loadPlans();
     showView('home');
     el('main').scrollTop = 0;   // the FINISH button is at the bottom: bring the card into view
   } finally {
@@ -915,6 +1031,7 @@ function renderHome() {
     startBtn.style.display = '';
   }
   renderFinishedCard();
+  renderHomePlans();
 
   const recent = el('recent-list');
   const lbl = el('recent-label');
@@ -964,17 +1081,25 @@ function renderWorkout(flashSetId) {
         <div></div>
       </div>` : '';
 
+    // Rows started from a plan show the target as placeholder text.
+    const planned = ex.sets.find(s => s.targetReps != null);
+    const targetHtml = planned
+      ? `<div class="ex-target">target ${esc(planned.targetReps)} reps${planned.targetWeight != null ? ' @ ' + esc(planned.targetWeight) + ' lb' : ''}</div>` : '';
+
     const setsHtml = ex.sets.map((s, si) => {
       const saved = !!s.savedAt;
       const flash = s.id === flashSetId ? 'set-flash' : '';
+      const tgt = !saved && s.targetReps != null;
+      const repsPh = tgt ? esc(s.targetReps) : '—';
+      const wPh = tgt && s.targetWeight != null ? esc(s.targetWeight) : '—';
       return `
         <div class="set-row ${flash}" id="setrow-${esc(s.id)}">
           <div class="set-num ${saved ? 'saved' : ''}">${si+1}</div>
-          <input class="set-input ${saved ? 'saved' : ''} ${!saved && setFieldError('reps', s.reps) ? 'invalid' : ''}" data-field="reps" type="text" inputmode="numeric" autocomplete="off" placeholder="—"
+          <input class="set-input ${saved ? 'saved' : ''} ${tgt ? 'target' : ''} ${!saved && setFieldError('reps', s.reps) ? 'invalid' : ''}" data-field="reps" type="text" inputmode="numeric" autocomplete="off" placeholder="${repsPh}"
             value="${esc(s.reps)}" ${saved ? 'readonly' : ''}
             onchange="updateSetField(${jsArg(ex.id)},${jsArg(s.id)},'reps',this.value)"
             oninput="updateSetField(${jsArg(ex.id)},${jsArg(s.id)},'reps',this.value)">
-          <input class="set-input ${saved ? 'saved' : ''} ${!saved && setFieldError('weight', s.weight) ? 'invalid' : ''}" data-field="weight" type="text" inputmode="decimal" autocomplete="off" placeholder="—"
+          <input class="set-input ${saved ? 'saved' : ''} ${tgt ? 'target' : ''} ${!saved && setFieldError('weight', s.weight) ? 'invalid' : ''}" data-field="weight" type="text" inputmode="decimal" autocomplete="off" placeholder="${wPh}"
             value="${esc(s.weight)}" ${saved ? 'readonly' : ''}
             onchange="updateSetField(${jsArg(ex.id)},${jsArg(s.id)},'weight',this.value)"
             oninput="updateSetField(${jsArg(ex.id)},${jsArg(s.id)},'weight',this.value)">
@@ -992,6 +1117,7 @@ function renderWorkout(flashSetId) {
         <div class="ex-header">
           <div class="flex-fill">
             <div class="disp-md">${esc(ex.name)}</div>
+            ${targetHtml}
             ${statsHtml}
           </div>
           <button class="ex-del" onclick="removeExercise(${jsArg(ex.id)})">×</button>
@@ -1580,13 +1706,14 @@ function removeFriend(i) {
 function openFriendHistory(i) {
   const f = friendsData.friends[i];
   if (!f) return;
-  if (fhUser !== f.username) { fhUser = f.username; fhItems = []; fhCursor = null; }
+  if (fhUser !== f.username) { fhUser = f.username; fhItems = []; fhCursor = null; fhPlans = []; }
   showView('friend-history');
   loadFriendHistory(true);
 }
 async function loadFriendHistory(reset) {
   const user = fhUser;
   if (reset && !fhItems.length) el('fh-list').innerHTML = `<div class="loading">loading…</div>`;
+  if (reset) loadFriendPlans(user);
   try {
     const q = (!reset && fhCursor) ? '&before=' + encodeURIComponent(fhCursor) : '';
     const res = await GET(`/friends/${encodeURIComponent(user)}/sessions?limit=20${q}`);
@@ -1601,6 +1728,7 @@ async function loadFriendHistory(reset) {
 }
 function renderFriendHistory() {
   el('fh-who').textContent = fhUser ? '@' + fhUser : '';
+  renderFriendPlans();
   el('fh-list').innerHTML = fhItems.length
     ? fhItems.map((s, i) => sessionCard(s, `openFhItem(${i})`, false)).join('')
     : `<div class="empty">no finished workouts yet</div>`;
@@ -1612,6 +1740,7 @@ function openFhItem(i) { if (fhItems[i]) openFriendDetail(fhItems[i], 'friend-hi
 // ─── Feed ─────────────────────────────────────────────────────────────────────
 async function loadFeed(reset) {
   if (reset && !feedItems.length) el('feed-list').innerHTML = `<div class="loading">loading…</div>`;
+  if (reset) loadFeedPlans();
   try {
     const q = (!reset && feedCursor) ? '&before=' + encodeURIComponent(feedCursor) : '';
     const res = await GET(`/feed?limit=20${q}`);
@@ -2084,6 +2213,373 @@ async function doRemoveExercise(name) {
   renderManage();
 }
 
+// ─── Plans & routines ─────────────────────────────────────────────────────────
+// A plan (one-off, dated) or routine (reusable template) lives in /api/plans
+// until it's started: POST /plans/:id/start turns it into a normal live workout
+// whose set rows show the target as placeholders. Nothing here touches
+// sessions, so plans never count toward stats, PRs or the leaderboard.
+// Everything user-controlled goes through esc(); handlers only get plan ids
+// (integers) and list indexes.
+async function loadPlans() {
+  try {
+    const res = await GET('/plans');
+    myPlans = { plans: res.plans || [], routines: res.routines || [] };
+  } catch (err) { console.error(err); return; }
+  if (currentView === 'home') renderHomePlans();
+  if (currentView === 'plans') renderPlans();
+}
+
+// One plan/routine as a card. Plans are drawn dashed and unfilled so they can
+// never be mistaken for a done workout.
+function planCard(p, { who = false, open = '', start = false, today = localISODate() } = {}) {
+  const isRoutine = p.kind === 'routine';
+  const rel = isRoutine ? '' : relativeDay(p.plannedFor, today);
+  const past = !isRoutine && p.plannedFor < today;
+  const tag = isRoutine ? 'routine' : rel === 'today' ? 'today' : past ? 'past' : 'planned';
+  const title = isRoutine ? esc(p.name)
+    : esc(fmtDate(planDate(p.plannedFor))) + (rel && rel !== 'today' ? ` <span class="text-d">· ${esc(rel)}</span>` : '');
+  const sub = !isRoutine && p.name ? `<div class="text-d">${esc(p.name)}</div>` : '';
+  const lines = (p.exercises || []).map(e =>
+    `<div class="plan-line"><span class="n">${esc(e.name)}</span><span class="t">${esc(fmtTarget(e))}</span></div>`).join('');
+  const startBtn = start
+    ? `<button class="mini-btn accent" onclick="event.stopPropagation(); startPlan(${Number(p.id)})">start</button>` : '';
+  return `
+    <div class="plan-card ${open ? 'clickable' : ''} ${past ? 'past' : ''}" ${open ? `onclick="${open}"` : ''}>
+      ${who ? `<div class="who">@${esc(p.username)}</div>` : ''}
+      <div class="plan-head">
+        <div class="flex-fill"><span class="plan-tag ${rel === 'today' ? 'soon' : ''}">${tag}</span><span class="plan-title">${title}</span>${sub}</div>
+        ${startBtn}
+      </div>
+      <div class="plan-lines">${lines}</div>
+    </div>`;
+}
+
+// Home: the next few upcoming plans, each with start.
+function renderHomePlans() {
+  const today = localISODate();
+  const upcoming = myPlans.plans.filter(p => p.plannedFor >= today).slice(0, 3);
+  el('home-plans').innerHTML = upcoming.map(p =>
+    planCard(p, { open: `editPlan(${Number(p.id)})`, start: true, today })).join('') +
+    `<button class="btn-ghost" style="margin-top:0" onclick="newPlan('plan')">+ plan ${upcoming.length ? 'another' : 'a'} workout</button>`;
+}
+
+function openPlans(tab) {
+  plansTab = tab === 'routine' ? 'routine' : 'plan';
+  showView('plans');
+}
+function setPlansTab(tab) {
+  plansTab = tab === 'routine' ? 'routine' : 'plan';
+  renderPlans();
+}
+function renderPlans() {
+  document.querySelectorAll('#plans-seg .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.kind === plansTab));
+  const today = localISODate();
+  const isPlan = plansTab === 'plan';
+  el('plans-hint').textContent = isPlan
+    ? 'a plan becomes today\'s workout when you tap start. Friends can see your upcoming plans.'
+    : 'reusable templates: starting one keeps it for next time. Only you see your routines.';
+  let items = isPlan ? myPlans.plans : myPlans.routines;
+  if (isPlan) {   // upcoming soonest first, then past ones (most recent first)
+    items = items.filter(p => p.plannedFor >= today)
+      .concat(items.filter(p => p.plannedFor < today).reverse());
+  }
+  el('plans-list').innerHTML =
+    `<button class="btn-secondary" onclick="newPlan('${isPlan ? 'plan' : 'routine'}')">${isPlan ? '+ PLAN A WORKOUT' : '+ NEW ROUTINE'}</button>` +
+    (items.length
+      ? items.map(p => planCard(p, { open: `editPlan(${Number(p.id)})`, start: true, today })).join('')
+      : `<div class="empty">${isPlan ? 'no planned workouts' : 'no routines yet — e.g. "Leg day"'}</div>`);
+}
+
+// ── Editor ──
+const draftOf = (p) => ({
+  id: p.id ?? null, kind: p.kind, name: p.name || '', plannedFor: p.plannedFor || null,
+  exercises: (p.exercises || []).map(e => ({ name: e.name, sets: String(e.sets), reps: String(e.reps), weight: e.weight == null ? '' : String(e.weight) })),
+});
+function openPlanEditor(draft) {
+  planDraft = draft;
+  planDraftOrig = JSON.stringify(draft);
+  if (currentView !== 'plan-edit') planReturn = currentView === 'home' ? 'home' : 'plans';
+  peMsg('');
+  showView('plan-edit');
+}
+function newPlan(kind, exercises = [], name = '') {
+  openPlanEditor({
+    id: null, kind: kind === 'routine' ? 'routine' : 'plan', name,
+    plannedFor: kind === 'routine' ? null : addDays(localISODate(), 1), exercises,
+  });
+}
+function editPlan(id) {
+  const p = myPlans.plans.concat(myPlans.routines).find(x => x.id === id);
+  if (p) openPlanEditor(draftOf(p));
+}
+function planFromRoutine() {
+  if (!planDraft) return;
+  const { exercises, name } = planDraft;
+  planDraft = null; planDraftOrig = '';   // nothing to discard: the routine is unchanged or saved
+  newPlan('plan', exercises.map(e => ({ ...e })), name);
+}
+const planDirty = () => !!planDraft && JSON.stringify(planDraft) !== planDraftOrig;
+function peMsg(text, isErr) {
+  el('pe-msg').textContent = text || '';
+  el('pe-msg').classList.toggle('err', !!isErr);
+}
+
+function renderPlanEditor() {
+  if (!planDraft) { showView('plans'); return; }
+  const d = planDraft, isPlan = d.kind === 'plan';
+  el('pe-title').textContent = `${d.id ? 'EDIT' : 'NEW'} ${isPlan ? 'PLAN' : 'ROUTINE'}`;
+  el('pe-meta').innerHTML = isPlan ? `
+    <div class="field-label">date</div>
+    <div class="date-row">
+      <input class="search-input" id="pe-date" type="date" value="${esc(d.plannedFor || '')}" onchange="planMeta('plannedFor', this.value)">
+      <button class="mini-btn" onclick="planDateQuick(0)">today</button>
+      <button class="mini-btn" onclick="planDateQuick(1)">tmrw</button>
+    </div>
+    <div class="field-label">name <span style="letter-spacing:0; text-transform:none;">(optional)</span></div>
+    <input class="search-input" id="pe-name" type="text" maxlength="60" placeholder="e.g. heavy legs" autocomplete="off"
+      value="${esc(d.name)}" oninput="planMeta('name', this.value)" onkeydown="if(event.key==='Enter'){this.blur();}">` : `
+    <div class="field-label">routine name</div>
+    <input class="search-input" id="pe-name" type="text" maxlength="60" placeholder="e.g. Leg day" autocomplete="off"
+      value="${esc(d.name)}" oninput="planMeta('name', this.value)" onkeydown="if(event.key==='Enter'){this.blur();}">`;
+  el('pe-save').textContent = isPlan ? 'SAVE PLAN' : 'SAVE ROUTINE';
+  el('pe-actions').innerHTML = `
+    <button class="btn-secondary" onclick="startFromEditor()">START NOW</button>
+    ${d.id && isPlan ? `<button class="btn-secondary" onclick="saveAsRoutine()">SAVE AS ROUTINE</button>` : ''}
+    ${d.id && !isPlan ? `<button class="btn-secondary" onclick="planFromRoutine()">PLAN FOR A DATE</button>` : ''}
+    ${d.id ? `<button class="btn-danger" onclick="deletePlan()">DELETE ${isPlan ? 'PLAN' : 'ROUTINE'}</button>` : ''}`;
+  renderPlanList();
+}
+
+function stepperHtml(i, field, val, label) {
+  return `<div class="stepper">
+      <button class="step-btn" onclick="planStep(${i},'${field}',-1)" aria-label="fewer ${label}">−</button>
+      <input class="step-input ${targetError(field, val) ? 'invalid' : ''}" id="pe-${field}-${i}" type="text" inputmode="numeric" autocomplete="off"
+        aria-label="${label}" value="${esc(val)}" oninput="planField(${i},'${field}',this.value)">
+      <button class="step-btn" onclick="planStep(${i},'${field}',1)" aria-label="more ${label}">+</button>
+    </div>`;
+}
+function planExErr(e) {
+  return [targetError('sets', e.sets), targetError('reps', e.reps), setFieldError('weight', e.weight)].filter(Boolean).join(' ');
+}
+function renderPlanList() {
+  const d = planDraft;
+  el('pe-list').innerHTML = d.exercises.length ? d.exercises.map((e, i) => `
+    <div class="pe-card" id="pe-card-${i}">
+      <div class="pe-head">
+        <div class="disp-sm flex-fill">${esc(e.name)}</div>
+        <button class="ex-del" onclick="removePlanExercise(${i})" aria-label="remove">×</button>
+      </div>
+      <div class="pe-row">
+        ${stepperHtml(i, 'sets', e.sets, 'sets')}
+        <span class="step-x">×</span>
+        ${stepperHtml(i, 'reps', e.reps, 'reps')}
+      </div>
+      <div class="pe-row">
+        <span class="step-unit" style="width:84px;">sets × reps</span>
+      </div>
+      <div class="pe-row">
+        <span class="step-unit">@</span>
+        <input class="w-input ${setFieldError('weight', e.weight) ? 'invalid' : ''}" id="pe-weight-${i}" type="text" inputmode="decimal" autocomplete="off"
+          placeholder="—" aria-label="target weight" value="${esc(e.weight)}" oninput="planField(${i},'weight',this.value)">
+        <span class="step-unit">lb · optional</span>
+      </div>
+      <div class="pe-err" id="pe-err-${i}">${esc(planExErr(e))}</div>
+    </div>`).join('')
+    : `<div class="empty" style="padding:16px 0;">no exercises yet — add one below</div>`;
+}
+// Typing updates the draft in place (no re-render, so the input keeps focus).
+function planField(i, field, val) {
+  const e = planDraft && planDraft.exercises[i];
+  if (!e) return;
+  e[field] = val;
+  const inp = el(`pe-${field}-${i}`);
+  if (inp) inp.classList.toggle('invalid', !!(field === 'weight' ? setFieldError('weight', val) : targetError(field, val)));
+  el(`pe-err-${i}`).textContent = planExErr(e);
+}
+function planStep(i, field, delta) {
+  const e = planDraft && planDraft.exercises[i];
+  if (!e) return;
+  e[field] = String(stepTarget(field, e[field], delta));
+  el(`pe-${field}-${i}`).value = e[field];
+  planField(i, field, e[field]);
+}
+function planMeta(field, val) {
+  if (!planDraft) return;
+  planDraft[field] = val;
+  const inp = el(field === 'name' ? 'pe-name' : 'pe-date');
+  if (inp) inp.classList.remove('invalid');
+}
+function planDateQuick(n) {
+  if (!planDraft) return;
+  planDraft.plannedFor = addDays(localISODate(), n);
+  el('pe-date').value = planDraft.plannedFor;
+  el('pe-date').classList.remove('invalid');
+}
+function removePlanExercise(i) {
+  if (!planDraft) return;
+  planDraft.exercises.splice(i, 1);
+  renderPlanList();
+}
+function addExerciseToPlan(name) {
+  if (!planDraft) return;
+  name = String(name || '').trim();
+  const i = planDraft.exercises.findIndex(e => sameName(e.name, name));
+  closeOverlay();
+  if (i === -1) {
+    // Same sets × reps as the exercise above (fast to plan "4 × 8" across the board).
+    const last = planDraft.exercises[planDraft.exercises.length - 1];
+    planDraft.exercises.push({
+      name,
+      sets: last && !targetError('sets', last.sets) ? last.sets : String(DEFAULT_TARGET.sets),
+      reps: last && !targetError('reps', last.reps) ? last.reps : String(DEFAULT_TARGET.reps),
+      weight: '',
+    });
+    renderPlanList();
+  }
+  const idx = i === -1 ? planDraft.exercises.length - 1 : i;
+  setTimeout(() => {
+    const card = el('pe-card-' + idx);
+    if (!card) return;
+    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    card.classList.remove('ex-flash'); void card.offsetWidth; card.classList.add('ex-flash');
+  }, 120);
+}
+
+// '' if the draft can be saved, else a message (and the bad fields go red).
+function validatePlanDraft() {
+  const d = planDraft;
+  if (d.kind === 'routine' && !d.name.trim()) { el('pe-name').classList.add('invalid'); return 'Give the routine a name.'; }
+  if (d.kind === 'plan' && !/^\d{4}-\d{2}-\d{2}$/.test(d.plannedFor || '')) { el('pe-date').classList.add('invalid'); return 'Pick a date.'; }
+  if (!d.exercises.length) return 'Add at least one exercise.';
+  const bad = d.exercises.findIndex(e => planExErr(e));
+  if (bad !== -1) {
+    el('pe-card-' + bad)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return `Fix ${d.exercises[bad].name}: sets ${PLAN_LIMITS.sets.join('–')}, reps ${PLAN_LIMITS.reps.join('–')}, weight 0–9999.99 lb.`;
+  }
+  return '';
+}
+const planExercisesBody = () => planDraft.exercises.map(e => ({
+  name: e.name, sets: Number(e.sets), reps: Number(e.reps), weight: setFieldNumber(e.weight),
+}));
+
+let planBusy = false;   // one save/start/delete at a time (double taps do nothing)
+// Save the draft. Returns the saved plan, or null (message shown).
+async function persistPlan() {
+  const err = validatePlanDraft();
+  if (err) { peMsg(err, true); return null; }
+  const d = planDraft;
+  const body = { kind: d.kind, name: d.name.trim() || null, plannedFor: d.plannedFor, exercises: planExercisesBody() };
+  try {
+    const saved = d.id ? await PUT(`/plans/${Number(d.id)}`, body) : await POST('/plans', body);
+    planDraft = draftOf(saved);
+    planDraftOrig = JSON.stringify(planDraft);
+    await loadPlans();
+    return saved;
+  } catch (e) {
+    peMsg(e.status === 400 ? ((e.body && e.body.error) || 'Check the values.') + '.'
+      : e.status === 404 ? 'This plan no longer exists.' : 'Could not save — check your connection and try again.', true);
+    return null;
+  }
+}
+async function savePlan() {
+  if (planBusy || !planDraft) return;
+  planBusy = true;
+  try {
+    const saved = await persistPlan();
+    if (!saved) return;
+    plansTab = saved.kind;
+    showView(planReturn);
+  } finally { planBusy = false; }
+}
+async function startFromEditor() {
+  if (planBusy || !planDraft) return;
+  if (active) { startPlan(null); return; }
+  planBusy = true;
+  let id = planDraft.id;
+  try {
+    if (!id || planDirty()) { const saved = await persistPlan(); if (!saved) return; id = saved.id; }
+  } finally { planBusy = false; }
+  startPlan(id);
+}
+async function startPlan(id) {
+  if (planBusy) return;
+  if (active) {
+    if (confirm('A workout is already in progress. Finish it before starting a plan.\n\nOpen it now?')) showView('workout');
+    return;
+  }
+  planBusy = true;
+  try {
+    const sess = await POST(`/plans/${Number(id)}/start`);
+    active = sess;
+    justFinishedId = null;
+    planDraft = null; planDraftOrig = '';
+    showView('workout');
+    el('main').scrollTop = 0;
+    loadPlans();
+  } catch (err) {
+    if (err.status === 409) {
+      // Started on another device: pick it up.
+      try { active = await GET('/sessions/active'); } catch (e) { console.error(e); }
+      if (active && confirm('A workout is already in progress. Finish it before starting a plan.\n\nOpen it now?')) showView('workout');
+    } else if (err.status === 404) {
+      alert('That plan no longer exists.');
+      loadPlans();
+    } else {
+      alert('Could not start the plan — check your connection and try again.');
+    }
+  } finally { planBusy = false; }
+}
+async function saveAsRoutine() {
+  if (planBusy || !planDraft) return;
+  const err = validatePlanDraft();
+  if (err) { peMsg(err, true); return; }
+  const name = prompt('Name this routine (e.g. Leg day):', planDraft.name || '');
+  if (name === null) return;
+  if (!name.trim()) { peMsg('A routine needs a name.', true); return; }
+  planBusy = true;
+  try {
+    await POST('/plans', { kind: 'routine', name: name.trim(), exercises: planExercisesBody() });
+    await loadPlans();
+    peMsg(`Saved as routine "${name.trim()}".`);
+  } catch (e) {
+    peMsg(e.status === 400 ? ((e.body && e.body.error) || 'Check the values.') + '.' : 'Could not save — try again.', true);
+  } finally { planBusy = false; }
+}
+async function deletePlan() {
+  if (planBusy || !planDraft || !planDraft.id) return;
+  const what = planDraft.kind === 'plan' ? 'plan' : 'routine';
+  if (!confirm(`Delete this ${what}?`)) return;
+  planBusy = true;
+  try {
+    await DELETE(`/plans/${Number(planDraft.id)}`);
+  } catch (e) {
+    if (e.status !== 404) { peMsg('Could not delete — try again.', true); planBusy = false; return; }
+  }
+  planBusy = false;
+  planDraft = null; planDraftOrig = '';
+  await loadPlans();
+  showView(planReturn);
+}
+
+// ── Friends' plans (read-only) ──
+async function loadFriendPlans(user) {
+  let items = [];
+  try { items = (await GET(`/friends/${encodeURIComponent(user)}/plans`)).items || []; } catch (err) { /* 404: not friends */ }
+  if (user !== fhUser) return;
+  fhPlans = items;
+  renderFriendPlans();
+}
+function renderFriendPlans() {
+  el('fh-plans').innerHTML = fhPlans.length
+    ? `<div class="section-label" style="margin-top:8px;">planned</div>${fhPlans.map(p => planCard(p)).join('')}<div style="height:14px"></div>` : '';
+}
+async function loadFeedPlans() {
+  try { feedPlans = (await GET('/feed/planned')).items || []; } catch (err) { feedPlans = []; }
+  el('feed-plans').innerHTML = feedPlans.length
+    ? `<div class="section-label" style="margin-top:0;">planned · next 7 days</div>${feedPlans.map(p => planCard(p, { who: true })).join('')}
+       <div class="section-label">finished</div>` : '';
+}
+
 // ─── Overlay ──────────────────────────────────────────────────────────────────
 // Keep the overlay sized to the *visible* viewport so the iOS keyboard
 // doesn't cover the bottom sheet (position:fixed tracks the layout viewport).
@@ -2093,7 +2589,8 @@ function fitOverlayToViewport() {
   o.style.top = vv.offsetTop + 'px';
   o.style.height = vv.height + 'px';
 }
-function openOverlay() {
+function openOverlay(mode = 'workout') {
+  overlayMode = mode === 'plan' ? 'plan' : 'workout';
   el('ex-filter').value = '';
   renderOverlay();
   el('overlay').classList.add('open');
@@ -2141,7 +2638,7 @@ function renderOverlay() {
 
   el('ex-list').innerHTML = filtered.map(name => `
     <button class="ex-pick-btn" data-name="${esc(name)}">
-      ${esc(name)}${workoutExercise(name) ? ' <span style="color:var(--accent-t); font-size:10px;">✓ added</span>' : ''}
+      ${esc(name)}${overlayHas(name) ? ' <span style="color:var(--accent-t); font-size:10px;">✓ added</span>' : ''}
     </button>
   `).join('');
 }
@@ -2152,9 +2649,9 @@ function renderOverlay() {
 async function createAndAdd(name) {
   name = String(name || '').trim();
   if (!name) return;
-  if (workoutExercise(name)) { addExerciseToSession(name); return; }   // jumps to it
+  if (overlayHas(name)) { pickExercise(name); return; }   // jumps to it
   const local = exercises.find(e => sameName(e, name));
-  if (local) { addExerciseToSession(local); return; }
+  if (local) { pickExercise(local); return; }
   try {
     const res = await POST('/exercises', { name });
     if (res && res.name) name = res.name;   // stored spelling (Title Cased)
@@ -2167,7 +2664,16 @@ async function createAndAdd(name) {
     }
   }
   if (!exercises.includes(name)) { exercises.push(name); sortExercises(); }
-  addExerciseToSession(name);
+  pickExercise(name);
+}
+// The sheet is shared by the live workout and the plan editor.
+function overlayHas(name) {
+  return overlayMode === 'plan'
+    ? !!(planDraft && planDraft.exercises.some(e => sameName(e.name, name)))
+    : !!workoutExercise(name);
+}
+function pickExercise(name) {
+  return overlayMode === 'plan' ? addExerciseToPlan(name) : addExerciseToSession(name);
 }
 
 // Exercise names are free text shared by every user, so the buttons that act on
@@ -2179,7 +2685,7 @@ function onNameButton(containerId, selector, fn) {
     if (btn && el(containerId).contains(btn)) fn(btn.dataset.name);
   });
 }
-onNameButton('ex-list', '.ex-pick-btn', addExerciseToSession);
+onNameButton('ex-list', '.ex-pick-btn', pickExercise);
 onNameButton('create-btn-container', '.ex-create-btn', createAndAdd);
 onNameButton('manage-list', '.ex-remove-btn', removeExercise_lib);
 onNameButton('manage-list', '.ex-edit-btn', startRename);
@@ -2215,6 +2721,8 @@ Object.assign(window, {
   renderLeaderboard,
   startEditing, doneEditing, editSetField, editAddSet, editRemoveSet, editRemoveExercise, deleteWorkout,
   shareWorkout, closeSharePreview, sharePreviewAgain, dismissFinished,
+  openPlans, setPlansTab, newPlan, editPlan, startPlan, savePlan, deletePlan, saveAsRoutine,
+  planStep, planField, planMeta, planDateQuick, removePlanExercise, startFromEditor, planFromRoutine,
 });
 
 // ─── Boot: require a valid token before loading the app ───────────────────────

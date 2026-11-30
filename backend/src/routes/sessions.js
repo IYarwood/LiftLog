@@ -68,6 +68,8 @@ async function hydrateSession(sess) {
         reps: s.reps,
         weight: toWeight(s.weight),
         savedAt: s.saved_at,
+        targetReps: s.target_reps ?? null,
+        targetWeight: toWeight(s.target_weight),
       })),
     };
   }));
@@ -160,20 +162,55 @@ router.post('/', async (req, res) => {
 // Finishing an already-finished session is a no-op 200 (a retried request): it
 // must NOT move finished_at, or an old workout could be pulled into this week's
 // leaderboard and get a fresh edit window.
+// In the same transaction, planned set rows (from POST /api/plans/:id/start)
+// that were never filled in — no reps, no weight, not saved — are deleted, and
+// so is an exercise left with no sets by that. An unfilled planned row is a
+// target, not a set: it must never count in history, set counts, PRs, volume,
+// the share card or the leaderboard. Rows logged the normal way (no target)
+// are left exactly as before.
 router.patch('/:id/finish', async (req, res) => {
+  let client;
+  let brokenErr;
   try {
-    const result = await pool.query(
+    client = await pool.connect();
+    await client.query('BEGIN');
+    const result = await client.query(
       'UPDATE sessions SET finished_at = NOW() WHERE id = $1 AND user_id = $2 AND finished_at IS NULL',
       [req.params.id, req.userId]
     );
     if (result.rowCount === 0) {
+      await client.query('ROLLBACK');
       const exists = await pool.query('SELECT 1 FROM sessions WHERE id = $1 AND user_id = $2', [req.params.id, req.userId]);
       if (!exists.rows.length) return res.status(404).json({ error: 'Not found' });
+      return res.json({ ok: true });
     }
+    const pruned = await client.query(
+      `DELETE FROM sets st USING session_exercises se
+        WHERE st.session_exercise_id = se.id AND se.session_id = $1
+          AND st.target_reps IS NOT NULL
+          AND st.reps IS NULL AND st.weight IS NULL AND st.saved_at IS NULL
+        RETURNING st.session_exercise_id`,
+      [req.params.id]
+    );
+    const touched = [...new Set(pruned.rows.map(r => r.session_exercise_id))];
+    if (touched.length) {
+      await client.query(
+        `DELETE FROM session_exercises se
+          WHERE se.id = ANY($1) AND se.session_id = $2
+            AND NOT EXISTS (SELECT 1 FROM sets st WHERE st.session_exercise_id = se.id)`,
+        [touched, req.params.id]
+      );
+    }
+    await client.query('COMMIT');
     res.json({ ok: true });
   } catch (err) {
+    if (client) {
+      try { await client.query('ROLLBACK'); } catch (rbErr) { brokenErr = rbErr; }
+    }
     console.error(err);
     res.status(500).json({ error: 'Failed to finish session' });
+  } finally {
+    if (client) client.release(brokenErr);
   }
 });
 

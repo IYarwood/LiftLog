@@ -2,6 +2,7 @@ const router = require('express').Router();
 const pool = require('../db/pool');
 const { hydrateSessions } = require('../db/hydrate');
 const { parsePage, pageResponse, CURSOR_TS } = require('../db/paging');
+const { upcomingPlansOf } = require('../db/plans');
 
 // All routes here are mounted behind requireAuth, so req.userId is the caller.
 // Other users are addressed by username; user ids are never sent to the client.
@@ -234,6 +235,21 @@ router.get('/:username/sessions', async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to fetch sessions' });
+  }
+});
+
+// GET /api/friends/:username/plans — a friend's UPCOMING one-off planned
+// workouts (today or later), soonest first. Routines stay private. 404 unless
+// the two users are accepted friends (same gate as their sessions).
+router.get('/:username/plans', async (req, res) => {
+  try {
+    const username = normUsername(req.params.username);
+    const friendId = await acceptedFriendId(req.userId, username);
+    if (!friendId) return res.status(404).json({ error: 'Not found' });
+    res.json({ items: await upcomingPlansOf([friendId]) });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to fetch plans' });
   }
 });
 

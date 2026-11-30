@@ -389,11 +389,11 @@
   .pe-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
   .pe-head .ex-del { margin: -10px -8px 0 0; }
   /* Joined steppers: [−|4|+] with the label on top; two fit on one line at 320px
-     (2 × 122px + 10px gap inside a 258px card). */
+     (2 × 122px + 10px gap inside a 258px card). 46px tall = 44px buttons + border. */
   .pe-steps { display: flex; gap: 10px; margin-top: 6px; }
   .st { display: flex; flex-direction: column; gap: 4px; }
   .st-k { font-size: 11px; color: var(--text-d); }
-  .js-step { display: flex; height: 44px; border: 1px solid var(--border-h); border-radius: 8px; overflow: hidden; background: var(--bg); }
+  .js-step { display: flex; height: 46px; border: 1px solid var(--border-h); border-radius: 8px; overflow: hidden; background: var(--bg); }
   .step-btn {
     width: 44px; height: 100%; border: 0; border-radius: 0; background: var(--surface);
     color: var(--text); font-family: var(--disp); font-size: 22px; line-height: 1; padding: 0;
@@ -421,7 +421,9 @@
   .set-input.ph-sm::placeholder { font-size: 13px; }
   .set-input.ph-xs { padding-left: 1px; padding-right: 1px; }
   .set-input.ph-xs::placeholder { font-size: 10.5px; letter-spacing: -0.3px; }
-  .set-err.hint { color: var(--text-d); }
+  .set-err.hint { color: var(--text); }
+  .nowrap { white-space: nowrap; }
+  .ex-card .btn-ghost { min-height: 44px; }
   .plan-rel { font-family: var(--mono); font-size: 11px; letter-spacing: 0; color: var(--text-d); margin-left: 8px; white-space: nowrap; }
   .btn-ghost.plan-ghost { margin-top: 0; min-height: 44px; color: var(--text-d); border-color: var(--border-h); }
   .link-row { display: flex; justify-content: center; gap: 18px; margin: 2px 0 4px; }
@@ -622,7 +624,7 @@ import { createSaveQueue, saveNow } from './js/saveQueue.js?v=dev';
 import { SET_LIMITS_MSG, setFieldError, setErrorText, setFieldNumber, queueSetFields } from './js/setFields.js?v=dev';
 import { makeDraft, draftChanges, hasDraftChanges } from './js/editDraft.js?v=dev';
 import { buildShareModel, shareCaption, shareFileName, shareCacheKey, hasShareableSets, renderShareImage } from './js/shareCard.js?v=dev';
-import { PLAN_LIMITS, DEFAULT_TARGET, pruneUnfilledPlanned, setSaveValues, hasLoggedSet, plural, targetError, stepTarget, fmtTarget, localISODate, addDays, planDate, relativeDay } from './js/plans.js?v=dev';
+import { PLAN_LIMITS, DEFAULT_TARGET, finishedCopy, setSaveValues, hasLoggedSet, plural, targetError, stepTarget, fmtTarget, localISODate, addDays, planDate, relativeDay } from './js/plans.js?v=dev';
 
 // ─── State ────────────────────────────────────────────────────────────────────
 let exercises = [];   // string[]
@@ -783,17 +785,21 @@ async function startSession() {
   if (active) { showView('workout'); return; }
   const id = uid();
   const startedAt = new Date().toISOString();
-  try {
-    await POST('/sessions', { id, startedAt });
-  } catch (err) {
-    // One workout at a time: one is already live (another tab/device). Open it.
-    if (err.status === 409) {
-      try { active = await GET('/sessions/active'); } catch (e) { console.error(e); }
+  // One workout at a time: a 409 means one is already live (another tab or
+  // device) — open it. If it was finished/discarded in between (active comes
+  // back null), try the start once more.
+  let started = false;
+  for (let attempt = 0; attempt < 2 && !started; attempt++) {
+    try {
+      await POST('/sessions', { id, startedAt });
+      started = true;
+    } catch (err) {
+      if (err.status !== 409) break;
+      try { active = await GET('/sessions/active'); } catch (e) { console.error(e); break; }
       if (active) { justFinishedId = null; showView('workout'); return; }
     }
-    alert('Could not start a workout — check your connection and try again.');
-    return;
   }
+  if (!started) { alert('Could not start a workout — check your connection and try again.'); return; }
   active = { id, startedAt, exercises: [] };
   justFinishedId = null;
   showView('workout');
@@ -826,7 +832,16 @@ async function finishSession() {
     try {
       await PATCH(`/sessions/${sess.id}/finish`);
     } catch (err) {
-      if (err.status === 409 && err.body && err.body.code === 'empty_workout') { await offerDiscard(); return; }
+      if (err.status === 409 && err.body && err.body.code === 'empty_workout') {
+        // The server has nothing, but this screen shows sets: they never got
+        // there (failed saves, "finish anyway"). Never offer to delete them.
+        if (hasLoggedSet(sess)) {
+          alert("Your sets didn't save — check your connection, then tap FINISH again.");
+          return;
+        }
+        await offerDiscard();
+        return;
+      }
       alert('Could not finish the workout — check your connection and try again.');
       return;
     }
@@ -834,11 +849,11 @@ async function finishSession() {
     // Typed values are strings as typed ("225,5"); the server stored numbers.
     // Store numbers here too, or the share card, the detail view and
     // exerciseStats read "225,5" as 0 until the next reload.
-    // Planned rows left empty are dropped (the server did the same on finish).
+    // Same fill/prune as the server did on finish (js/plans.js finishedCopy).
     const done = {
       ...sess,
       finishedAt: new Date().toISOString(),
-      exercises: pruneUnfilledPlanned(sess).exercises.map(ex => ({
+      exercises: finishedCopy(sess).exercises.map(ex => ({
         ...ex,
         sets: ex.sets.map(st => ({ ...st, reps: setFieldNumber(st.reps), weight: setFieldNumber(st.weight) })),
       })),
@@ -854,23 +869,43 @@ async function finishSession() {
   }
 }
 
-// Delete the live workout (DELETE /sessions/:id is allowed for an in-progress
-// one). `nothingLogged`: asked from FINISH, when there is nothing to save.
+// Throw away the live workout with the guarded delete (DELETE
+// /sessions/:id?discard=…): the server never deletes a finished workout, and
+// for "nothing logged" (from FINISH) only one that really has no logged set —
+// this screen can be stale (another device, failed saves). A one-off plan it
+// was started from comes back on Home.
 async function offerDiscard(nothingLogged = true) {
   if (!active) return;
   const msg = nothingLogged ? 'Nothing logged — discard this workout?'
     : 'Discard this workout? Everything in it is deleted.';
   if (!confirm(msg)) return;   // cancel: back to the workout
   const sess = active;
+  let planRestored = false;
   try {
-    await DELETE(`/sessions/${sess.id}`);
+    const r = await DELETE(`/sessions/${sess.id}?discard=${nothingLogged ? 'empty' : '1'}`);
+    planRestored = !!(r && r.planRestored);
   } catch (err) {
+    const code = err.body && err.body.code;
+    if (err.status === 409 && code === 'already_finished') {
+      alert('This workout was already finished (on another device?) — it is in your history.');
+      setSaves.dropWhere(t => t.sessionId === sess.id);
+      active = null;
+      try { sessions = await GET('/sessions'); } catch (e) { console.error(e); }
+      showView('home');
+      return;
+    }
+    if (err.status === 409 && code === 'has_sets') {
+      alert('This workout has sets saved (from another device?) — it was not discarded. Reloaded it.');
+      await reloadActive();
+      return;
+    }
     if (err.status !== 404) { alert('Could not discard the workout — try again.'); return; }
   }
   setSaves.dropWhere(t => t.sessionId === sess.id);
   active = null;
   showView('home');
   el('main').scrollTop = 0;
+  if (planRestored) await loadPlans();
 }
 function discardWorkout() { return offerDiscard(false); }
 
@@ -2301,7 +2336,7 @@ function planCard(p, { who = false, open = '', start = false, today = localISODa
   // A tag only when it says something: today, past, or "this is a routine".
   const tag = isRoutine ? 'routine' : isToday ? 'today' : past ? 'past' : '';
   const title = isRoutine ? esc(p.name)
-    : esc(fmtDate(planDate(p.plannedFor))) + (rel && !isToday ? `<span class="plan-rel">${esc(rel)}</span>` : '');
+    : `<span class="nowrap">${esc(fmtDate(planDate(p.plannedFor)))}</span>` + (rel && !isToday && !past ? `<span class="plan-rel">${esc(rel)}</span>` : '');
   const sub = !isRoutine && p.name ? `<div class="text-d">${esc(p.name)}</div>` : '';
   const lines = (p.exercises || []).map(e =>
     `<div class="plan-line"><span class="n">${esc(e.name)}</span><span class="t">${esc(fmtTarget(e))}</span></div>`).join('');

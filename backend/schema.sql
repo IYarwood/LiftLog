@@ -111,10 +111,18 @@ CREATE TABLE IF NOT EXISTS plan_exercises (
 );
 CREATE INDEX IF NOT EXISTS idx_plan_exercises_plan ON plan_exercises(plan_id);
 
+-- A one-off plan that was started is soft-consumed: it points at the live
+-- session it became and is hidden everywhere. Finishing that workout deletes
+-- the plan; deleting/discarding the workout sets this back to NULL (FK
+-- ON DELETE SET NULL), so a mistaken start -> discard gives the plan back.
+ALTER TABLE plans ADD COLUMN IF NOT EXISTS started_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_plans_started_session ON plans(started_session_id) WHERE started_session_id IS NOT NULL;
+
 -- Set rows created by starting a plan carry the target they were planned with
 -- (shown as placeholder text). NULL for every set logged the normal way.
--- A planned row the user never fills in is deleted when the workout is
--- finished (PATCH /api/sessions/:id/finish), so it never counts as a set.
+-- At finish (PATCH /api/sessions/:id/finish) a planned row with one field typed
+-- gets the other from its target, and any unsaved row that is still 0/empty x
+-- 0/empty is deleted, so it never counts as a set.
 ALTER TABLE sets ADD COLUMN IF NOT EXISTS target_reps INTEGER;
 ALTER TABLE sets ADD COLUMN IF NOT EXISTS target_weight NUMERIC(6,2);
 

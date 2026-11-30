@@ -198,15 +198,25 @@ describe('plans + routines (integration, real test DB)', { skip }, () => {
     }
     const active = await get('ann', '/api/sessions/active');
     assert.strictEqual(active.body.id, sessionId);
-    assert.strictEqual((await get('ann', `/api/plans/${planId}`)).status, 404, 'one-off plan is gone');
+    assert.strictEqual((await get('ann', `/api/plans/${planId}`)).status, 404, 'one-off plan is used up (hidden)');
+    assert.deepStrictEqual((await get('ann', '/api/plans')).body.plans, []);
+    assert.deepStrictEqual((await get('ben', `/api/friends/${names.ann}/plans`)).body.items, [], 'friends no longer see it');
+    assert.strictEqual((await put('ann', `/api/plans/${planId}`, { plannedFor: '2026-12-01', exercises: squatBench })).status, 404);
     // Starting again while a workout is live: 409 with the live id.
     const again = await post('ann', `/api/plans/${routineId}/start`);
     assert.strictEqual(again.status, 409);
     assert.strictEqual(again.body.activeId, sessionId);
     // Friends never see the live session.
     assert.deepStrictEqual((await get('ben', `/api/friends/${names.ann}/sessions`)).body.items, []);
-    // Abandon it so the routine can start.
-    assert.strictEqual((await del('ann', `/api/sessions/${sessionId}`)).status, 200);
+    // Mistaken start → discard: the plan comes back exactly as it was.
+    const d = await del('ann', `/api/sessions/${sessionId}?discard=empty`);
+    assert.strictEqual(d.status, 200);
+    assert.strictEqual(d.body.planRestored, true);
+    const back = await get('ann', `/api/plans/${planId}`);
+    assert.strictEqual(back.status, 200);
+    assert.deepStrictEqual(back.body.exercises, [{ name: 'Squat', sets: 3, reps: 5, weight: null }]);
+    assert.deepStrictEqual((await get('ben', `/api/friends/${names.ann}/plans`)).body.items.map(p => p.name), ['Heavy']);
+    assert.strictEqual((await del('ann', `/api/plans/${planId}`)).status, 200);
   });
 
   test('routine start: empty planned rows are dropped at finish and never reach stats, PRs or the feed', async () => {
@@ -232,7 +242,7 @@ describe('plans + routines (integration, real test DB)', { skip }, () => {
     const done = await get('ann', `/api/sessions/${sessionId}`);
     assert.deepStrictEqual(done.body.exercises.map(e => e.name), ['Squat'], 'untouched planned exercise removed');
     assert.deepStrictEqual(done.body.exercises[0].sets.map(st => [st.reps, st.weight, st.targetReps]),
-      [[5, 100, 8], [null, null, null]], 'filled planned row kept; manual empty set left exactly as before');
+      [[5, 100, 8]], 'filled planned row kept; the blank manual set is pruned too (0/empty × 0/empty)');
 
     // Leaderboard: the 225 target never shows up; bench never shows up.
     const w = await get('ann', '/api/leaderboard/weekly');
@@ -248,7 +258,7 @@ describe('plans + routines (integration, real test DB)', { skip }, () => {
     // Friend's view of the finished workout has the same pruned shape.
     const fs = await get('ben', `/api/friends/${names.ann}/sessions`);
     assert.deepStrictEqual(fs.body.items.map(i => i.id), [sessionId]);
-    assert.deepStrictEqual(fs.body.items[0].exercises.map(e => [e.name, e.sets.length]), [['Squat', 2]]);
+    assert.deepStrictEqual(fs.body.items[0].exercises.map(e => [e.name, e.sets.length]), [['Squat', 1]]);
     const feed = await get('ben', '/api/feed');
     assert.ok(feed.body.items.some(i => i.id === sessionId));
   });
@@ -319,6 +329,60 @@ describe('plans + routines (integration, real test DB)', { skip }, () => {
     assert.strictEqual((await post('ben', '/api/sessions', { id: `_ben_${tag}`, startedAt: new Date().toISOString() })).status, 200);
     await del('ann', `/api/sessions/_live_${tag}`);
     await del('ben', `/api/sessions/_ben_${tag}`);
+  });
+
+  test('finish: typed 0/0 never saved is pruned; a partly filled planned row gets its target', async () => {
+    const s = await post('ann', `/api/plans/${routineId}/start`);   // Squat 4x8 @225, Bench 2x5
+    const sid = s.body.id;
+    const [squat, bench] = s.body.exercises;
+    const url = (ex, st) => `/api/sessions/${sid}/exercises/${ex.id}/sets/${st}`;
+    await patch('ann', url(squat, squat.sets[0].id), { reps: 6 });                  // weight blank → 225
+    await patch('ann', url(squat, squat.sets[1].id), { weight: 200 });              // reps blank → 8
+    await patch('ann', url(squat, squat.sets[2].id), { reps: 0, weight: 0 });       // typed 0/0 → pruned
+    await patch('ann', url(bench, bench.sets[0].id), { reps: 5 });                  // no target weight → 0
+    await post('ann', `/api/sessions/${sid}/exercises/${bench.id}/sets`, { id: `_z_${tag}` });
+    await patch('ann', url(bench, `_z_${tag}`), { reps: '0' });                      // manual 0/empty → pruned
+    assert.strictEqual((await patch('ann', `/api/sessions/${sid}/finish`)).status, 200);
+    const done = (await get('ann', `/api/sessions/${sid}`)).body;
+    assert.deepStrictEqual(done.exercises.map(e => [e.name, e.sets.map(x => [x.reps, x.weight])]),
+      [['Squat', [[6, 225], [8, 200]]], ['Bench Press', [[5, 0]]]]);
+  });
+
+  test('guarded discard: never a finished workout; "empty" refuses one with logged sets', async () => {
+    // Finished → 409 already_finished for both modes, and the workout stays.
+    const fin = (await get('ann', '/api/sessions')).body[0];
+    for (const m of ['1', 'empty']) {
+      const r = await del('ann', `/api/sessions/${fin.id}?discard=${m}`);
+      assert.strictEqual(r.status, 409);
+      assert.strictEqual(r.body.code, 'already_finished');
+    }
+    assert.strictEqual((await get('ann', `/api/sessions/${fin.id}`)).status, 200);
+    // Live with a logged set (e.g. saved on another device): "empty" refuses, "1" deletes.
+    const s = await post('ann', '/api/sessions', { id: `_d_${tag}`, startedAt: new Date().toISOString() });
+    assert.strictEqual(s.status, 200);
+    await post('ann', `/api/sessions/_d_${tag}/exercises`, { id: `_dx_${tag}`, name: 'Squat' });
+    await post('ann', `/api/sessions/_d_${tag}/exercises/_dx_${tag}/sets`, { id: `_ds_${tag}` });
+    await patch('ann', `/api/sessions/_d_${tag}/exercises/_dx_${tag}/sets/_ds_${tag}`, { reps: 5, weight: 100 });
+    const e = await del('ann', `/api/sessions/_d_${tag}?discard=empty`);
+    assert.strictEqual(e.status, 409);
+    assert.strictEqual(e.body.code, 'has_sets');
+    assert.strictEqual((await get('ann', '/api/sessions/active')).body.id, `_d_${tag}`, 'still there');
+    assert.strictEqual((await del('ben', `/api/sessions/_d_${tag}?discard=1`)).status, 404, 'not yours');
+    assert.strictEqual((await del('ann', `/api/sessions/_d_${tag}?discard=bogus`)).status, 400);
+    const ok = await del('ann', `/api/sessions/_d_${tag}?discard=1`);
+    assert.strictEqual(ok.status, 200);
+    assert.strictEqual(ok.body.planRestored, false);
+    assert.strictEqual((await get('ann', '/api/sessions/active')).body, null);
+  });
+
+  test('finishing a workout started from a one-off plan deletes the plan for good', async () => {
+    const p = await post('ann', '/api/plans', { kind: 'plan', plannedFor: await dayOffset(0), exercises: [{ name: 'Squat', sets: 1, reps: 5 }] });
+    const s = await post('ann', `/api/plans/${p.body.id}/start`);
+    const ex = s.body.exercises[0];
+    await patch('ann', `/api/sessions/${s.body.id}/exercises/${ex.id}/sets/${ex.sets[0].id}`, { reps: 5, weight: 50 });
+    assert.strictEqual((await patch('ann', `/api/sessions/${s.body.id}/finish`)).status, 200);
+    const r = await pool.query('SELECT 1 FROM plans WHERE id = $1', [p.body.id]);
+    assert.strictEqual(r.rows.length, 0);
   });
 
   test('delete a routine; deleting twice is 404', async () => {

@@ -22,7 +22,7 @@ export function setSaveValues(s) {
     weight = weight ?? s.targetWeight ?? null;
   }
   reps = reps ?? 0;
-  weight = weight ?? 0;
+  weight = Math.round((weight ?? 0) * 100) / 100;   // what NUMERIC(6,2) stores
   return reps > 0 || weight > 0 ? { reps, weight } : null;
 }
 
@@ -30,7 +30,7 @@ export function setSaveValues(s) {
 // weight, typed or saved, once unfilled planned rows are dropped? Same rule as
 // the server's 409 empty_workout on PATCH /finish.
 export function hasLoggedSet(session) {
-  return (pruneUnfilledPlanned(session).exercises || []).some(ex =>
+  return (finishedCopy(session).exercises || []).some(ex =>
     (ex.sets || []).some(st => setFieldNumber(st.reps) > 0 || setFieldNumber(st.weight) > 0));
 }
 
@@ -39,22 +39,25 @@ export function plural(n, word) {
   return `${n} ${word}${n === 1 ? '' : 's'}`;
 }
 
-// A set row created from a plan that the user never filled in: it has a target
-// but no reps, no weight and wasn't saved. Such rows are a target, not a set.
-export function isUnfilledPlannedSet(s) {
-  return !!s && s.targetReps != null && isBlank(s.reps) && isBlank(s.weight) && !s.savedAt;
-}
-
-// The finished-workout copy the client keeps locally, pruned the same way the
-// server prunes on PATCH /finish: unfilled planned rows go, and so does an
-// exercise that had only those.
-export function pruneUnfilledPlanned(session) {
+// The finished-workout copy the client keeps locally, made the same way the
+// server finishes (PATCH /api/sessions/:id/finish, one transaction):
+//  1. an unsaved planned row with exactly one field typed gets the other from
+//     its target (weight: target or 0), as "save" would;
+//  2. every unsaved row that is still 0/empty x 0/empty is dropped (an
+//     untouched planned row is a target, not a set), and so is an exercise
+//     left with no sets by that. Exercises that had no sets stay as they were.
+export function finishedCopy(session) {
   return {
     ...session,
     exercises: (session.exercises || []).flatMap(ex => {
-      const sets = (ex.sets || []).filter(s => !isUnfilledPlannedSet(s));
-      const hadPlanned = sets.length !== (ex.sets || []).length;
-      return hadPlanned && !sets.length ? [] : [{ ...ex, sets }];
+      const before = ex.sets || [];
+      const sets = before.map(st => {
+        if (st.savedAt || st.targetReps == null) return st;
+        const r = setFieldNumber(st.reps), w = setFieldNumber(st.weight);
+        if ((r === null) === (w === null)) return st;
+        return { ...st, reps: r ?? st.targetReps, weight: w ?? st.targetWeight ?? 0 };
+      }).filter(st => st.savedAt || setFieldNumber(st.reps) > 0 || setFieldNumber(st.weight) > 0);
+      return before.length && !sets.length ? [] : [{ ...ex, sets }];
     }),
   };
 }

@@ -198,13 +198,14 @@ All `/api/sessions/*` routes now require `Authorization: Bearer <token>`.
 | GET | `/api/sessions/active` | — | In-progress session or `null` |
 | GET | `/api/sessions/:id` | — | Single session, full shape |
 | POST | `/api/sessions` | `{ id, startedAt }` | Start session. **409** `{ error, activeId }` if one is already in progress (one live workout per user; the user row is locked `FOR NO KEY UPDATE`) |
-| PATCH | `/api/sessions/:id/finish` | — | Sets finished_at = NOW(), drops unfilled planned rows. **409** `{ code: 'empty_workout' }` (nothing changed) if no set has reps > 0 or weight > 0 — the client offers to discard (DELETE) |
+| PATCH | `/api/sessions/:id/finish` | — | Sets finished_at = NOW(); fills partly typed planned rows from their target, deletes unsaved 0/empty × 0/empty rows (see Planned workouts). **409** `{ code: 'empty_workout' }` (nothing changed) if no set has reps > 0 or weight > 0 — the client offers to discard |
 | POST | `/api/sessions/:id/exercises` | `{ id, name }` | Add exercise to session. Position = last + 1 (server-assigned; a sent `position` is ignored). **409** `{ error, id, name }` if the session already has that name ignoring case; re-sending the same `{ id, name }` is a 200 no-op |
 | DELETE | `/api/sessions/:id/exercises/:exId` | — | Remove exercise |
 | POST | `/api/sessions/:id/exercises/:exId/sets` | `{ id }` | Add empty set. Position = last + 1 (server-assigned) |
 | PATCH | `/api/sessions/:id/exercises/:exId/sets/:setId` | `{ reps?, weight?, savedAt? }` | Update set fields. Omitted field = unchanged; `null` (or `''`) = clear. reps 0–9999 whole, weight 0–9999.99, else **400**. With `savedAt` (the save tap), a set that would have neither reps nor weight (> 0) is **400** `{ code: 'empty_set' }` |
 | DELETE | `/api/sessions/:id/exercises/:exId/sets/:setId` | — | Remove set |
 | DELETE | `/api/sessions/:id` | — | Delete a whole workout (owner only; a finished one only inside the edit window) |
+| DELETE | `/api/sessions/:id?discard=1` / `?discard=empty` | — | Discard a LIVE workout: **409** `already_finished` if it was finished; with `empty` also **409** `has_sets` if any set has reps > 0 or weight > 0. → `{ ok, planRestored }` |
 
 **Edit window.** The writes above (add/remove exercise, add/edit/remove set, delete workout)
 also work on a FINISHED workout, but only for its owner and only within
@@ -375,7 +376,10 @@ Home → **planned** section (next 3 plans, each with **start**) and **plans & r
 (exercise picker = the same add-exercise sheet; sets × reps steppers; optional target lb).
 
 - **Plan** (`kind: 'plan'`): one-off, for a date. **Start** turns it into today's live
-  workout and the plan is used up (deleted). "Save as routine" copies it.
+  workout and the plan is used up: soft-consumed (`plans.started_session_id` = the
+  workout, hidden from every plan query), deleted when that workout is **finished**, and
+  back again if the workout is **discarded/deleted** (FK `ON DELETE SET NULL`).
+  "Save as routine" copies it.
 - **Routine** (`kind: 'routine'`): named template. **Start** creates a workout and keeps it.
   "Plan for a date" copies it into a new plan.
 - **Starting** (`POST /api/plans/:id/start`) creates a normal in-progress session: one
@@ -386,12 +390,16 @@ Home → **planned** section (next 3 plans, each with **start**) and **plans & r
   (`setSaveValues` in `frontend/js/plans.js`); no target weight → 0, as for normal rows.
   A normal row with both fields blank isn't saved (inline hint); the server refuses
   any save that would be 0 × 0 (`empty_set`).
-- **FINISH with nothing logged** asks "Nothing logged — discard this workout?" (server:
-  409 `empty_workout`). The workout screen also has a "discard workout" link.
-- **Unfilled planned rows never count.** `PATCH /api/sessions/:id/finish` deletes, in the
-  same transaction, planned rows (`target_reps IS NOT NULL`) with no reps, no weight and no
-  `saved_at`, and any exercise left with no sets by that. Sets logged the normal way are
-  untouched. Live workouts are never in stats/leaderboard/feed (finished only), so the
+- **FINISH with nothing logged** asks "Nothing logged — discard this workout?" and uses
+  `?discard=empty`; the "discard workout" link uses `?discard=1`. Neither can delete a
+  finished workout. If the server says `empty_workout` while the screen shows sets, the
+  client says the sets didn't save instead of offering to discard.
+- **Unfilled rows never count.** `PATCH /api/sessions/:id/finish`, in one transaction:
+  (1) an unsaved planned row with exactly one of reps/weight typed gets the other from its
+  target (weight: target or 0) — what "save" stores; (2) every unsaved row still
+  0/empty × 0/empty (planned or not) is deleted, and so is an exercise left with no sets
+  by that; (3) 409 `empty_workout` if nothing is logged; (4) the soft-consumed plan is
+  deleted. The client keeps the same copy locally (`finishedCopy` in `frontend/js/plans.js`). Live workouts are never in stats/leaderboard/feed (finished only), so the
   rows are gone before anything can count them.
 - **Friends** see your **upcoming one-off plans** (today or later, in `LEADERBOARD_TZ`):
   on your profile (friend history page, "planned") and in their feed ("planned · next 7
@@ -417,9 +425,10 @@ normal sets).
 
 ### Planned-workouts migration (one-time, on the VPS)
 
-New tables `plans`, `plan_exercises` and two nullable columns on `sets`. Additive,
-idempotent, harmless to the old code, so apply it BEFORE deploying (the new code reads
-`sets.target_reps`). The SQL file only arrives with the pull, so fetch it first:
+New tables `plans`, `plan_exercises`, nullable `plans.started_session_id` (FK to
+sessions, `ON DELETE SET NULL`) and two nullable columns on `sets`. Additive, idempotent,
+harmless to the old code, so apply it BEFORE deploying (the new code reads
+`sets.target_reps` and `plans.started_session_id`). The SQL file only arrives with the pull, so fetch it first:
 
 ```bash
 cd /var/work/LiftLog

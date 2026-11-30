@@ -2,6 +2,9 @@ const pool = require('./pool');
 const { toWeight } = require('./hydrate');
 const { TIMEZONE } = require('../leaderboard/points');
 
+// A started one-off plan (started_session_id set) is "in progress" as a
+// workout: every plan query hides it (started_session_id IS NULL). See
+// routes/plans.js start.
 // Columns to SELECT from `plans p`. planned_for is sent as the 'YYYY-MM-DD'
 // text it was stored as: node-postgres would turn a DATE into a JS Date at
 // the server's local midnight, which can shift the day.
@@ -53,7 +56,7 @@ async function upcomingPlansOf(userIds, { days = null, limit = 20 } = {}) {
   const r = await pool.query(
     `SELECT ${PLAN_COLS}, u.username
        FROM plans p JOIN users u ON u.id = p.user_id
-      WHERE p.user_id = ANY($1) AND p.kind = 'plan'
+      WHERE p.user_id = ANY($1) AND p.kind = 'plan' AND p.started_session_id IS NULL
         AND p.planned_for >= ${TODAY_SQL(2)} ${range}
       ORDER BY p.planned_for ASC, p.id ASC
       LIMIT $3`,

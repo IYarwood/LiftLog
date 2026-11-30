@@ -14,27 +14,38 @@ test('limits match the server', async () => {
   assert.deepStrictEqual(PLAN_LIMITS, { sets: [MIN_SETS, MAX_SETS], reps: [MIN_REPS, MAX_REPS] });
 });
 
-test('pruneUnfilledPlanned drops only untouched planned rows (and exercises left empty by that)', async () => {
-  const { pruneUnfilledPlanned, isUnfilledPlannedSet } = await load();
+test('finishedCopy matches the server finish: fill partial planned rows, drop unsaved 0/0 rows', async () => {
+  const { finishedCopy } = await load();
   const t = { targetReps: 8, targetWeight: 225 };
   const sess = {
     id: 's', exercises: [
       { id: 'a', name: 'Squat', sets: [
         { id: 1, reps: '5', weight: '100', savedAt: 'x', ...t },
-        { id: 2, reps: '', weight: '', savedAt: null, ...t },          // unfilled planned → gone
-        { id: 3, reps: '6', weight: '', savedAt: null, ...t },         // typed, not saved → kept
-        { id: 4, reps: '', weight: '', savedAt: null, targetReps: null }, // normal empty set → kept
+        { id: 2, reps: '', weight: '', savedAt: null, ...t },            // untouched planned → gone
+        { id: 3, reps: '6', weight: '', savedAt: null, ...t },           // partial planned → weight from target
+        { id: 4, reps: '', weight: '200', savedAt: null, ...t },         // partial planned → reps from target
+        { id: 5, reps: '', weight: '', savedAt: null, targetReps: null }, // normal blank → gone
+        { id: 6, reps: '0', weight: '0', savedAt: null },                // typed 0/0 → gone
+        { id: 7, reps: '0', weight: '0', savedAt: 'x' },                 // saved (old data) → kept
       ] },
-      { id: 'b', name: 'Bench', sets: [{ id: 5, reps: null, weight: null, savedAt: null, ...t }] },
-      { id: 'c', name: 'Curl', sets: [] },                               // added by hand, no sets → kept
+      { id: 'b', name: 'Bench', sets: [{ id: 8, reps: null, weight: null, savedAt: null, ...t }] },
+      { id: 'c', name: 'Dips', sets: [{ id: 9, reps: '10', weight: '', savedAt: null, targetReps: 10, targetWeight: null }] },
+      { id: 'd', name: 'Curl', sets: [] },                                // no sets at all → kept as before
     ],
   };
-  const out = pruneUnfilledPlanned(sess);
-  assert.deepStrictEqual(out.exercises.map(e => [e.name, e.sets.map(s => s.id)]),
-    [['Squat', [1, 3, 4]], ['Curl', []]]);
-  assert.strictEqual(sess.exercises[0].sets.length, 4, 'input not mutated');
-  assert.strictEqual(isUnfilledPlannedSet({ reps: ' ', weight: null, savedAt: null, targetReps: 3 }), true);
-  assert.strictEqual(isUnfilledPlannedSet({ reps: 0, weight: null, savedAt: null, targetReps: 3 }), false);
+  const out = finishedCopy(sess);
+  assert.deepStrictEqual(out.exercises.map(e => [e.name, e.sets.map(s => [s.id, s.reps, s.weight])]), [
+    ['Squat', [[1, '5', '100'], [3, 6, 225], [4, 8, 200], [7, '0', '0']]],
+    ['Dips', [[9, 10, 0]]],
+    ['Curl', []],
+  ]);
+  assert.strictEqual(sess.exercises[0].sets.length, 7, 'input not mutated');
+});
+
+test('setSaveValues rounds weight to 2 decimals', async () => {
+  const { setSaveValues } = await load();
+  assert.deepStrictEqual(setSaveValues({ reps: '5', weight: '100.456' }), { reps: 5, weight: 100.46 });
+  assert.deepStrictEqual(setSaveValues({ reps: '', weight: '', targetReps: 5, targetWeight: 102.25 }), { reps: 5, weight: 102.25 });
 });
 
 test('targetError / stepTarget stay within 1–20 sets and 1–100 reps', async () => {

@@ -332,6 +332,68 @@ describe('friend plans + exercise swap (integration, real test DB)', { skip }, (
     await del('ann', `/api/sessions/${sid}?discard=1`);
   });
 
+  // ── live-screen writes after the workout was finished elsewhere ──────────
+
+  test('finished elsewhere: swap/reorder of a PRUNED exercise → 409 already_finished, not 404', async () => {
+    const s = await freshWorkout();
+    const [bench, ohp] = s.exercises;
+    await patch('ann', setUrl(sid, bench, bench.sets[0]), { reps: 5, weight: 185, savedAt: now() });
+    assert.strictEqual((await patch('ann', `/api/sessions/${sid}/finish`)).status, 200);
+    // OHP was all planned rows → pruned at finish.
+    assert.deepStrictEqual((await get('ann', `/api/sessions/${sid}`)).body.exercises.map(e => e.name), ['Bench Press']);
+    const sw = await swap('ann', sid, ohp.id, 'Push Press');
+    assert.strictEqual(sw.status, 409);
+    assert.strictEqual(sw.body.code, 'already_finished');
+    const ord = await order('ann', sid, [ohp.id, bench.id]);
+    assert.strictEqual(ord.status, 409);
+    assert.strictEqual(ord.body.code, 'already_finished');
+    assert.strictEqual((await swap('ben', sid, ohp.id, 'Push Press')).status, 404, 'still 404 for others');
+  });
+
+  test('live-flagged writes to a finished workout → 409, nothing changes; the edit flow (no flag) still works', async () => {
+    const s = await freshWorkout();
+    const [bench, ohp] = s.exercises;
+    await patch('ann', setUrl(sid, bench, bench.sets[0]), { reps: 5, weight: 185, savedAt: now() });
+    await patch('ann', setUrl(sid, bench, bench.sets[1]), { reps: 3, weight: 100, savedAt: now() });
+    assert.strictEqual((await patch('ann', `/api/sessions/${sid}/finish`)).status, 200);
+    const before = (await get('ann', `/api/sessions/${sid}`)).body;
+    const b = before.exercises[0];
+    const live = (url) => `${url}?live=1`;
+    const tries = [
+      () => del('ann', live(`/api/sessions/${sid}/exercises/${b.id}`)),
+      () => post('ann', live(`/api/sessions/${sid}/exercises/${b.id}/sets`), { id: `_ls_${tag}` }),
+      () => patch('ann', live(setUrl(sid, b, b.sets[0])), { reps: 9 }),
+      () => patch('ann', live(setUrl(sid, b, b.sets[0])), { reps: 9, weight: 9, savedAt: now() }),
+      () => del('ann', live(setUrl(sid, b, b.sets[1]))),
+      () => post('ann', live(`/api/sessions/${sid}/exercises`), { id: `_lx_${tag}`, name: 'Curl' }),
+      // a save to a planned row that finish pruned (OHP) — finished, not "moved"/404
+      () => patch('ann', live(setUrl(sid, ohp, ohp.sets[0])), { reps: 8, savedAt: now() }),
+      () => request(app).patch(setUrl(sid, b, b.sets[0])).set(auth('ann')).set('X-Live', '1').send({ reps: 9 }),
+    ];
+    for (const t of tries) {
+      const r = await t();
+      assert.strictEqual(r.status, 409, `${r.req.method} ${r.req.path}`);
+      assert.strictEqual(r.body.code, 'already_finished');
+    }
+    const after = (await get('ann', `/api/sessions/${sid}`)).body;
+    assert.deepStrictEqual(after, before, 'history untouched (not even edited_at)');
+    // Edit flow (no flag), inside the edit window: unchanged behaviour.
+    assert.strictEqual((await patch('ann', setUrl(sid, b, b.sets[0]), { reps: 6 })).status, 200);
+    assert.strictEqual((await post('ann', `/api/sessions/${sid}/exercises/${b.id}/sets`, { id: `_es_${tag}` })).status, 200);
+    assert.strictEqual((await del('ann', setUrl(sid, b, { id: `_es_${tag}` }))).status, 200);
+    const edited = (await get('ann', `/api/sessions/${sid}`)).body;
+    assert.strictEqual(edited.exercises[0].sets[0].reps, 6);
+    assert.ok(edited.editedAt, 'edit flow marks it edited');
+    // On a LIVE workout the flag changes nothing.
+    const s2 = await freshWorkout();
+    const e2 = s2.exercises[0];
+    assert.strictEqual((await patch('ann', live(setUrl(sid, e2, e2.sets[0])), { reps: 5, weight: 50, savedAt: now() })).status, 200);
+    assert.strictEqual((await post('ann', live(`/api/sessions/${sid}/exercises/${e2.id}/sets`), { id: `_ls2_${tag}` })).status, 200);
+    assert.strictEqual((await del('ann', live(setUrl(sid, e2, { id: `_ls2_${tag}` })))).status, 200);
+    assert.strictEqual((await del('ann', live(`/api/sessions/${sid}/exercises/${s2.exercises[1].id}`))).status, 200);
+    await del('ann', `/api/sessions/${sid}?discard=1`);
+  });
+
   test('stats attribution after a swap: saved sets stay with the old exercise', async () => {
     // A clean user so the board only has this workout.
     const s = await post('ben', '/api/plans/' + planId + '/start');

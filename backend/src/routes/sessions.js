@@ -60,6 +60,28 @@ async function setMovedOr404(res, sessionId, setId, userId) {
   return res.status(404).json({ error: 'Not found' });
 }
 
+// Live-workout intent. The exercise/set writes below are shared by the LIVE
+// workout screen and the edit-a-finished-workout flow. The live screen sends
+// ?live=1 (or header X-Live: 1): then the write is only for an in-progress
+// workout, and if the workout was finished meanwhile (another device) it is a
+// 409 { code: 'already_finished' } and nothing changes — it must never edit
+// history by accident. The edit flow sends no flag and is unchanged.
+const isLive = (req) => req.query.live === '1' || req.get('X-Live') === '1';
+const ALREADY_FINISHED = { error: 'this workout was already finished', code: 'already_finished' };
+// True (and the 409 sent) if this is a live write to a finished workout of
+// the caller. Checked before anything else, so a pruned exercise/set still
+// says "finished", not 404 / moved.
+async function liveWriteToFinished(req, res) {
+  if (!isLive(req)) return false;
+  const r = await pool.query(
+    'SELECT 1 FROM sessions WHERE id = $1 AND user_id = $2 AND finished_at IS NOT NULL',
+    [req.params.id, req.userId]
+  );
+  if (!r.rows.length) return false;
+  res.status(409).json(ALREADY_FINISHED);
+  return true;
+}
+
 // Stamp a FINISHED session as edited (no-op for an in-progress one).
 async function markEdited(sessionId, st) {
   if (!st.finished) return;
@@ -387,6 +409,10 @@ router.post('/:id/exercises', async (req, res) => {
       await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Not found' });
     }
+    if (isLive(req) && own.rows[0].finished) {
+      await client.query('ROLLBACK');
+      return res.status(409).json(ALREADY_FINISHED);
+    }
     if (own.rows[0].closed) {
       await client.query('ROLLBACK');
       return res.status(403).json({ error: EDIT_CLOSED_MSG, code: 'edit_window_closed' });
@@ -521,14 +547,14 @@ router.post('/:id/exercises/:exId/swap', async (req, res) => {
       [req.params.id, req.userId]
     );
     if (!sess.rows.length) return fail(404, { error: 'Not found' });
+    // Finished first: finish may have pruned this very exercise, and the
+    // client must hear "finished", not "gone".
+    if (sess.rows[0].finished_at) return fail(409, ALREADY_FINISHED);
     const src = await client.query(
       'SELECT id, name, position FROM session_exercises WHERE id = $1 AND session_id = $2 FOR UPDATE',
       [req.params.exId, req.params.id]
     );
     if (!src.rows.length) return fail(404, { error: 'Not found' });
-    if (sess.rows[0].finished_at) {
-      return fail(409, { error: 'this workout was already finished', code: 'already_finished' });
-    }
     const from = src.rows[0];
     if (from.name.toLowerCase() === name.toLowerCase()) {
       return fail(400, { error: 'pick a different exercise to swap to' });
@@ -595,6 +621,7 @@ router.post('/:id/exercises/:exId/swap', async (req, res) => {
 // DELETE /api/sessions/:id/exercises/:exId — remove exercise from this user's session
 router.delete('/:id/exercises/:exId', async (req, res) => {
   try {
+    if (await liveWriteToFinished(req, res)) return;
     const st = await editGate(res, req.params.id, req.params.exId, req.userId);
     if (!st) return;
     await pool.query(
@@ -618,6 +645,7 @@ router.post('/:id/exercises/:exId/sets', async (req, res) => {
   const { id } = req.body;
   if (!id) return res.status(400).json({ error: 'id required' });
   try {
+    if (await liveWriteToFinished(req, res)) return;
     const st = await editGate(res, req.params.id, req.params.exId, req.userId);
     if (!st) return;
     await pool.query(
@@ -646,6 +674,7 @@ router.patch('/:id/exercises/:exId/sets/:setId', async (req, res) => {
   if (error) return res.status(400).json({ error });
   const has = (k) => Object.prototype.hasOwnProperty.call(fields, k);
   try {
+    if (await liveWriteToFinished(req, res)) return;
     const st = await ownsSessionExercise(req.params.id, req.params.exId, req.userId);
     // Exercise gone (e.g. merged away by a swap): the set may live on elsewhere.
     if (!st) return setMovedOr404(res, req.params.id, req.params.setId, req.userId);
@@ -699,6 +728,7 @@ router.patch('/:id/exercises/:exId/sets/:setId', async (req, res) => {
 // DELETE /api/sessions/:id/exercises/:exId/sets/:setId — remove a set
 router.delete('/:id/exercises/:exId/sets/:setId', async (req, res) => {
   try {
+    if (await liveWriteToFinished(req, res)) return;
     const st = await editGate(res, req.params.id, req.params.exId, req.userId);
     if (!st) return;
     await pool.query(

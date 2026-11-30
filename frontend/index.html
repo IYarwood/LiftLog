@@ -961,14 +961,16 @@ async function addExerciseToSession(name) {
   const id = uid();
   const position = active.exercises.length;
   try {
-    const res = await POST(`/sessions/${active.id}/exercises`, { id, name, position });
+    const res = await POST(`/sessions/${active.id}/exercises?live=1`, { id, name, position });
     if (res && res.name) name = res.name;   // stored spelling (Title Cased)
   } catch (err) {
+    if (isFinishedErr(err)) { closeOverlay(); await workoutFinishedElsewhere(); return; }
     if (err.status === 409 && err.body && err.body.id) {
       // The server already has it in this workout (added from another tab or
       // device, or a double tap) — resync and jump to it.
       await reloadActive();
       closeOverlay();
+      if (!active) return;   // it was finished elsewhere (handled)
       focusExerciseCard(err.body.id);
       return;
     }
@@ -984,9 +986,12 @@ async function reloadActive() {
   // Send typed-but-unsent set edits first, so the server copy includes them.
   setSaves.dropWhere(t => !setExists(t));
   await setSaves.flushAll();
-  try {
-    adoptActive(await GET('/sessions/active'));
-  } catch (err) { console.error(err); }
+  let fresh;
+  try { fresh = await GET('/sessions/active'); } catch (err) { console.error(err); renderWorkout(); return; }
+  // No live workout on the server, or a different one: this one was finished
+  // or discarded elsewhere. Don't keep showing (and writing to) a ghost.
+  if (active && (!fresh || fresh.id !== active.id)) { await workoutFinishedElsewhere(); return; }
+  adoptActive(fresh);
   renderWorkout();
 }
 // Replace `active` with the server's copy of the same workout. Anything still
@@ -1026,11 +1031,17 @@ function focusExerciseCard(exId) {
 }
 
 async function removeExercise(exId) {
+  await settleSetSaves();   // a save tap still on its way counts as saved
   const ex = active && active.exercises.find(e => e.id === exId);
   if (!ex) return;
   const saved = ex.sets.filter(st => st.savedAt).length;
   if (saved && !confirm(`Remove ${ex.name} and its ${plural(saved, 'saved set')}?`)) return;
-  await DELETE(`/sessions/${active.id}/exercises/${exId}`);
+  try {
+    await DELETE(`/sessions/${active.id}/exercises/${exId}?live=1`);
+  } catch (err) {
+    if (isFinishedErr(err)) { await workoutFinishedElsewhere(); return; }
+    throw err;
+  }
   const gone = active.exercises.find(e => e.id === exId);
   (gone ? gone.sets : []).forEach(st => setSaves.drop(st.id));
   active.exercises = active.exercises.filter(e => e.id !== exId);
@@ -1105,7 +1116,8 @@ async function swapExercise(name) {
         // workout now has the exercise we asked for, that's a success.
         closeOverlay();
         await reloadActive();
-        const done = active && active.exercises.find(e => sameName(e.name, name));
+        if (!active) return;   // finished elsewhere (handled)
+        const done = active.exercises.find(e => sameName(e.name, name));
         if (done) { focusExerciseCard(done.id); return; }
         alert(same ? 'Pick a different exercise.' : 'That exercise is no longer in this workout — reloaded it.');
         return;
@@ -1179,7 +1191,12 @@ async function addSet(exId) {
   if (!ex) return;
   const id = uid();
   const position = ex.sets.length;
-  await POST(`/sessions/${active.id}/exercises/${exId}/sets`, { id, position });
+  try {
+    await POST(`/sessions/${active.id}/exercises/${exId}/sets?live=1`, { id, position });
+  } catch (err) {
+    if (isFinishedErr(err)) { await workoutFinishedElsewhere(); return; }
+    throw err;
+  }
   ex.sets.push({ id, reps: '', weight: '', savedAt: null });
   renderWorkout();
 }
@@ -1189,14 +1206,19 @@ async function addSet(exId) {
 // pending before the workout is reloaded or finished.
 const setSaves = createSaveQueue(
   ({ sessionId, exId, setId }, fields) =>
-    PATCH(`/sessions/${sessionId}/exercises/${exId}/sets/${setId}`, fields),
+    PATCH(`/sessions/${sessionId}/exercises/${exId}/sets/${setId}?live=1`, fields),
   600,
   {
     // 4xx: never retried. A 404 just means the set/exercise was removed; a
     // 400 means the server refused a value the checks below should have caught.
     onRejected(target, fields, err) {
       console.warn('Set update rejected:', err.status, fields);
-      if (err.status === 409 && err.body && err.body.code === 'moved') { setMovedNotice(); return; }
+      if (isFinishedErr(err)) { workoutFinishedElsewhere(); return; }
+      if (err.status === 409 && err.body && err.body.code === 'moved') {
+        retargetSave(target, err.body.exId, fields);
+        setMovedNotice();
+        return;
+      }
       if (err.status === 400) alert(`A set value was not saved: ${(err.body && err.body.error) || 'invalid value'}.`);
     },
   }
@@ -1268,12 +1290,14 @@ async function saveSet(exId, setId) {
       if (!v) { showEmptySetHint(setId); return null; }
       setRowLocked(setId, true);   // no typing while the PATCH is out: it would be overwritten
       return { ...v, savedAt: new Date().toISOString() };
-    }, (v) => PATCH(`/sessions/${target.sessionId}/exercises/${exId}/sets/${setId}`, v))));
+    }, (v) => PATCH(`/sessions/${target.sessionId}/exercises/${exId}/sets/${setId}?live=1`, v))));
   } catch (err) {
     setRowLocked(setId, false);
+    if (isFinishedErr(err)) { await workoutFinishedElsewhere(); return; }
     if (err.status === 409 && err.body && err.body.code === 'moved') {
-      // The row was moved (swap) while this save was on its way: nothing was saved.
-      setSaves.drop(setId);
+      // The row was moved (swap) while this save was on its way: nothing was
+      // saved. Keep the typed values, aimed at where the row is now.
+      retargetSave(target, err.body.exId, { reps: s.reps, weight: s.weight });
       setMovedNotice();
       return;
     }
@@ -1309,25 +1333,47 @@ function setMovedNotice() {
   movedNoticeTimer = setTimeout(async () => {
     await reloadActive();
     movedNoticeTimer = null;
-    alert('A set moved to another exercise before it saved — reloaded the workout. Check it and tap save again.');
+    if (active) alert('A set moved to another exercise before it saved — reloaded the workout. Check it and tap save again.');
   }, 0);
 }
 // The live workout was finished somewhere else (another device): drop it and
 // go home, it's in history. Used by every 409 already_finished handler.
 async function workoutFinishedElsewhere() {
-  const id = active && active.id;
-  if (id) setSaves.dropWhere(t => t.sessionId === id);
+  if (!active) return;   // already handled (several refused saves can land at once)
+  const id = active.id;
+  setSaves.dropWhere(t => t.sessionId === id);
   active = null;
   reorderMode = false;
   orderDirty = false;
   closeOverlay();
-  alert('This workout was already finished (on another device?) — it is in your history.');
+  alert('This workout was finished or discarded on another device — nothing here was changed. Finished workouts are in your history.');
   try { sessions = await GET('/sessions'); } catch (e) { console.error(e); }
   showView('home');
 }
+// 409 { code: 'already_finished' }: a live-screen write to a finished workout.
+function isFinishedErr(err) {
+  return !!err && err.status === 409 && !!err.body && err.body.code === 'already_finished';
+}
+// A save refused with 'moved': queue the same values (plus anything typed
+// since) for the exercise the row is under now. Values go back through
+// queueSetFields as text, like typed input.
+function retargetSave(target, exId, fields) {
+  if (!exId) return;
+  const txt = (o) => Object.fromEntries(Object.entries(o || {})
+    .filter(([k]) => k === 'reps' || k === 'weight')
+    .map(([k, v]) => [k, v == null ? '' : String(v)]));
+  const typed = { ...txt(fields), ...txt(setSaves.pendingFields(target.setId)) };
+  setSaves.drop(target.setId);
+  if (Object.keys(typed).length) queueSetFields(setSaves, target.setId, { ...target, exId }, typed);
+}
 
 async function removeSet(exId, setId) {
-  await DELETE(`/sessions/${active.id}/exercises/${exId}/sets/${setId}`);
+  try {
+    await DELETE(`/sessions/${active.id}/exercises/${exId}/sets/${setId}?live=1`);
+  } catch (err) {
+    if (isFinishedErr(err)) { await workoutFinishedElsewhere(); return; }
+    throw err;
+  }
   setSaves.drop(setId);
   const ex = active.exercises.find(e => e.id === exId);
   if (!ex) return;

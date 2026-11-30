@@ -481,8 +481,17 @@ sets locked):
   `{ code: 'moved', exId }`** (never a 200 that saved nothing); also when the old exercise
   was merged away. The client waits for in-flight "save" taps and the save queue before
   swapping, and on `moved` reloads the workout and tells the user to save again.
-- Every `409 already_finished` in the live workout (discard, swap, reorder) drops the
-  local live workout and goes home (it's in history) — no ghost live workout.
+- **Live intent (`?live=1`).** Add/remove exercise, add/delete set and set PATCH are shared
+  by the live screen and the edit-a-finished-workout flow. The live screen sends `?live=1`
+  (header `X-Live: 1` also works): if that workout is finished (e.g. on another device) it is
+  **409 `already_finished`** and nothing changes — checked first, so a set/exercise pruned at
+  finish says "finished", not 404/moved. The edit flow sends no flag and is unchanged.
+  Swap and reorder are live-only and also check finished first.
+- Every `409 already_finished` on the live screen — and `reloadActive()` finding no live
+  workout or a different one — goes through `workoutFinishedElsewhere()`: drop the local
+  live workout and queued saves, say so, go home. No ghost live workout.
+- A save refused with `moved` is re-queued for the returned `exId` with the typed values,
+  then the workout reloads.
 - × on an exercise with saved sets confirms ("Remove Bench Press and its 2 saved sets?");
   with none it is still instant.
 
@@ -508,13 +517,15 @@ idempotent, harmless to the old code, so apply it BEFORE deploying (the new code
 writes the column; plan start and `/sessions/active` fail without it). Order: the
 planned-workouts migration above must already be applied (it is, if PR #16 is live), then:
 
+One chain, so `deploy.sh` never runs if the backup or the migration fails (the migration
+gives up after 5s if it can't get its lock — just re-run):
+
 ```bash
-cd /var/work/LiftLog
-set -a; . backend/.env; set +a
-pg_dump "$DATABASE_URL" -Fc -f ~/liftlog-$(date +%F-%H%M).dump      # backup
-git fetch origin
-git show origin/main:backend/migrations/2026-11-30-friend-plan-start.sql \
-  | psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f -
-psql "$DATABASE_URL" -c '\d sessions'     # expect: plan_owner_id | integer
-./deploy.sh
+cd /var/work/LiftLog && set -a && . backend/.env && set +a \
+  && pg_dump "$DATABASE_URL" -Fc -f ~/liftlog-$(date +%F-%H%M).dump \
+  && git fetch origin \
+  && git show origin/main:backend/migrations/2026-11-30-friend-plan-start.sql \
+       | psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f - \
+  && psql "$DATABASE_URL" -Atc "SELECT 1 FROM information_schema.columns WHERE table_name='sessions' AND column_name='plan_owner_id'" | grep -qx 1 \
+  && ./deploy.sh
 ```

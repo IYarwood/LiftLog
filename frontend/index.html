@@ -202,14 +202,14 @@
   /* Swap: a bordered text button, set apart from the × so neither is hit by
      mistake; it only opens the picker (cancel = nothing happens). */
   .ex-actions { display: flex; align-items: flex-start; gap: 12px; flex-shrink: 0; }
-  .ex-swap { padding: 0 10px; font-size: 11px; letter-spacing: 1px; color: var(--text); border-color: var(--border-h); }
+  .mini-btn.ex-swap { padding: 0 10px; font-size: 11px; letter-spacing: 1px; color: var(--text); border-color: var(--border-h); }
   /* Target + PR/avg sit under the header row, so at 320px only the name
      shares the row with swap and ×. */
   .ex-card:not(.compact) .ex-header { margin-bottom: 4px; }
   .ex-meta { margin-bottom: 12px; }
   .ex-meta .ex-target { margin-top: 0; }
   @media (max-width: 360px) {
-    .ex-swap { width: 44px; padding: 0; }
+    .mini-btn.ex-swap { width: 44px; padding: 0; }
     .ex-swap .l { display: none; }   /* ⇄ only; the aria-label still says "swap" */
   }
   /* Reorder mode: compact cards with ↑ / ↓ (44px each). */

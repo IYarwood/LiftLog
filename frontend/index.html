@@ -846,7 +846,7 @@ async function finishSession() {
   if (!active || finishing) return;
   finishing = true;
   try {
-    const sess = active;
+    let sess = active;
     // Out-of-range values are never sent; make the user fix them first.
     const bad = firstInvalidSet();
     if (bad) {
@@ -866,7 +866,10 @@ async function finishSession() {
       return;
     }
     if (orderSending) await orderSending;   // the new exercise order is part of the workout
-    if (active !== sess) return;            // finished elsewhere meanwhile: already handled
+    // A reload during the flush replaces `active` with a fresh copy of the
+    // same workout: carry on with that copy. Gone/other → already handled.
+    if (!active || active.id !== sess.id) return;
+    sess = active;
     finishInFlight = true;
     try {
       await PATCH(`/sessions/${sess.id}/finish`);
@@ -886,6 +889,7 @@ async function finishSession() {
     } finally {
       finishInFlight = false;
     }
+    if (active && active.id === sess.id) sess = active;   // reloaded while the PATCH was out
     setSaves.dropWhere(t => t.sessionId === sess.id);   // finished: stop retrying
     // Typed values are strings as typed ("225,5"); the server stored numbers.
     // Store numbers here too, or the share card, the detail view and
@@ -988,7 +992,16 @@ async function addExerciseToSession(name) {
   renderWorkout();
 }
 
-async function reloadActive() {
+// Overlapping calls (a 404 burst, foreground, a swap retry) share one run.
+let reloading = null;
+function reloadActive() {
+  if (!reloading) reloading = doReloadActive().finally(() => { reloading = null; });
+  return reloading;
+}
+async function doReloadActive() {
+  // A "save" tap still on its way must land (or fail) before we read the
+  // server copy, or the screen could lose it.
+  await settleSetSaves();
   if (!active) return;
   const sess = active;
   // 1. What does the server have? Checked BEFORE flushing, against the server
@@ -1014,10 +1027,12 @@ async function reloadActive() {
 async function fetchActive() {
   try { return await GET('/sessions/active'); } catch (err) { console.error(err); return undefined; }
 }
-// Does `sess` (a server copy) hold the save target's row, where the target says?
+// Does `sess` (a server copy) still hold the save target's row — under ANY
+// exercise? If another device swapped it to another exercise, keep the save:
+// the server answers 'moved' and retargetSave() sends it where the row is now.
 function rowIn(sess, t) {
   return !!sess && sess.id === t.sessionId &&
-    sess.exercises.some(e => e.id === t.exId && e.sets.some(s => s.id === t.setId));
+    sess.exercises.some(e => e.sets.some(s => s.id === t.setId));
 }
 // The server has no live workout (finished/discarded on another device: don't
 // keep showing — and writing to — a ghost), or a different one (started on
@@ -1030,6 +1045,7 @@ async function liveWorkoutGone(fresh) {
     return true;
   }
   if (fresh.id === active.id) return false;
+  if (finishInFlight) return true;     // our own FINISH: finishSession clears `active` itself
   const oldId = active.id;
   setSaves.dropWhere(t => t.sessionId === oldId);
   active = fresh;

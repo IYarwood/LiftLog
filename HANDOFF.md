@@ -490,8 +490,17 @@ sets locked):
 - Every `409 already_finished` on the live screen — and `reloadActive()` finding no live
   workout or a different one — goes through `workoutFinishedElsewhere()`: drop the local
   live workout and queued saves, say so, go home. No ghost live workout.
-- A save refused with `moved` is re-queued for the returned `exId` with the typed values,
-  then the workout reloads.
+- The live check is **atomic with the write**: each live write carries
+  `EXISTS (session not finished ... FOR SHARE)` in the same statement, so it waits for a
+  finish that is in flight and then changes nothing (0 rows → 409 `already_finished`).
+- A **404** from any live write (the workout was discarded elsewhere, or the row is gone)
+  goes through `reloadActive()`: no live workout on the server → `workoutFinishedElsewhere()`;
+  a different live workout → that one is shown instead. The same check runs when the app
+  comes back to the foreground (`visibilitychange`). Our own FINISH in flight never reads
+  as "finished elsewhere".
+- A save refused with `moved` is re-queued for the returned `exId` with the typed **reps
+  only** (a swap clears weight on purpose), then the workout reloads. `reloadActive()`
+  checks queued saves against the server copy before flushing, so that save is sent.
 - × on an exercise with saved sets confirms ("Remove Bench Press and its 2 saved sets?");
   with none it is still instant.
 

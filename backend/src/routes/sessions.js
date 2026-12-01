@@ -82,6 +82,21 @@ async function liveWriteToFinished(req, res) {
   return true;
 }
 
+// The same rule, atomic with the write itself: SQL to AND into a live write.
+// $L = isLive(req), $S = session id. FOR SHARE waits for a finish that is
+// in flight (it UPDATEs the session row) and then re-checks the committed
+// row, so a live write can't land in a workout finished a moment earlier.
+// A live write that changes 0 rows -> liveZeroRows().
+const LIVE_SQL = (l, sid) =>
+  `($${l}::boolean IS NOT TRUE OR EXISTS (
+     SELECT 1 FROM sessions s WHERE s.id = $${sid} AND s.finished_at IS NULL FOR SHARE))`;
+// After a live write changed nothing: 409 if the workout is finished now (sent,
+// returns true), else false and the route answers as it normally would.
+async function liveZeroRows(req, res) {
+  if (!isLive(req)) return false;
+  return liveWriteToFinished(req, res);
+}
+
 // Stamp a FINISHED session as edited (no-op for an in-progress one).
 async function markEdited(sessionId, st) {
   if (!st.finished) return;
@@ -624,10 +639,11 @@ router.delete('/:id/exercises/:exId', async (req, res) => {
     if (await liveWriteToFinished(req, res)) return;
     const st = await editGate(res, req.params.id, req.params.exId, req.userId);
     if (!st) return;
-    await pool.query(
-      'DELETE FROM session_exercises WHERE id = $1 AND session_id = $2',
-      [req.params.exId, req.params.id]
+    const gone = await pool.query(
+      `DELETE FROM session_exercises WHERE id = $1 AND session_id = $2 AND ${LIVE_SQL(3, 2)}`,
+      [req.params.exId, req.params.id, isLive(req)]
     );
+    if (!gone.rowCount && await liveZeroRows(req, res)) return;
     await markEdited(req.params.id, st);
     res.json({ ok: true });
   } catch (err) {
@@ -648,12 +664,17 @@ router.post('/:id/exercises/:exId/sets', async (req, res) => {
     if (await liveWriteToFinished(req, res)) return;
     const st = await editGate(res, req.params.id, req.params.exId, req.userId);
     if (!st) return;
-    await pool.query(
+    const ins = await pool.query(
       `INSERT INTO sets (id, session_exercise_id, position)
        SELECT $1, $2, COALESCE(MAX(position) + 1, 0)
-         FROM sets WHERE session_exercise_id = $2`,
-      [id, req.params.exId]
+         FROM sets WHERE session_exercise_id = $2
+       HAVING ${LIVE_SQL(3, 4)}`,
+      [id, req.params.exId, isLive(req), req.params.id]
     );
+    if (!ins.rowCount) {
+      if (await liveZeroRows(req, res)) return;
+      return res.status(404).json({ error: 'Not found' });
+    }
     await markEdited(req.params.id, st);
     res.json({ ok: true, id });
   } catch (err) {
@@ -708,15 +729,19 @@ router.patch('/:id/exercises/:exId/sets/:setId', async (req, res) => {
          reps     = CASE WHEN $1::boolean THEN $2::integer ELSE reps END,
          weight   = CASE WHEN $3::boolean THEN $4::numeric ELSE weight END,
          saved_at = COALESCE($5::timestamptz, saved_at)
-       WHERE id = $6 AND session_exercise_id = $7`,
+       WHERE id = $6 AND session_exercise_id = $7 AND ${LIVE_SQL(8, 9)}`,
       [has('reps'), has('reps') ? fields.reps : null,
        has('weight'), has('weight') ? fields.weight : null,
        has('savedAt') ? fields.savedAt : null,
-       req.params.setId, req.params.exId]
+       req.params.setId, req.params.exId, isLive(req), req.params.id]
     );
-    // Nothing updated: the row isn't under this exercise (moved by a swap, or
-    // deleted). Never answer ok for a save that saved nothing.
-    if (!upd.rowCount) return setMovedOr404(res, req.params.id, req.params.setId, req.userId);
+    // Nothing updated: the workout was finished meanwhile (live), or the row
+    // isn't under this exercise (moved by a swap, or deleted). Never answer ok
+    // for a save that saved nothing.
+    if (!upd.rowCount) {
+      if (await liveZeroRows(req, res)) return;
+      return setMovedOr404(res, req.params.id, req.params.setId, req.userId);
+    }
     await markEdited(req.params.id, st);
     res.json({ ok: true });
   } catch (err) {
@@ -731,10 +756,11 @@ router.delete('/:id/exercises/:exId/sets/:setId', async (req, res) => {
     if (await liveWriteToFinished(req, res)) return;
     const st = await editGate(res, req.params.id, req.params.exId, req.userId);
     if (!st) return;
-    await pool.query(
-      'DELETE FROM sets WHERE id = $1 AND session_exercise_id = $2',
-      [req.params.setId, req.params.exId]
+    const gone = await pool.query(
+      `DELETE FROM sets WHERE id = $1 AND session_exercise_id = $2 AND ${LIVE_SQL(3, 4)}`,
+      [req.params.setId, req.params.exId, isLive(req), req.params.id]
     );
+    if (!gone.rowCount && await liveZeroRows(req, res)) return;
     await markEdited(req.params.id, st);
     res.json({ ok: true });
   } catch (err) {

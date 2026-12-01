@@ -394,6 +394,53 @@ describe('friend plans + exercise swap (integration, real test DB)', { skip }, (
     await del('ann', `/api/sessions/${sid}?discard=1`);
   });
 
+  test('a live write racing a finish on another device: atomic, 409 and nothing written', async () => {
+    const s = await freshWorkout();
+    const [bench] = s.exercises;
+    await patch('ann', setUrl(sid, bench, bench.sets[0]), { reps: 5, weight: 185, savedAt: now() });
+    // "Another device" is mid-finish: its UPDATE holds the session row, uncommitted.
+    const other = await pool.connect();
+    try {
+      await other.query('BEGIN');
+      await other.query('UPDATE sessions SET finished_at = NOW() WHERE id = $1', [sid]);
+      // The live write passes the early check (finish not committed yet) and
+      // must then wait on the row and see the finished workout.
+      const pending = [
+        patch('ann', `${setUrl(sid, bench, bench.sets[1])}?live=1`, { reps: 9, weight: 9 }).then(r => r),
+        post('ann', `/api/sessions/${sid}/exercises/${bench.id}/sets?live=1`, { id: `_race_${tag}` }).then(r => r),
+        del('ann', `${setUrl(sid, bench, bench.sets[2])}?live=1`).then(r => r),
+      ];
+      await new Promise(r => setTimeout(r, 300));
+      await other.query('COMMIT');
+      for (const r of await Promise.all(pending)) {
+        assert.strictEqual(r.status, 409, `${r.req.method} ${r.req.path} ${JSON.stringify(r.body)}`);
+        assert.strictEqual(r.body.code, 'already_finished');
+      }
+    } finally { other.release(); }
+    const after = (await get('ann', `/api/sessions/${sid}`)).body;
+    assert.deepStrictEqual(after.exercises[0].sets.map(x => [x.id, x.reps, x.weight]),
+      bench.sets.map((x, i) => [x.id, i === 0 ? 5 : null, i === 0 ? 185 : null]), 'nothing written, nothing removed');
+    assert.strictEqual(after.editedAt, null);
+  });
+
+  test('discarded on another device: live writes are 404 (the client reloads and drops the ghost)', async () => {
+    const s = await freshWorkout();
+    const [bench] = s.exercises;
+    assert.strictEqual((await del('ann', `/api/sessions/${sid}?discard=1`)).status, 200);
+    const live = (url) => `${url}?live=1`;
+    for (const r of [
+      await patch('ann', live(setUrl(sid, bench, bench.sets[0])), { reps: 5 }),
+      await patch('ann', live(setUrl(sid, bench, bench.sets[0])), { reps: 5, weight: 5, savedAt: now() }),
+      await post('ann', live(`/api/sessions/${sid}/exercises/${bench.id}/sets`), { id: `_dx_${tag}` }),
+      await del('ann', live(setUrl(sid, bench, bench.sets[1]))),
+      await del('ann', live(`/api/sessions/${sid}/exercises/${bench.id}`)),
+      await post('ann', live(`/api/sessions/${sid}/exercises`), { id: `_dy_${tag}`, name: 'Curl' }),
+      await swap('ann', sid, bench.id, 'Push Press'),
+      await order('ann', sid, [bench.id]),
+    ]) assert.strictEqual(r.status, 404, `${r.req.method} ${r.req.path}`);
+    assert.strictEqual((await get('ann', '/api/sessions/active')).body, null);
+  });
+
   test('stats attribution after a swap: saved sets stay with the old exercise', async () => {
     // A clean user so the board only has this workout.
     const s = await post('ben', '/api/plans/' + planId + '/start');

@@ -841,6 +841,7 @@ async function startSession() {
 }
 
 let finishing = false;   // a second tap while the first is still saving does nothing
+let finishInFlight = false;   // our own PATCH /finish is out: a reload seeing "no live workout" is us
 async function finishSession() {
   if (!active || finishing) return;
   finishing = true;
@@ -866,6 +867,7 @@ async function finishSession() {
     }
     if (orderSending) await orderSending;   // the new exercise order is part of the workout
     if (active !== sess) return;            // finished elsewhere meanwhile: already handled
+    finishInFlight = true;
     try {
       await PATCH(`/sessions/${sess.id}/finish`);
     } catch (err) {
@@ -881,6 +883,8 @@ async function finishSession() {
       }
       alert('Could not finish the workout — check your connection and try again.');
       return;
+    } finally {
+      finishInFlight = false;
     }
     setSaves.dropWhere(t => t.sessionId === sess.id);   // finished: stop retrying
     // Typed values are strings as typed ("225,5"); the server stored numbers.
@@ -965,6 +969,7 @@ async function addExerciseToSession(name) {
     if (res && res.name) name = res.name;   // stored spelling (Title Cased)
   } catch (err) {
     if (isFinishedErr(err)) { closeOverlay(); await workoutFinishedElsewhere(); return; }
+    if (err.status === 404) { closeOverlay(); await reloadActive(); return; }
     if (err.status === 409 && err.body && err.body.id) {
       // The server already has it in this workout (added from another tab or
       // device, or a double tap) — resync and jump to it.
@@ -977,22 +982,71 @@ async function addExerciseToSession(name) {
     alert(err.status === 400 ? nameErrorMsg(err) : 'Could not add exercise — try again.');
     return;
   }
+  if (!active || active.exercises.some(e => e.id === id)) { closeOverlay(); renderWorkout(); return; }
   active.exercises.push({ id, name, sets: [] });
   closeOverlay();
   renderWorkout();
 }
 
 async function reloadActive() {
-  // Send typed-but-unsent set edits first, so the server copy includes them.
-  setSaves.dropWhere(t => !setExists(t));
+  if (!active) return;
+  const sess = active;
+  // 1. What does the server have? Checked BEFORE flushing, against the server
+  //    copy: a save retargeted after a swap ('moved') points at where the row
+  //    is NOW, which the old local copy doesn't know yet.
+  let fresh = await fetchActive();
+  if (fresh === undefined) { renderWorkout(); return; }          // offline: keep the screen
+  if (active !== sess) return;                                    // handled meanwhile
+  if (await liveWorkoutGone(fresh)) return;
+  // 2. Send typed-but-unsent edits (only for rows that still exist), so the
+  //    copy we show includes them.
+  setSaves.dropWhere(t => !rowIn(fresh, t));
   await setSaves.flushAll();
-  let fresh;
-  try { fresh = await GET('/sessions/active'); } catch (err) { console.error(err); renderWorkout(); return; }
-  // No live workout on the server, or a different one: this one was finished
-  // or discarded elsewhere. Don't keep showing (and writing to) a ghost.
-  if (active && (!fresh || fresh.id !== active.id)) { await workoutFinishedElsewhere(); return; }
+  // 3. Show the server copy.
+  fresh = await fetchActive();
+  if (fresh === undefined) { renderWorkout(); return; }
+  if (active !== sess) return;
+  if (await liveWorkoutGone(fresh)) return;
   adoptActive(fresh);
   renderWorkout();
+}
+// GET /sessions/active → the session, null (none), or undefined (request failed).
+async function fetchActive() {
+  try { return await GET('/sessions/active'); } catch (err) { console.error(err); return undefined; }
+}
+// Does `sess` (a server copy) hold the save target's row, where the target says?
+function rowIn(sess, t) {
+  return !!sess && sess.id === t.sessionId &&
+    sess.exercises.some(e => e.id === t.exId && e.sets.some(s => s.id === t.setId));
+}
+// The server has no live workout (finished/discarded on another device: don't
+// keep showing — and writing to — a ghost), or a different one (started on
+// another device after that: pick it up). True if `active` was replaced.
+async function liveWorkoutGone(fresh) {
+  if (!active) return true;
+  if (!fresh) {
+    if (finishInFlight) return true;   // our own FINISH is on its way: not "elsewhere"
+    await workoutFinishedElsewhere();
+    return true;
+  }
+  if (fresh.id === active.id) return false;
+  const oldId = active.id;
+  setSaves.dropWhere(t => t.sessionId === oldId);
+  active = fresh;
+  reorderMode = false;
+  closeOverlay();
+  renderWorkout();
+  alert('That workout was finished or discarded on another device — showing the workout in progress there.');
+  return true;
+}
+// A live write got 404: the workout (or that row) is gone. reloadActive()
+// sorts out which, once per burst.
+let recheckTimer = null;
+function recheckLive() {
+  if (recheckTimer || !active) return;
+  recheckTimer = setTimeout(async () => {
+    try { await reloadActive(); } finally { recheckTimer = null; }
+  }, 0);
 }
 // Replace `active` with the server's copy of the same workout. Anything still
 // unsent (a save failed) stays visible instead of being replaced by the older
@@ -1036,12 +1090,16 @@ async function removeExercise(exId) {
   if (!ex) return;
   const saved = ex.sets.filter(st => st.savedAt).length;
   if (saved && !confirm(`Remove ${ex.name} and its ${plural(saved, 'saved set')}?`)) return;
+  const sid = active.id;
   try {
-    await DELETE(`/sessions/${active.id}/exercises/${exId}?live=1`);
+    await DELETE(`/sessions/${sid}/exercises/${exId}?live=1`);
   } catch (err) {
     if (isFinishedErr(err)) { await workoutFinishedElsewhere(); return; }
-    throw err;
+    if (err.status === 404) { await reloadActive(); return; }
+    alert('Could not remove the exercise — check your connection and try again.');
+    return;
   }
+  if (!active || active.id !== sid) return;
   const gone = active.exercises.find(e => e.id === exId);
   (gone ? gone.sets : []).forEach(st => setSaves.drop(st.id));
   active.exercises = active.exercises.filter(e => e.id !== exId);
@@ -1174,12 +1232,13 @@ async function saveOrder() {
         if (err.status === 409 && code === 'already_finished') {
           await workoutFinishedElsewhere();
           return;
-        } else if (err.status === 400 && code === 'order_mismatch') {
-          alert('This workout changed on another device — reloaded it. Try the move again.');
-        } else {
-          alert('Could not save the new order — check your connection. Reloaded the workout.');
         }
         await reloadActive();
+        // Workout gone (404) → reloadActive already handled it; no second alert.
+        if (err.status === 404 || !active || active.id !== sess.id) return;
+        alert(err.status === 400 && code === 'order_mismatch'
+          ? 'This workout changed on another device — reloaded it. Try the move again.'
+          : 'Could not save the new order — check your connection. Reloaded the workout.');
       }
     }
   })();
@@ -1187,17 +1246,24 @@ async function saveOrder() {
 }
 
 async function addSet(exId) {
+  if (!active) return;
   const ex = active.exercises.find(e => e.id === exId);
   if (!ex) return;
   const id = uid();
   const position = ex.sets.length;
+  const sid = active.id;
   try {
-    await POST(`/sessions/${active.id}/exercises/${exId}/sets?live=1`, { id, position });
+    await POST(`/sessions/${sid}/exercises/${exId}/sets?live=1`, { id, position });
   } catch (err) {
     if (isFinishedErr(err)) { await workoutFinishedElsewhere(); return; }
-    throw err;
+    if (err.status === 404) { await reloadActive(); return; }
+    alert('Could not add a set — check your connection and try again.');
+    return;
   }
-  ex.sets.push({ id, reps: '', weight: '', savedAt: null });
+  // `active` may have been replaced (reload) while the POST was out.
+  const cur = active && active.id === sid && active.exercises.find(e => e.id === exId);
+  if (!cur) return;
+  if (!cur.sets.some(s => s.id === id)) cur.sets.push({ id, reps: '', weight: '', savedAt: null });
   renderWorkout();
 }
 
@@ -1214,6 +1280,7 @@ const setSaves = createSaveQueue(
     onRejected(target, fields, err) {
       console.warn('Set update rejected:', err.status, fields);
       if (isFinishedErr(err)) { workoutFinishedElsewhere(); return; }
+      if (err.status === 404) { recheckLive(); return; }   // workout or row gone: find out which
       if (err.status === 409 && err.body && err.body.code === 'moved') {
         retargetSave(target, err.body.exId, fields);
         setMovedNotice();
@@ -1294,10 +1361,16 @@ async function saveSet(exId, setId) {
   } catch (err) {
     setRowLocked(setId, false);
     if (isFinishedErr(err)) { await workoutFinishedElsewhere(); return; }
+    if (err.status === 404) {
+      // The workout (discarded elsewhere) or this set is gone.
+      await reloadActive();
+      if (active && active.id === target.sessionId) alert('That set no longer exists — reloaded the workout.');
+      return;
+    }
     if (err.status === 409 && err.body && err.body.code === 'moved') {
       // The row was moved (swap) while this save was on its way: nothing was
       // saved. Keep the typed values, aimed at where the row is now.
-      retargetSave(target, err.body.exId, { reps: s.reps, weight: s.weight });
+      retargetSave(target, err.body.exId, { reps: s.reps });
       setMovedNotice();
       return;
     }
@@ -1340,6 +1413,7 @@ function setMovedNotice() {
 // go home, it's in history. Used by every 409 already_finished handler.
 async function workoutFinishedElsewhere() {
   if (!active) return;   // already handled (several refused saves can land at once)
+  if (finishInFlight) return;   // it's our own FINISH (finishSession takes it from here)
   const id = active.id;
   setSaves.dropWhere(t => t.sessionId === id);
   active = null;
@@ -1357,10 +1431,12 @@ function isFinishedErr(err) {
 // A save refused with 'moved': queue the same values (plus anything typed
 // since) for the exercise the row is under now. Values go back through
 // queueSetFields as text, like typed input.
+// Reps only: a swap clears weight on purpose (another movement's weight means
+// nothing), so the old movement's weight must not be re-applied.
 function retargetSave(target, exId, fields) {
   if (!exId) return;
   const txt = (o) => Object.fromEntries(Object.entries(o || {})
-    .filter(([k]) => k === 'reps' || k === 'weight')
+    .filter(([k]) => k === 'reps')
     .map(([k, v]) => [k, v == null ? '' : String(v)]));
   const typed = { ...txt(fields), ...txt(setSaves.pendingFields(target.setId)) };
   setSaves.drop(target.setId);
@@ -1368,13 +1444,18 @@ function retargetSave(target, exId, fields) {
 }
 
 async function removeSet(exId, setId) {
+  if (!active) return;
+  const sid = active.id;
   try {
-    await DELETE(`/sessions/${active.id}/exercises/${exId}/sets/${setId}?live=1`);
+    await DELETE(`/sessions/${sid}/exercises/${exId}/sets/${setId}?live=1`);
   } catch (err) {
     if (isFinishedErr(err)) { await workoutFinishedElsewhere(); return; }
-    throw err;
+    if (err.status === 404) { await reloadActive(); return; }
+    alert('Could not remove the set — check your connection and try again.');
+    return;
   }
   setSaves.drop(setId);
+  if (!active || active.id !== sid) return;
   const ex = active.exercises.find(e => e.id === exId);
   if (!ex) return;
   ex.sets = ex.sets.filter(s => s.id !== setId);
@@ -3147,6 +3228,15 @@ el('manage-list').addEventListener('keydown', e => {
 });
 
 // ─── Expose inline-handler functions (module scope is not global) ─────────────
+// Back in the foreground (phone unlocked, app switched back): the workout may
+// have been finished or discarded on another device meanwhile. Find out now,
+// not at the next tap.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !active) return;
+  if (finishing || swapBusy || orderSending) return;   // they reconcile on their own
+  reloadActive();
+});
+
 Object.assign(window, {
   showView, goBack, startSession, finishSession,
   removeExercise, startSwap, toggleReorder, moveExercise, planMove,

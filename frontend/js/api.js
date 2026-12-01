@@ -27,6 +27,7 @@ export async function api(method, path, body, { timeoutMs = defaultTimeoutMs } =
   // The timer covers reading the body too: a response can stall mid-way.
   const ctrl = timeoutMs > 0 && typeof AbortController === 'function' ? new AbortController() : null;
   let timedOut = false;
+  let gotStatus = 0;
   const timer = ctrl && setTimeout(() => { timedOut = true; ctrl.abort(); }, timeoutMs);
   try {
     const res = await fetch(API + path, {
@@ -35,6 +36,7 @@ export async function api(method, path, body, { timeoutMs = defaultTimeoutMs } =
       body: body ? JSON.stringify(body) : undefined,
       signal: ctrl ? ctrl.signal : undefined,
     });
+    gotStatus = res.status;
 
     if (res.status === 401) {
       clearToken();
@@ -49,11 +51,16 @@ export async function api(method, path, body, { timeoutMs = defaultTimeoutMs } =
     }
     return await res.json();
   } catch (err) {
-    if (timedOut) {
+    // An HTTP error whose body stalled keeps its status (err.body is null):
+    // the server answered, so it is not a network error.
+    if (timedOut && !err.status) {
       // No `status`: callers treat it exactly like a dropped connection.
       const e = new Error(`API ${method} ${path} timed out after ${timeoutMs}ms`);
       e.name = 'TimeoutError';
       e.timeout = true;
+      // A 2xx whose body stalled: still a timeout (callers can't use the
+      // answer, and a retried write is harmless), but say what came back.
+      if (gotStatus) e.responseStatus = gotStatus;
       throw e;
     }
     throw err;

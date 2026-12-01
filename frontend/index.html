@@ -872,6 +872,7 @@ function lockForFinish(on) {
 async function finishSession() {
   if (!active || finishing) return;
   finishing = true;
+  let locked = false;   // lockForFinish(true) ran: always undone below, success included
   try {
     let sess = active;
     // Out-of-range values are never sent; make the user fix them first.
@@ -911,6 +912,7 @@ async function finishSession() {
     sess = active;
     finishInFlight = true;
     lockForFinish(true);
+    locked = true;
     let outcome = 'finished';   // | 'failed' | 'gone' | 'empty'
     let serverCopy = null;      // the finished workout, when we had to ask for it
     try {
@@ -931,7 +933,7 @@ async function finishSession() {
       }
     } finally {
       finishInFlight = false;
-      if (outcome !== 'finished') lockForFinish(false);
+      if (outcome !== 'finished') { lockForFinish(false); locked = false; }
     }
     if (outcome === 'gone') { await workoutFinishedElsewhere(); return; }
     if (outcome === 'empty') {
@@ -948,7 +950,6 @@ async function finishSession() {
       alert('Could not finish the workout — check your connection and try again.');
       return;
     }
-    document.body.classList.remove('finishing');
     if (active && active.id === sess.id) sess = active;   // reloaded while the PATCH was out
     setSaves.dropWhere(t => t.sessionId === sess.id);   // finished: stop retrying
     // Typed values are strings as typed ("225,5"); the server stored numbers.
@@ -971,6 +972,7 @@ async function finishSession() {
     showView('home');
     el('main').scrollTop = 0;   // the FINISH button is at the bottom: bring the card into view
   } finally {
+    if (locked) lockForFinish(false);   // active is null after a finish: no re-render
     finishing = false;
     finishAwaitingSaves = false;
     setFinishBusy(false);
@@ -1383,8 +1385,38 @@ function markSetSaved(target, fields) {
     if (!st) continue;
     if (st.savedAt) return;
     Object.assign(st, { reps: fields.reps ?? st.reps, weight: fields.weight ?? st.weight, savedAt: fields.savedAt });
-    if (!document.body.classList.contains('finishing')) renderWorkout(target.setId);
+    markRowSaved(target.setId, st);
     return;
+  }
+}
+
+// Show a row as saved IN PLACE (✓, read-only, no save button): a full
+// renderWorkout() would rebuild every input and kill the focus/keyboard of a
+// user typing in another row.
+function markRowSaved(setId, st) {
+  const row = el('setrow-' + setId);
+  if (row) {
+    row.querySelector('.set-num')?.classList.add('saved');
+    row.querySelectorAll('.set-input').forEach(inp => {
+      inp.classList.add('saved');
+      inp.classList.remove('invalid', 'target');
+      inp.readOnly = true;
+      if (inp !== document.activeElement) inp.value = st[inp.dataset.field] ?? '';
+    });
+    const btn = row.querySelector('.set-save-btn');
+    if (btn) {
+      const check = document.createElement('div');
+      check.className = 'set-saved-check';
+      check.textContent = '✓';
+      btn.replaceWith(check);
+    }
+  }
+  const msg = el('seterr-' + setId);
+  if (msg) { msg.textContent = ''; msg.classList.remove('hint'); }
+  const sub = el('workout-sub');
+  if (sub && active) {
+    sub.innerHTML = esc(`${plural(totalSavedSets(active), 'set')} saved`) +
+      (active.fromUsername ? ` · <span class="ex-from">from ${esc(active.fromUsername)}'s plan</span>` : '');
   }
 }
 
@@ -1648,6 +1680,10 @@ function renderHome() {
 // ─── Render: Workout ──────────────────────────────────────────────────────────
 function renderWorkout(flashSetId) {
   if (!active) return;
+  // Never leave the workout's buttons locked from a FINISH (lockForFinish).
+  if (!document.body.classList.contains('finishing')) {
+    for (const id of ['add-ex-btn', 'discard-btn']) { const b = el(id); if (b) b.disabled = false; }
+  }
   el('workout-title').textContent = fmtDate(active.startedAt);
   el('workout-time').textContent = fmtTime(active.startedAt);
   el('workout-sub').innerHTML = esc(`${plural(totalSavedSets(active), 'set')} saved`) +

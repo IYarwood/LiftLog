@@ -151,8 +151,11 @@
   .set-err { color: var(--danger); font-size: 11px; margin: -2px 0 8px 24px; }
   .set-err:empty { display: none; }
   /* PATCH /finish is out: no more typing or save taps (they'd land after it). */
+  body.finishing #exercises-list,
   body.finishing #exercises-list .set-input,
-  body.finishing #exercises-list .set-save-btn { pointer-events: none; opacity: 0.55; }
+  body.finishing #exercises-list .set-save-btn,
+  body.finishing #add-ex-btn,
+  body.finishing #discard-btn { pointer-events: none; opacity: 0.55; }
   #finish-btn:disabled { opacity: 0.7; }
   .set-save-btn {
     background: var(--accent-dim); border: 1px solid rgba(74,240,176,0.2);
@@ -512,9 +515,9 @@
     </div>
     <div class="text-d" id="workout-sub" style="margin-bottom:20px;"></div>
     <div id="exercises-list"></div>
-    <button class="btn-secondary" onclick="openOverlay()">+ ADD EXERCISE</button>
+    <button class="btn-secondary" id="add-ex-btn" onclick="openOverlay()">+ ADD EXERCISE</button>
     <button class="btn-primary" id="finish-btn" onclick="finishSession()" style="margin-top:4px; background:var(--accent);">FINISH WORKOUT</button>
-    <div class="link-row"><button class="link-btn danger" onclick="discardWorkout()">discard workout</button></div>
+    <div class="link-row"><button class="link-btn danger" id="discard-btn" onclick="discardWorkout()">discard workout</button></div>
   </div>
 
   <!-- HISTORY -->
@@ -857,6 +860,15 @@ function setFinishBusy(busy) {
   b.disabled = busy;
   b.textContent = busy ? 'SAVING…' : 'FINISH WORKOUT';
 }
+// While PATCH /finish is out nothing on the workout can change: no typing
+// (keyboard dropped, inputs read-only), no save taps, no add/discard.
+function lockForFinish(on) {
+  document.body.classList.toggle('finishing', on);
+  if (on && document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  document.querySelectorAll('#exercises-list .set-input').forEach(i => { if (on) i.readOnly = true; });
+  for (const id of ['add-ex-btn', 'discard-btn']) { const b = el(id); if (b) b.disabled = on; }
+  if (!on && active) renderWorkout();   // puts each row's read-only state back
+}
 async function finishSession() {
   if (!active || finishing) return;
   finishing = true;
@@ -898,46 +910,52 @@ async function finishSession() {
     if (!active || active.id !== sess.id) return;
     sess = active;
     finishInFlight = true;
-    document.body.classList.add('finishing');   // no save taps / typing while it's out
-    let refreshHistory = false;
+    lockForFinish(true);
+    let outcome = 'finished';   // | 'failed' | 'gone' | 'empty'
+    let serverCopy = null;      // the finished workout, when we had to ask for it
     try {
       await PATCH(`/sessions/${sess.id}/finish`);
     } catch (err) {
+      outcome = err.status === 409 && err.body && err.body.code === 'empty_workout' ? 'empty' : 'failed';
       // No answer (timeout / dropped connection): the finish may still have
-      // landed. Check before saying it failed. Our workout no longer live →
-      // it finished: carry on as a success (history is re-read below, so a
-      // workout discarded elsewhere meanwhile doesn't stay in the list).
-      let landed = false;
+      // landed. Ask the server about THIS workout before saying anything:
+      // finished → success; 404 → discarded on another device; still live, or
+      // no answer again → "could not finish".
       if (!err.status) {
-        const now = await fetchActive();
-        landed = now !== undefined && (!now || now.id !== sess.id);
-      }
-      if (!landed) {
-        if (err.status === 409 && err.body && err.body.code === 'empty_workout') {
-          // The server has nothing, but this screen shows sets: they never got
-          // there (failed saves, "finish anyway"). Never offer to delete them.
-          if (hasLoggedSet(sess)) {
-            alert("Your sets didn't save — check your connection, then tap FINISH again.");
-            return;
-          }
-          await offerDiscard();
-          return;
+        try {
+          const cur = await GET(`/sessions/${sess.id}`);
+          if (cur && cur.finishedAt) { outcome = 'finished'; serverCopy = cur; }
+        } catch (e) {
+          if (e.status === 404) outcome = 'gone';
         }
-        alert('Could not finish the workout — check your connection and try again.');
-        return;
       }
-      refreshHistory = true;
     } finally {
       finishInFlight = false;
-      document.body.classList.remove('finishing');
+      if (outcome !== 'finished') lockForFinish(false);
     }
+    if (outcome === 'gone') { await workoutFinishedElsewhere(); return; }
+    if (outcome === 'empty') {
+      // The server has nothing, but this screen shows sets: they never got
+      // there (failed saves, "finish anyway"). Never offer to delete them.
+      if (hasLoggedSet(sess)) {
+        alert("Your sets didn't save — check your connection, then tap FINISH again.");
+        return;
+      }
+      await offerDiscard();
+      return;
+    }
+    if (outcome === 'failed') {
+      alert('Could not finish the workout — check your connection and try again.');
+      return;
+    }
+    document.body.classList.remove('finishing');
     if (active && active.id === sess.id) sess = active;   // reloaded while the PATCH was out
     setSaves.dropWhere(t => t.sessionId === sess.id);   // finished: stop retrying
     // Typed values are strings as typed ("225,5"); the server stored numbers.
     // Store numbers here too, or the share card, the detail view and
     // exerciseStats read "225,5" as 0 until the next reload.
     // Same fill/prune as the server did on finish (js/plans.js finishedCopy).
-    const done = {
+    const done = serverCopy || {
       ...sess,
       finishedAt: new Date().toISOString(),
       exercises: finishedCopy(sess).exercises.map(ex => ({
@@ -952,10 +970,6 @@ async function finishSession() {
     loadPlans();
     showView('home');
     el('main').scrollTop = 0;   // the FINISH button is at the bottom: bring the card into view
-    if (refreshHistory) {
-      try { sessions = await GET('/sessions', { timeoutMs: LONG_TIMEOUT_MS }); renderHome(); }
-      catch (e) { console.error(e); }
-    }
   } finally {
     finishing = false;
     finishAwaitingSaves = false;
@@ -1124,7 +1138,8 @@ function adoptActive(fresh) {
   for (const ex of fresh.exercises || []) {
     for (const st of ex.sets || []) {
       const f = setSaves.pendingFields(st.id);
-      if (f) for (const [k, v] of Object.entries(f)) st[k] = v ?? '';
+      // Queued values show; a queued savedAt doesn't: ✓ only once the server has it.
+      if (f) for (const [k, v] of Object.entries(f)) if (k !== 'savedAt') st[k] = v ?? '';
       const old = local.get(st.id);
       if (old && !st.savedAt) {
         for (const k of ['reps', 'weight']) if (setFieldError(k, old[k])) st[k] = old[k];
@@ -1335,8 +1350,12 @@ async function addSet(exId) {
 // The target ids are captured now, and setSaves.flushAll() pushes anything
 // pending before the workout is reloaded or finished.
 const setSaves = createSaveQueue(
-  ({ sessionId, exId, setId }, fields) =>
-    PATCH(`/sessions/${sessionId}/exercises/${exId}/sets/${setId}?live=1`, fields),
+  async (target, fields) => {
+    const { sessionId, exId, setId } = target;
+    const r = await PATCH(`/sessions/${sessionId}/exercises/${exId}/sets/${setId}?live=1`, fields);
+    if (fields.savedAt) markSetSaved(target, fields);   // a requeued save tap landed
+    return r;
+  },
   600,
   {
     // 4xx: never retried. A 404 just means the set/exercise was removed; a
@@ -1354,6 +1373,20 @@ const setSaves = createSaveQueue(
     },
   }
 );
+
+// A save tap that failed was requeued with savedAt (saveSet) and has now
+// landed: the set is saved, so show ✓ and count it (swap/remove confirms).
+function markSetSaved(target, fields) {
+  if (!active || active.id !== target.sessionId) return;
+  for (const ex of active.exercises) {
+    const st = ex.sets.find(x => x.id === target.setId);
+    if (!st) continue;
+    if (st.savedAt) return;
+    Object.assign(st, { reps: fields.reps ?? st.reps, weight: fields.weight ?? st.weight, savedAt: fields.savedAt });
+    if (!document.body.classList.contains('finishing')) renderWorkout(target.setId);
+    return;
+  }
+}
 
 // Value limits and messages: js/setFields.js (same limits as the server).
 // Update one row's error state in place (no re-render, so the input keeps focus).
@@ -1447,11 +1480,15 @@ async function saveSet(exId, setId) {
     // (The timeout fast path in saveNow throws before read(): compute here.)
     const v = retryable && setExists(target) && !setErrorText(s) && setSaveValues(s);
     if (v) {
-      s.reps = s.reps === '' || s.reps == null ? v.reps : s.reps;
-      s.weight = s.weight === '' || s.weight == null ? v.weight : s.weight;
       setSaves.schedule(setId, target, { ...v, savedAt: new Date().toISOString() });
-      const row = el('setrow-' + setId);   // in place: no re-render, focus stays put
-      if (row) row.querySelectorAll('.set-input').forEach(inp => { inp.value = s[inp.dataset.field] ?? ''; });
+      // In place (no re-render), and never into the field being typed in.
+      const row = el('setrow-' + setId);
+      for (const f of ['reps', 'weight']) {
+        const inp = row && row.querySelector(`.set-input[data-field="${f}"]`);
+        if (inp && inp === document.activeElement) continue;
+        if (s[f] === '' || s[f] == null) s[f] = v[f];
+        if (inp) inp.value = s[f] ?? '';
+      }
     } else {
       // Put the typed values back in the queue so FINISH still sends them.
       queueSetFields(setSaves, setId, target, { reps: s.reps, weight: s.weight });
@@ -1530,8 +1567,11 @@ async function workoutFinishedElsewhere() {
   orderDirty = false;
   closeOverlay();
   alert('This workout was finished or discarded on another device — nothing here was changed. Finished workouts are in your history.');
-  try { sessions = await GET('/sessions', { timeoutMs: LONG_TIMEOUT_MS }); } catch (e) { console.error(e); }
-  showView('home');
+  showView('home');   // now, not after the history GET (that can take up to 60s)
+  try {
+    sessions = await GET('/sessions', { timeoutMs: LONG_TIMEOUT_MS });
+    if (currentView === 'home' && !active) renderHome();
+  } catch (e) { console.error(e); }
 }
 // 409 { code: 'already_finished' }: a live-screen write to a finished workout.
 function isFinishedErr(err) {

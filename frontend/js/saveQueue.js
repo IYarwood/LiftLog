@@ -49,22 +49,24 @@ export function createSaveQueue(send, delay = 600, { onRejected } = {}) {
   }
 
   // Start sending one key's pending save (after any send for the same key that
-  // is still in flight). Returns the promise for that send; never rejects.
+  // is still in flight). Returns the promise for that send; never rejects: it
+  // resolves to the error if the send failed (null if it landed).
   function fire(key) {
     const p = pending.get(key);
-    if (!p) return inflight.get(key) || Promise.resolve();
+    if (!p) return inflight.get(key) || Promise.resolve(null);
     clearTimeout(p.timer);
     pending.delete(key);
     const prev = inflight.get(key) || Promise.resolve();
     const run = prev
       .then(() => send(p.target, p.fields))
-      .then(() => {}, (err) => {
+      .then(() => null, (err) => {
         if (isPermanent(err)) {
           if (onRejected) onRejected(p.target, p.fields, err);
-          return;
+          return err;
         }
         console.error('Set update failed:', err);
         requeue(key, p);
+        return err;
       })
       .finally(() => { if (inflight.get(key) === run) inflight.delete(key); });
     inflight.set(key, run);
@@ -99,16 +101,19 @@ export function createSaveQueue(send, delay = 600, { onRejected } = {}) {
     // Send everything now and wait for it, including sends already in flight.
     // Resolves true unless an edit is still unsaved because its send failed
     // (it stays queued for the next flush).
-    // Edits made while it runs are sent too. Each failed edit is retried once
-    // per call (not forever), so this always finishes.
+    // Edits made while it runs are sent too. Each failed edit is sent once
+    // per call (not forever), so this always finishes — including one that
+    // was already in flight when the call began and then failed (e.g. timed
+    // out on wifi that has since come back): that gets its one send here.
     async flushAll() {
+      const firedThisRound = new Set();
       const failedThisRound = new Set();
       for (;;) {
         const keys = [...pending.keys()].filter(k => !failedThisRound.has(k));
         if (!keys.length && !inflight.size) break;
-        keys.forEach(fire);
+        keys.forEach(k => { firedThisRound.add(k); fire(k); });
         await Promise.all([...inflight.values()]);
-        for (const [k, p] of pending) if (p.failed) failedThisRound.add(k);
+        for (const [k, p] of pending) if (p.failed && firedThisRound.has(k)) failedThisRound.add(k);
       }
       return ![...pending.values()].some(p => p.failed);
     },
@@ -148,8 +153,14 @@ export function createSaveQueue(send, delay = 600, { onRejected } = {}) {
 //   send(vals) → the request; if it throws, the error propagates (the caller
 //                decides how to requeue).
 // Resolves to the values sent, or null if read() declined.
+//
+// If the as-you-type save it waited for TIMED OUT (err.timeout, js/api.js),
+// the connection is dead: it throws that error instead of sending — waiting
+// another full timeout would only double how long the user (or FINISH) waits.
+// Those edits stay queued for retry.
 export async function saveNow(queue, key, read, send) {
-  await queue.flush(key);
+  const prevErr = await queue.flush(key);
+  if (prevErr && prevErr.timeout) throw prevErr;
   const vals = read();
   if (!vals) return null;
   queue.drop(key);   // edits typed during the wait are in vals: don't resend them

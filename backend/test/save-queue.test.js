@@ -249,9 +249,10 @@ test('a failed send keeps only the fields nobody edited since', async () => {
   await sleep(10);                                   // in flight, will fail
   q.schedule('s1', { setId: 's1' }, { reps: '6' });  // newer reps, weight untouched
   await sleep(10);                                   // reps=6 fired, chained
-  assert.strictEqual(await q.flushAll(), false);     // weight=100 still unsaved
-  assert.deepStrictEqual(q.pendingFields('s1'), { weight: '100' });
+  // The failed send was already in flight when flushAll began, so flushAll
+  // gives it its one retry: only weight=100 (reps 5 was superseded by 6).
   assert.strictEqual(await q.flushAll(), true);
+  assert.strictEqual(q.pendingFields('s1'), null);
   assert.deepStrictEqual(server, [{ reps: '6' }, { weight: '100' }]);
 });
 
@@ -380,4 +381,58 @@ test('unschedule removes only the given fields and blocks retry of an older fail
   assert.deepStrictEqual(q.pendingFields('s'), { reps: '2' });
   q.unschedule('s', ['reps']);
   assert.strictEqual(q.size, 0);
+});
+
+test('flushAll gives an in-flight send that failed (e.g. timed out) one retry', async () => {
+  const { createSaveQueue } = await load();
+  mock.method(console, 'error', () => {});
+  let fail = true;
+  const sent = [];
+  const q = createSaveQueue(async (t, f) => {
+    await sleep(40);
+    if (fail) throw Object.assign(new Error('timed out'), { timeout: true });
+    sent.push(f);
+  }, 5);
+  q.schedule('s1', { setId: 's1' }, { reps: '5' });
+  await sleep(15);                        // in flight, sent on the dead connection
+  fail = false;                           // ...connection is back (FINISH tapped again)
+  const flushing = q.flushAll();
+  assert.strictEqual(await flushing, true);   // the stale send failed, then the retry landed
+  assert.deepStrictEqual(sent, [{ reps: '5' }]);
+  assert.strictEqual(q.size, 0);
+});
+
+test('flush(key) resolves to the send error, or null once it landed', async () => {
+  const { createSaveQueue } = await load();
+  mock.method(console, 'error', () => {});
+  let fail = true;
+  const q = createSaveQueue(async () => { if (fail) throw new Error('offline'); }, 10_000);
+  q.schedule('s1', { setId: 's1' }, { reps: '5' });
+  const err = await q.flush('s1');
+  assert.strictEqual(err && err.message, 'offline');
+  fail = false;
+  assert.strictEqual(await q.flush('s1'), null);
+});
+
+test('saveNow: if the as-you-type save it waited for timed out, fail fast (no second wait)', async () => {
+  const { createSaveQueue, saveNow } = await load();
+  mock.method(console, 'error', () => {});
+  const q = createSaveQueue(async () => { throw Object.assign(new Error('timed out'), { timeout: true }); }, 10_000);
+  q.schedule('s1', { setId: 's1' }, { reps: '5' });
+  let fullSends = 0, reads = 0;
+  await assert.rejects(saveNow(q, 's1', () => { reads++; return { reps: 5 }; }, async () => { fullSends++; }),
+    (err) => err.timeout === true);
+  assert.strictEqual(fullSends, 0);
+  assert.strictEqual(reads, 0);
+  assert.deepStrictEqual(q.pendingFields('s1'), { reps: '5' });   // kept for retry
+});
+
+test('saveNow: a quick (non-timeout) failure of the earlier save still tries the full save', async () => {
+  const { createSaveQueue, saveNow } = await load();
+  mock.method(console, 'error', () => {});
+  const q = createSaveQueue(async () => { throw new Error('blip'); }, 10_000);
+  q.schedule('s1', { setId: 's1' }, { reps: '5' });
+  const full = [];
+  assert.deepStrictEqual(await saveNow(q, 's1', () => ({ reps: 5 }), async (v) => { full.push(v); }), { reps: 5 });
+  assert.deepStrictEqual(full, [{ reps: 5 }]);
 });

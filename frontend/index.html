@@ -650,7 +650,7 @@
 </div>
 
 <script type="module">
-import { api, GET, POST, PUT, PATCH, DELETE, getToken, clearToken } from './js/api.js?v=dev';
+import { api, GET, POST, PUT, PATCH, DELETE, getToken, clearToken, LONG_TIMEOUT_MS } from './js/api.js?v=dev';
 import { createSaveQueue, saveNow } from './js/saveQueue.js?v=dev';
 import { SET_LIMITS_MSG, setFieldError, setErrorText, setFieldNumber, queueSetFields } from './js/setFields.js?v=dev';
 import { makeDraft, draftChanges, hasDraftChanges } from './js/editDraft.js?v=dev';
@@ -802,7 +802,7 @@ async function init() {
   try {
     [exercises, sessions, active] = await Promise.all([
       GET('/exercises'),
-      GET('/sessions'),
+      GET('/sessions', { timeoutMs: LONG_TIMEOUT_MS }),   // whole history: can be large
       GET('/sessions/active'),
     ]);
     renderHome();
@@ -854,6 +854,14 @@ async function finishSession() {
       alert(`Fix the highlighted set value before finishing.\n${SET_LIMITS_MSG}`);
       return;
     }
+    // A "save" tap still on its way must land BEFORE /finish: arriving after,
+    // it would be refused (409 already_finished) and that set lost, even
+    // though the finished copy here shows it. If one failed, stop: its values
+    // are back in the save queue and the next FINISH sends them. (Waited for
+    // before the nothing-logged check: a planned row's save fills its target.)
+    if (await saveTapsFailed()) return;
+    if (!active || active.id !== sess.id) return;   // gone/other: already handled
+    sess = active;
     // Nothing logged (planned rows left empty don't count): offer to discard
     // instead of saving an empty workout. The server refuses it too (409).
     if (!hasLoggedSet(sess)) { await offerDiscard(); return; }
@@ -866,6 +874,7 @@ async function finishSession() {
       return;
     }
     if (orderSending) await orderSending;   // the new exercise order is part of the workout
+    if (await saveTapsFailed()) return;     // a save tapped while the flush ran
     // A reload during the flush replaces `active` with a fresh copy of the
     // same workout: carry on with that copy. Gone/other → already handled.
     if (!active || active.id !== sess.id) return;
@@ -1393,6 +1402,8 @@ async function saveSet(exId, setId) {
     // Put the typed values back in the queue so FINISH still sends them.
     queueSetFields(setSaves, setId, target, { reps: s.reps, weight: s.weight });
     if (err.status === 400 && err.body && err.body.code === 'empty_set') { showEmptySetHint(setId); return; }
+    // FINISH waiting on this save says it once, for all of them (saveTapsFailed).
+    if (finishing && (!err.status || err.status >= 500)) return;
     alert(err.status === 400 ? `Not saved: ${(err.body && err.body.error) || 'invalid value'}.`
       : 'Could not save the set — check your connection and try again.');
     return;
@@ -1411,8 +1422,26 @@ function trackSave(p) {
   p.then(done, done);
   return p;
 }
+// Resolves to the save taps that failed while waiting ([] = all landed).
 async function settleSetSaves() {
-  while (savesInFlight.size) await Promise.allSettled([...savesInFlight]);
+  const errors = [];
+  while (savesInFlight.size) {
+    for (const r of await Promise.allSettled([...savesInFlight])) {
+      if (r.status === 'rejected') errors.push(r.reason);
+    }
+  }
+  return errors;
+}
+// For FINISH: wait for in-flight save taps; true (and the user told) if any
+// failed, so the finish stops. saveSet() already handled a refused save
+// (4xx: hint, reload or alert); a network error or timeout is said here.
+async function saveTapsFailed() {
+  const errors = await settleSetSaves();
+  if (!errors.length) return false;
+  if (errors.some(e => !e || !e.status || e.status >= 500)) {
+    alert("Your sets didn't save — check your connection, then tap FINISH again.");
+  }
+  return true;
 }
 // A save was refused because its row moved to another exercise (a swap here
 // or on another device): reload so the screen matches, and say so. Once per burst.
@@ -1437,7 +1466,7 @@ async function workoutFinishedElsewhere() {
   orderDirty = false;
   closeOverlay();
   alert('This workout was finished or discarded on another device — nothing here was changed. Finished workouts are in your history.');
-  try { sessions = await GET('/sessions'); } catch (e) { console.error(e); }
+  try { sessions = await GET('/sessions', { timeoutMs: LONG_TIMEOUT_MS }); } catch (e) { console.error(e); }
   showView('home');
 }
 // 409 { code: 'already_finished' }: a live-screen write to a finished workout.

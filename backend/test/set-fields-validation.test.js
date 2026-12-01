@@ -74,8 +74,8 @@ test('PATCH set passes parsed numbers to the UPDATE', async () => {
     .send({ reps: '5', weight: '225.50' });
   assert.strictEqual(res.status, 200);
   const upd = calls.find(c => /UPDATE sets/.test(c.sql));
-  // [reps sent?, reps, weight sent?, weight, savedAt, setId, exId]
-  assert.deepStrictEqual(upd.params, [true, 5, true, 225.5, null, 'x1', 'e1']);
+  // [reps sent?, reps, weight sent?, weight, savedAt, setId, exId, live?, sessionId]
+  assert.deepStrictEqual(upd.params, [true, 5, true, 225.5, null, 'x1', 'e1', false, 's1']);
 });
 
 test('PATCH set: an omitted field is marked "not sent", an explicit null is sent as a clear', async () => {
@@ -87,7 +87,7 @@ test('PATCH set: an omitted field is marked "not sent", an explicit null is sent
     .send({ weight: null });
   assert.strictEqual(res.status, 200);
   const upd = calls.find(c => /UPDATE sets/.test(c.sql));
-  assert.deepStrictEqual(upd.params, [false, null, true, null, null, 'x1', 'e1']);
+  assert.deepStrictEqual(upd.params, [false, null, true, null, null, 'x1', 'e1', false, 's1']);
 });
 
 // ─── savedAt: strict ISO-8601 (review round 4) ────────────────────────────────

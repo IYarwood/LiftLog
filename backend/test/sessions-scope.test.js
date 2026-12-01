@@ -40,7 +40,7 @@ test('GET /api/sessions hydrates rows without re-querying each session', async (
   assert.strictEqual(res.status, 200);
   assert.deepStrictEqual(res.body, [
     { id: 'sess1', startedAt: 'T0', finishedAt: '2026-11-20T10:00:00.000Z', editedAt: null,
-      editableUntil: '2026-11-27T10:00:00.000Z', exercises: [] },   // 7-day edit window
+      editableUntil: '2026-11-27T10:00:00.000Z', fromUsername: null, exercises: [] },   // 7-day edit window
   ]);
   assert.strictEqual(sessionSelects, 1);   // only the list query — no per-row re-fetch
 });

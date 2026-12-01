@@ -52,14 +52,19 @@ for (const [file, minStmts] of [
   ['2026-11-21-friends.sql', 4],
   ['2026-11-22-exercise-name-ci-unique.sql', 2],
   ['2026-11-23-session-edited-at.sql', 1],
+  ['2026-11-30-friend-plan-start.sql', 1],
 ]) {
   test(`${file} matches schema.sql and is idempotent`, () => {
     const mig = fs.readFileSync(path.resolve(__dirname, '../migrations', file), 'utf8');
     const stmts = statements(mig);
     assert.ok(stmts.length >= minStmts, `expected >= ${minStmts} statements, got ${stmts.length}`);
-    for (const stmt of stmts) assert.ok(norm(sql).includes(norm(stmt)), `schema.sql is missing: ${stmt.slice(0, 60)}`);
+    for (const stmt of stmts) {
+      if (/^SET /i.test(stmt)) continue;            // session setting (lock_timeout), not schema
+      assert.ok(norm(sql).includes(norm(stmt)), `schema.sql is missing: ${stmt.slice(0, 60)}`);
+    }
     for (const stmt of stmts) {
       if (/^DO \$\$/.test(stmt)) continue;          // read-only guard block
+      if (/^SET /i.test(stmt)) continue;
       assert.match(stmt, /IF NOT EXISTS/);
     }
   });

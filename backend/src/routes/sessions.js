@@ -1,11 +1,16 @@
+const crypto = require('node:crypto');
 const router = require('express').Router();
 const pool = require('../db/pool');
 const { parseExerciseName } = require('../validation/exerciseName');
 const { toWeight } = require('../db/hydrate');
 const { parseSetFields } = require('../validation/setFields');
 const { EDIT_WINDOW_DAYS, EDIT_CLOSED_MSG, editableUntil } = require('../db/editWindow');
+const { planOwnerName } = require('../db/plans');
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
+
+// Server-made ids (same style as the client's uid(): '_' + random text).
+const newId = () => '_' + crypto.randomBytes(12).toString('base64url');
 
 // Edit gate columns for a session row aliased `s`: is it finished, and if so,
 // has its edit window closed? Compared against the DB clock. $N = window days.
@@ -35,6 +40,61 @@ async function editGate(res, sessionId, exId, userId) {
   if (!st) { res.status(404).json({ error: 'Not found' }); return null; }
   if (st.closed) { res.status(403).json({ error: EDIT_CLOSED_MSG, code: 'edit_window_closed' }); return null; }
   return st;
+}
+
+// A set write whose row isn't under :exId any more. If the set is still in
+// this workout (a swap moved it to another exercise), say so: 409
+// { code: 'moved', exId } so the client reloads instead of thinking it saved.
+// Otherwise 404.
+async function setMovedOr404(res, sessionId, setId, userId) {
+  const r = await pool.query(
+    `SELECT se.id FROM sets st
+       JOIN session_exercises se ON se.id = st.session_exercise_id
+       JOIN sessions s ON s.id = se.session_id
+      WHERE st.id = $1 AND se.session_id = $2 AND s.user_id = $3`,
+    [setId, sessionId, userId]
+  );
+  if (r.rows.length) {
+    return res.status(409).json({ error: 'this set moved to another exercise', code: 'moved', exId: r.rows[0].id });
+  }
+  return res.status(404).json({ error: 'Not found' });
+}
+
+// Live-workout intent. The exercise/set writes below are shared by the LIVE
+// workout screen and the edit-a-finished-workout flow. The live screen sends
+// ?live=1 (or header X-Live: 1): then the write is only for an in-progress
+// workout, and if the workout was finished meanwhile (another device) it is a
+// 409 { code: 'already_finished' } and nothing changes — it must never edit
+// history by accident. The edit flow sends no flag and is unchanged.
+const isLive = (req) => req.query.live === '1' || req.get('X-Live') === '1';
+const ALREADY_FINISHED = { error: 'this workout was already finished', code: 'already_finished' };
+// True (and the 409 sent) if this is a live write to a finished workout of
+// the caller. Checked before anything else, so a pruned exercise/set still
+// says "finished", not 404 / moved.
+async function liveWriteToFinished(req, res) {
+  if (!isLive(req)) return false;
+  const r = await pool.query(
+    'SELECT 1 FROM sessions WHERE id = $1 AND user_id = $2 AND finished_at IS NOT NULL',
+    [req.params.id, req.userId]
+  );
+  if (!r.rows.length) return false;
+  res.status(409).json(ALREADY_FINISHED);
+  return true;
+}
+
+// The same rule, atomic with the write itself: SQL to AND into a live write.
+// $L = isLive(req), $S = session id. FOR SHARE waits for a finish that is
+// in flight (it UPDATEs the session row) and then re-checks the committed
+// row, so a live write can't land in a workout finished a moment earlier.
+// A live write that changes 0 rows -> liveZeroRows().
+const LIVE_SQL = (l, sid) =>
+  `($${l}::boolean IS NOT TRUE OR EXISTS (
+     SELECT 1 FROM sessions s WHERE s.id = $${sid} AND s.finished_at IS NULL FOR SHARE))`;
+// After a live write changed nothing: 409 if the workout is finished now (sent,
+// returns true), else false and the route answers as it normally would.
+async function liveZeroRows(req, res) {
+  if (!isLive(req)) return false;
+  return liveWriteToFinished(req, res);
 }
 
 // Stamp a FINISHED session as edited (no-op for an in-progress one).
@@ -74,14 +134,17 @@ async function hydrateSession(sess) {
     };
   }));
 
-  return {
+  const out = {
     id: sess.id,
     startedAt: sess.started_at,
     finishedAt: sess.finished_at,
     editedAt: sess.edited_at || null,
     editableUntil: editableUntil(sess.finished_at),
+    // Started from a FRIEND's plan: their username (routes/plans.js start); else null.
+    fromUsername: await planOwnerName(sess.plan_owner_id),
     exercises,
   };
+  return out;
 }
 
 // Fetch a full session by id — scoped to its owner. Returns null if the session
@@ -312,7 +375,9 @@ async function discardSession(req, res) {
       );
       if (logged.rows.length) return fail(409, { error: 'this workout has logged sets', code: 'has_sets' });
     }
-    const plan = await client.query('SELECT 1 FROM plans WHERE started_session_id = $1', [req.params.id]);
+    // Only the caller's own plan can point at their workout (a friend's plan
+    // started as a copy never does), but scope it anyway.
+    const plan = await client.query('SELECT 1 FROM plans WHERE started_session_id = $1 AND user_id = $2', [req.params.id, req.userId]);
     await client.query('DELETE FROM sessions WHERE id = $1 AND user_id = $2', [req.params.id, req.userId]);
     await client.query('COMMIT');
     res.json({ ok: true, planRestored: plan.rows.length > 0 });
@@ -358,6 +423,10 @@ router.post('/:id/exercises', async (req, res) => {
     if (!own.rows.length) {
       await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Not found' });
+    }
+    if (isLive(req) && own.rows[0].finished) {
+      await client.query('ROLLBACK');
+      return res.status(409).json(ALREADY_FINISHED);
     }
     if (own.rows[0].closed) {
       await client.query('ROLLBACK');
@@ -406,15 +475,175 @@ router.post('/:id/exercises', async (req, res) => {
   }
 });
 
+// PUT /api/sessions/:id/exercises/order — reorder the exercises of this
+// user's LIVE workout. body: { ids: [every exercise id of the workout, in the
+// new order] }. One transaction with the session row locked; positions become
+// 0..n-1 in that order. Sets belong to their exercise, so saved sets, unsaved
+// rows and typed values all move with it. The order is what the finished
+// workout keeps (history reads ORDER BY position).
+// 400 bad body, or { code: 'order_mismatch' } if the list isn't exactly the
+// workout's exercises (an unknown/other session's id, a duplicate, or one
+// missing — e.g. this screen is stale): nothing changes.
+// 404 not the caller's workout, 409 { code: 'already_finished' }.
+router.put('/:id/exercises/order', async (req, res) => {
+  const ids = req.body && req.body.ids;
+  if (!Array.isArray(ids) || !ids.length || ids.length > 500 || !ids.every(x => typeof x === 'string' && x)) {
+    return res.status(400).json({ error: 'ids must be a list of exercise ids' });
+  }
+  let client;
+  let brokenErr;
+  try {
+    client = await pool.connect();
+    await client.query('BEGIN');
+    const fail = async (status, body) => { await client.query('ROLLBACK'); res.status(status).json(body); };
+    const sess = await client.query(
+      'SELECT finished_at FROM sessions WHERE id = $1 AND user_id = $2 FOR UPDATE',
+      [req.params.id, req.userId]
+    );
+    if (!sess.rows.length) return fail(404, { error: 'Not found' });
+    if (sess.rows[0].finished_at) {
+      return fail(409, { error: 'this workout was already finished', code: 'already_finished' });
+    }
+    const cur = await client.query('SELECT id FROM session_exercises WHERE session_id = $1', [req.params.id]);
+    const have = new Set(cur.rows.map(r => r.id));
+    if (new Set(ids).size !== ids.length || ids.length !== have.size || !ids.every(x => have.has(x))) {
+      return fail(400, { error: "the list doesn't match this workout's exercises", code: 'order_mismatch' });
+    }
+    await client.query(
+      `UPDATE session_exercises se SET position = o.pos - 1
+         FROM unnest($2::text[]) WITH ORDINALITY AS o(id, pos)
+        WHERE se.id = o.id AND se.session_id = $1`,
+      [req.params.id, ids]
+    );
+    await client.query('COMMIT');
+    res.json({ ok: true });
+  } catch (err) {
+    if (client) {
+      try { await client.query('ROLLBACK'); } catch (rbErr) { brokenErr = rbErr; }
+    }
+    console.error(err);
+    res.status(500).json({ error: 'Failed to reorder exercises' });
+  } finally {
+    if (client) client.release(brokenErr);
+  }
+});
+
+// POST /api/sessions/:id/exercises/:exId/swap — swap an exercise of this
+// user's LIVE workout for another one (e.g. the bench is taken).
+// body: { name } — validated like any exercise name (Title Cased, 1–60 chars).
+// One transaction; the session, the exercise and its sets are locked, so a set
+// can't be saved halfway through. Saved sets (saved_at set) NEVER move: they
+// were done on the old exercise and stay there for history, PRs, stats and the
+// leaderboard. Every unsaved row (planned target rows included) moves to the
+// new exercise, keeping its typed / target reps; its weight (typed and target)
+// is cleared, since a weight for a different movement means nothing.
+//   - no saved sets, new name not in the workout → 'renamed': the exercise is
+//     renamed in place (same id, same position, same rows).
+//   - some saved sets, new name not in the workout → 'split': the old exercise
+//     keeps only its saved sets and a new exercise is inserted right after it
+//     with the unsaved rows (none → it starts empty, like a normal add).
+//   - new name already in the workout (any casing) → 'merged': the unsaved rows
+//     are appended to that exercise; the old one keeps its saved sets, or is
+//     removed if it had none.
+// 200 { ok, mode, exerciseId (where the rows went), session (as GET /active) }.
+// 400 bad name / same exercise, 404 not the caller's, 409 already_finished.
+// A retry after success is harmless: nothing unsaved is left to move.
+router.post('/:id/exercises/:exId/swap', async (req, res) => {
+  const { name, error } = parseExerciseName(req.body && req.body.name);
+  if (error) return res.status(400).json({ error });
+  let client;
+  let brokenErr;
+  try {
+    client = await pool.connect();
+    await client.query('BEGIN');
+    const fail = async (status, body) => { await client.query('ROLLBACK'); res.status(status).json(body); };
+    const sess = await client.query(
+      'SELECT finished_at FROM sessions WHERE id = $1 AND user_id = $2 FOR UPDATE',
+      [req.params.id, req.userId]
+    );
+    if (!sess.rows.length) return fail(404, { error: 'Not found' });
+    // Finished first: finish may have pruned this very exercise, and the
+    // client must hear "finished", not "gone".
+    if (sess.rows[0].finished_at) return fail(409, ALREADY_FINISHED);
+    const src = await client.query(
+      'SELECT id, name, position FROM session_exercises WHERE id = $1 AND session_id = $2 FOR UPDATE',
+      [req.params.exId, req.params.id]
+    );
+    if (!src.rows.length) return fail(404, { error: 'Not found' });
+    const from = src.rows[0];
+    if (from.name.toLowerCase() === name.toLowerCase()) {
+      return fail(400, { error: 'pick a different exercise to swap to' });
+    }
+    const sets = await client.query(
+      'SELECT id, saved_at FROM sets WHERE session_exercise_id = $1 FOR UPDATE',
+      [from.id]
+    );
+    const savedCount = sets.rows.filter(r => r.saved_at).length;
+    const dup = await client.query(
+      'SELECT id FROM session_exercises WHERE session_id = $1 AND id <> $2 AND lower(name) = lower($3) FOR UPDATE',
+      [req.params.id, from.id, name]
+    );
+
+    // Move every unsaved row of `from` to exercise `to`, after its rows.
+    const moveUnsaved = (to) => client.query(
+      `UPDATE sets SET session_exercise_id = $2, weight = NULL, target_weight = NULL,
+              position = position + (SELECT COALESCE(MAX(position) + 1, 0) FROM sets WHERE session_exercise_id = $2)
+        WHERE session_exercise_id = $1 AND saved_at IS NULL`,
+      [from.id, to]
+    );
+
+    let mode, exerciseId;
+    if (dup.rows.length) {
+      mode = 'merged';
+      exerciseId = dup.rows[0].id;
+      await moveUnsaved(exerciseId);
+      if (!savedCount) await client.query('DELETE FROM session_exercises WHERE id = $1', [from.id]);
+    } else if (!savedCount) {
+      mode = 'renamed';
+      exerciseId = from.id;
+      await client.query('UPDATE session_exercises SET name = $1 WHERE id = $2', [name, from.id]);
+      await client.query(
+        'UPDATE sets SET weight = NULL, target_weight = NULL WHERE session_exercise_id = $1 AND saved_at IS NULL',
+        [from.id]
+      );
+    } else {
+      mode = 'split';
+      exerciseId = newId();
+      await client.query(
+        'UPDATE session_exercises SET position = position + 1 WHERE session_id = $1 AND position > $2',
+        [req.params.id, from.position]
+      );
+      await client.query(
+        'INSERT INTO session_exercises (id, session_id, name, position) VALUES ($1, $2, $3, $4)',
+        [exerciseId, req.params.id, name, from.position + 1]
+      );
+      await moveUnsaved(exerciseId);
+    }
+    await client.query('COMMIT');
+    const session = await fetchSession(req.params.id, req.userId);
+    res.json({ ok: true, mode, exerciseId, session });
+  } catch (err) {
+    if (client) {
+      try { await client.query('ROLLBACK'); } catch (rbErr) { brokenErr = rbErr; }
+    }
+    console.error(err);
+    res.status(500).json({ error: 'Failed to swap exercise' });
+  } finally {
+    if (client) client.release(brokenErr);
+  }
+});
+
 // DELETE /api/sessions/:id/exercises/:exId — remove exercise from this user's session
 router.delete('/:id/exercises/:exId', async (req, res) => {
   try {
+    if (await liveWriteToFinished(req, res)) return;
     const st = await editGate(res, req.params.id, req.params.exId, req.userId);
     if (!st) return;
-    await pool.query(
-      'DELETE FROM session_exercises WHERE id = $1 AND session_id = $2',
-      [req.params.exId, req.params.id]
+    const gone = await pool.query(
+      `DELETE FROM session_exercises WHERE id = $1 AND session_id = $2 AND ${LIVE_SQL(3, 2)}`,
+      [req.params.exId, req.params.id, isLive(req)]
     );
+    if (!gone.rowCount && await liveZeroRows(req, res)) return;
     await markEdited(req.params.id, st);
     res.json({ ok: true });
   } catch (err) {
@@ -432,14 +661,20 @@ router.post('/:id/exercises/:exId/sets', async (req, res) => {
   const { id } = req.body;
   if (!id) return res.status(400).json({ error: 'id required' });
   try {
+    if (await liveWriteToFinished(req, res)) return;
     const st = await editGate(res, req.params.id, req.params.exId, req.userId);
     if (!st) return;
-    await pool.query(
+    const ins = await pool.query(
       `INSERT INTO sets (id, session_exercise_id, position)
        SELECT $1, $2, COALESCE(MAX(position) + 1, 0)
-         FROM sets WHERE session_exercise_id = $2`,
-      [id, req.params.exId]
+         FROM sets WHERE session_exercise_id = $2
+       HAVING ${LIVE_SQL(3, 4)}`,
+      [id, req.params.exId, isLive(req), req.params.id]
     );
+    if (!ins.rowCount) {
+      if (await liveZeroRows(req, res)) return;
+      return res.status(404).json({ error: 'Not found' });
+    }
     await markEdited(req.params.id, st);
     res.json({ ok: true, id });
   } catch (err) {
@@ -460,8 +695,11 @@ router.patch('/:id/exercises/:exId/sets/:setId', async (req, res) => {
   if (error) return res.status(400).json({ error });
   const has = (k) => Object.prototype.hasOwnProperty.call(fields, k);
   try {
-    const st = await editGate(res, req.params.id, req.params.exId, req.userId);
-    if (!st) return;
+    if (await liveWriteToFinished(req, res)) return;
+    const st = await ownsSessionExercise(req.params.id, req.params.exId, req.userId);
+    // Exercise gone (e.g. merged away by a swap): the set may live on elsewhere.
+    if (!st) return setMovedOr404(res, req.params.id, req.params.setId, req.userId);
+    if (st.closed) return res.status(403).json({ error: EDIT_CLOSED_MSG, code: 'edit_window_closed' });
     // A FINISHED workout's stored values are never cleared by an edit (only a
     // live workout clears a field with null while you type): fix the value or
     // delete the set instead. Keeps a stray null from wiping a logged lift.
@@ -475,7 +713,8 @@ router.patch('/:id/exercises/:exId/sets/:setId', async (req, res) => {
     if (has('savedAt')) {
       const cur = await pool.query('SELECT reps, weight FROM sets WHERE id = $1 AND session_exercise_id = $2',
         [req.params.setId, req.params.exId]);
-      if (cur.rows.length) {
+      if (!cur.rows.length) return setMovedOr404(res, req.params.id, req.params.setId, req.userId);
+      {
         const reps = has('reps') ? fields.reps : cur.rows[0].reps;
         const weight = has('weight') ? fields.weight : cur.rows[0].weight;
         if (!(Number(reps) > 0) && !(Number(weight) > 0)) {
@@ -485,17 +724,24 @@ router.patch('/:id/exercises/:exId/sets/:setId', async (req, res) => {
     }
     // $1/$3 say whether reps/weight were sent; if so, $2/$4 (possibly null)
     // replace the stored value.
-    await pool.query(
+    const upd = await pool.query(
       `UPDATE sets SET
          reps     = CASE WHEN $1::boolean THEN $2::integer ELSE reps END,
          weight   = CASE WHEN $3::boolean THEN $4::numeric ELSE weight END,
          saved_at = COALESCE($5::timestamptz, saved_at)
-       WHERE id = $6 AND session_exercise_id = $7`,
+       WHERE id = $6 AND session_exercise_id = $7 AND ${LIVE_SQL(8, 9)}`,
       [has('reps'), has('reps') ? fields.reps : null,
        has('weight'), has('weight') ? fields.weight : null,
        has('savedAt') ? fields.savedAt : null,
-       req.params.setId, req.params.exId]
+       req.params.setId, req.params.exId, isLive(req), req.params.id]
     );
+    // Nothing updated: the workout was finished meanwhile (live), or the row
+    // isn't under this exercise (moved by a swap, or deleted). Never answer ok
+    // for a save that saved nothing.
+    if (!upd.rowCount) {
+      if (await liveZeroRows(req, res)) return;
+      return setMovedOr404(res, req.params.id, req.params.setId, req.userId);
+    }
     await markEdited(req.params.id, st);
     res.json({ ok: true });
   } catch (err) {
@@ -507,12 +753,14 @@ router.patch('/:id/exercises/:exId/sets/:setId', async (req, res) => {
 // DELETE /api/sessions/:id/exercises/:exId/sets/:setId — remove a set
 router.delete('/:id/exercises/:exId/sets/:setId', async (req, res) => {
   try {
+    if (await liveWriteToFinished(req, res)) return;
     const st = await editGate(res, req.params.id, req.params.exId, req.userId);
     if (!st) return;
-    await pool.query(
-      'DELETE FROM sets WHERE id = $1 AND session_exercise_id = $2',
-      [req.params.setId, req.params.exId]
+    const gone = await pool.query(
+      `DELETE FROM sets WHERE id = $1 AND session_exercise_id = $2 AND ${LIVE_SQL(3, 4)}`,
+      [req.params.setId, req.params.exId, isLive(req), req.params.id]
     );
+    if (!gone.rowCount && await liveZeroRows(req, res)) return;
     await markEdited(req.params.id, st);
     res.json({ ok: true });
   } catch (err) {

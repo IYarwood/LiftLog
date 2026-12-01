@@ -2,7 +2,8 @@ const crypto = require('node:crypto');
 const router = require('express').Router();
 const pool = require('../db/pool');
 const { hydrateSessions } = require('../db/hydrate');
-const { PLAN_COLS, hydratePlans } = require('../db/plans');
+const { PLAN_COLS, TODAY_SQL, hydratePlans, planOwnerName } = require('../db/plans');
+const { TIMEZONE } = require('../leaderboard/points');
 const { parsePlan } = require('../validation/plan');
 
 // Planned workouts ("plans", one-off, for a date) and routines (reusable
@@ -161,6 +162,13 @@ router.delete('/:id', async (req, res) => {
 // workout is finished are deleted then (sessions.js PATCH /:id/finish).
 // A one-off plan is used up (hidden until the workout is finished, then
 // deleted; back if the workout is discarded); a routine stays.
+// A FRIEND's plan can be started too, if it is one they can see (an accepted
+// friend's upcoming one-off plan, as in GET /api/feed/planned and
+// /api/friends/:username/plans; never a routine): the caller gets their own
+// copy as a live workout and the friend's plan is left exactly as it was (no
+// started_session_id, so finish/discard of the copy never touches it). The
+// session remembers whose plan it was (sessions.plan_owner_id) → fromUsername.
+// Anything else (stranger, pending request, routine, past or started plan) 404.
 // 409 { error, activeId } if a workout is already in progress.
 // 200 → the new session, same shape as GET /api/sessions/active.
 router.post('/:id/start', async (req, res) => {
@@ -171,8 +179,20 @@ router.post('/:id/start', async (req, res) => {
       // Lock the user so two starts (double tap, two devices) can't both
       // create a workout, and the plan so it can't be edited/deleted meanwhile.
       await client.query('SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE', [req.userId]);
-      const p = await client.query('SELECT id, kind FROM plans WHERE id = $1 AND user_id = $2 AND started_session_id IS NULL FOR UPDATE', [id, req.userId]);
+      const p = await client.query(
+        `SELECT p.id, p.kind, p.user_id FROM plans p
+          WHERE p.id = $1 AND p.started_session_id IS NULL
+            AND (p.user_id = $2
+              OR (p.kind = 'plan' AND p.planned_for >= ${TODAY_SQL(3)}
+                  AND EXISTS (SELECT 1 FROM friendships f
+                               WHERE f.status = 'accepted'
+                                 AND ((f.requester_id = $2 AND f.addressee_id = p.user_id)
+                                   OR (f.addressee_id = $2 AND f.requester_id = p.user_id)))))
+          FOR UPDATE OF p`,
+        [id, req.userId, TIMEZONE]
+      );
       if (!p.rows.length) return { status: 404 };
+      const own = p.rows[0].user_id === req.userId;
       const act = await client.query(
         'SELECT id FROM sessions WHERE user_id = $1 AND finished_at IS NULL ORDER BY started_at DESC LIMIT 1',
         [req.userId]
@@ -185,8 +205,8 @@ router.post('/:id/start', async (req, res) => {
       );
       const sessionId = newId();
       await client.query(
-        'INSERT INTO sessions (id, started_at, user_id) VALUES ($1, NOW(), $2)',
-        [sessionId, req.userId]
+        'INSERT INTO sessions (id, started_at, user_id, plan_owner_id) VALUES ($1, NOW(), $2, $3)',
+        [sessionId, req.userId, own ? null : p.rows[0].user_id]
       );
       for (let i = 0; i < ex.rows.length; i++) {
         const e = ex.rows[i];
@@ -206,7 +226,8 @@ router.post('/:id/start', async (req, res) => {
       // A one-off plan is used up, but only soft: it points at the workout and
       // is hidden. Finishing the workout deletes it; discarding the workout
       // brings it back (FK ON DELETE SET NULL).
-      if (p.rows[0].kind === 'plan') {
+      // Only ever your OWN plan: a friend's plan is copied, never used up.
+      if (own && p.rows[0].kind === 'plan') {
         await client.query('UPDATE plans SET started_session_id = $1 WHERE id = $2', [sessionId, id]);
       }
       return { status: 200, sessionId };
@@ -218,6 +239,7 @@ router.post('/:id/start', async (req, res) => {
     const s = await pool.query('SELECT * FROM sessions WHERE id = $1 AND user_id = $2', [out.sessionId, req.userId]);
     const [session] = await hydrateSessions(s.rows);
     session.editableUntil = null;
+    session.fromUsername = await planOwnerName(s.rows[0].plan_owner_id);
     res.json(session);
   } catch (err) {
     console.error(err);

@@ -246,6 +246,13 @@ clear reps/weight (null) on a finished workout is a 400. Live workouts keep the 
 ## Known gotchas
 - `GET /api/sessions/active` must be registered BEFORE `GET /api/sessions/:id` in the router — already handled correctly in `sessions.js`.
 - `updateSetField` debounces API calls by 600ms to avoid hammering the server on every keystroke — intentional. The queue lives in `frontend/js/saveQueue.js`: it captures the target ids at edit time and merges a set's fields. `finishSession` and `reloadActive` await `setSaves.flushAll()` first, so nothing typed just before FINISH is lost.
+  `finishSession` also waits for in-flight "save" taps (`settleSetSaves()`) before the flush and
+  before `PATCH /finish`; a save tap that failed (network/timeout/5xx) stops the finish with
+  "Your sets didn't save — check your connection, then tap FINISH again."
+- Every API call has a timeout (`frontend/js/api.js`: `DEFAULT_TIMEOUT_MS` 15s, per call
+  `{ timeoutMs }`, 0 = none; the full history `GET /sessions` uses `LONG_TIMEOUT_MS` 60s). A timeout
+  throws a status-less `TimeoutError` (`err.timeout`), i.e. a network error: the save queue keeps
+  and retries it, and the UI shows the usual "check your connection" message.
 - Exercise names can contain spaces/apostrophes. DELETE uses `:name` as a URL param — `encodeURIComponent` on frontend (done), `req.params.name` in query (done).
 - `exerciseStats` computes PR/avg from the in-memory `sessions` array. Stats for the active session won't include the current workout — by design.
 

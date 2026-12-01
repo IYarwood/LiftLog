@@ -150,6 +150,13 @@
   .set-input.invalid { border-color: var(--danger) !important; }
   .set-err { color: var(--danger); font-size: 11px; margin: -2px 0 8px 24px; }
   .set-err:empty { display: none; }
+  /* PATCH /finish is out: no more typing or save taps (they'd land after it). */
+  body.finishing #exercises-list,
+  body.finishing #exercises-list .set-input,
+  body.finishing #exercises-list .set-save-btn,
+  body.finishing #add-ex-btn,
+  body.finishing #discard-btn { pointer-events: none; opacity: 0.55; }
+  #finish-btn:disabled { opacity: 0.7; }
   .set-save-btn {
     background: var(--accent-dim); border: 1px solid rgba(74,240,176,0.2);
     border-radius: 5px; color: var(--accent-t); font-size: 10px; padding: 8px 4px; width: 100%; min-height: 44px;
@@ -508,9 +515,9 @@
     </div>
     <div class="text-d" id="workout-sub" style="margin-bottom:20px;"></div>
     <div id="exercises-list"></div>
-    <button class="btn-secondary" onclick="openOverlay()">+ ADD EXERCISE</button>
-    <button class="btn-primary" onclick="finishSession()" style="margin-top:4px; background:var(--accent);">FINISH WORKOUT</button>
-    <div class="link-row"><button class="link-btn danger" onclick="discardWorkout()">discard workout</button></div>
+    <button class="btn-secondary" id="add-ex-btn" onclick="openOverlay()">+ ADD EXERCISE</button>
+    <button class="btn-primary" id="finish-btn" onclick="finishSession()" style="margin-top:4px; background:var(--accent);">FINISH WORKOUT</button>
+    <div class="link-row"><button class="link-btn danger" id="discard-btn" onclick="discardWorkout()">discard workout</button></div>
   </div>
 
   <!-- HISTORY -->
@@ -650,7 +657,7 @@
 </div>
 
 <script type="module">
-import { api, GET, POST, PUT, PATCH, DELETE, getToken, clearToken } from './js/api.js?v=dev';
+import { api, GET, POST, PUT, PATCH, DELETE, getToken, clearToken, LONG_TIMEOUT_MS } from './js/api.js?v=dev';
 import { createSaveQueue, saveNow } from './js/saveQueue.js?v=dev';
 import { SET_LIMITS_MSG, setFieldError, setErrorText, setFieldNumber, queueSetFields } from './js/setFields.js?v=dev';
 import { makeDraft, draftChanges, hasDraftChanges } from './js/editDraft.js?v=dev';
@@ -802,7 +809,7 @@ async function init() {
   try {
     [exercises, sessions, active] = await Promise.all([
       GET('/exercises'),
-      GET('/sessions'),
+      GET('/sessions', { timeoutMs: LONG_TIMEOUT_MS }),   // whole history: can be large
       GET('/sessions/active'),
     ]);
     renderHome();
@@ -842,9 +849,30 @@ async function startSession() {
 
 let finishing = false;   // a second tap while the first is still saving does nothing
 let finishInFlight = false;   // our own PATCH /finish is out: a reload seeing "no live workout" is us
+// FINISH is waiting on save taps: saveSet() leaves the connection alert to it
+// (one "Your sets didn't save" instead of one per set). Cleared at the last
+// check before PATCH /finish, so a later failure still says something.
+let finishAwaitingSaves = false;
+// The FINISH button says it is waiting (on slow wifi that can be ~15s).
+function setFinishBusy(busy) {
+  const b = el('finish-btn');
+  if (!b) return;
+  b.disabled = busy;
+  b.textContent = busy ? 'SAVING…' : 'FINISH WORKOUT';
+}
+// While PATCH /finish is out nothing on the workout can change: no typing
+// (keyboard dropped, inputs read-only), no save taps, no add/discard.
+function lockForFinish(on) {
+  document.body.classList.toggle('finishing', on);
+  if (on && document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  document.querySelectorAll('#exercises-list .set-input').forEach(i => { if (on) i.readOnly = true; });
+  for (const id of ['add-ex-btn', 'discard-btn']) { const b = el(id); if (b) b.disabled = on; }
+  if (!on && active) renderWorkout();   // puts each row's read-only state back
+}
 async function finishSession() {
   if (!active || finishing) return;
   finishing = true;
+  let locked = false;   // lockForFinish(true) ran: always undone below, success included
   try {
     let sess = active;
     // Out-of-range values are never sent; make the user fix them first.
@@ -854,6 +882,16 @@ async function finishSession() {
       alert(`Fix the highlighted set value before finishing.\n${SET_LIMITS_MSG}`);
       return;
     }
+    // A "save" tap still on its way must land BEFORE /finish: arriving after,
+    // it would be refused (409 already_finished) and that set lost, even
+    // though the finished copy here shows it. If one failed, stop: its values
+    // are back in the save queue and the next FINISH sends them. (Waited for
+    // before the nothing-logged check: a planned row's save fills its target.)
+    setFinishBusy(true);
+    finishAwaitingSaves = true;
+    if (await saveTapsFailed()) return;
+    if (!active || active.id !== sess.id) return;   // gone/other: already handled
+    sess = active;
     // Nothing logged (planned rows left empty don't count): offer to discard
     // instead of saving an empty workout. The server refuses it too (409).
     if (!hasLoggedSet(sess)) { await offerDiscard(); return; }
@@ -866,28 +904,51 @@ async function finishSession() {
       return;
     }
     if (orderSending) await orderSending;   // the new exercise order is part of the workout
+    if (await saveTapsFailed()) return;     // a save tapped while the flush ran
+    finishAwaitingSaves = false;
     // A reload during the flush replaces `active` with a fresh copy of the
     // same workout: carry on with that copy. Gone/other → already handled.
     if (!active || active.id !== sess.id) return;
     sess = active;
     finishInFlight = true;
+    lockForFinish(true);
+    locked = true;
+    let outcome = 'finished';   // | 'failed' | 'gone' | 'empty'
+    let serverCopy = null;      // the finished workout, when we had to ask for it
     try {
       await PATCH(`/sessions/${sess.id}/finish`);
     } catch (err) {
-      if (err.status === 409 && err.body && err.body.code === 'empty_workout') {
-        // The server has nothing, but this screen shows sets: they never got
-        // there (failed saves, "finish anyway"). Never offer to delete them.
-        if (hasLoggedSet(sess)) {
-          alert("Your sets didn't save — check your connection, then tap FINISH again.");
-          return;
+      outcome = err.status === 409 && err.body && err.body.code === 'empty_workout' ? 'empty' : 'failed';
+      // No answer (timeout / dropped connection): the finish may still have
+      // landed. Ask the server about THIS workout before saying anything:
+      // finished → success; 404 → discarded on another device; still live, or
+      // no answer again → "could not finish".
+      if (!err.status) {
+        try {
+          const cur = await GET(`/sessions/${sess.id}`);
+          if (cur && cur.finishedAt) { outcome = 'finished'; serverCopy = cur; }
+        } catch (e) {
+          if (e.status === 404) outcome = 'gone';
         }
-        await offerDiscard();
-        return;
       }
-      alert('Could not finish the workout — check your connection and try again.');
-      return;
     } finally {
       finishInFlight = false;
+      if (outcome !== 'finished') { lockForFinish(false); locked = false; }
+    }
+    if (outcome === 'gone') { await workoutFinishedElsewhere(); return; }
+    if (outcome === 'empty') {
+      // The server has nothing, but this screen shows sets: they never got
+      // there (failed saves, "finish anyway"). Never offer to delete them.
+      if (hasLoggedSet(sess)) {
+        alert("Your sets didn't save — check your connection, then tap FINISH again.");
+        return;
+      }
+      await offerDiscard();
+      return;
+    }
+    if (outcome === 'failed') {
+      alert('Could not finish the workout — check your connection and try again.');
+      return;
     }
     if (active && active.id === sess.id) sess = active;   // reloaded while the PATCH was out
     setSaves.dropWhere(t => t.sessionId === sess.id);   // finished: stop retrying
@@ -895,7 +956,7 @@ async function finishSession() {
     // Store numbers here too, or the share card, the detail view and
     // exerciseStats read "225,5" as 0 until the next reload.
     // Same fill/prune as the server did on finish (js/plans.js finishedCopy).
-    const done = {
+    const done = serverCopy || {
       ...sess,
       finishedAt: new Date().toISOString(),
       exercises: finishedCopy(sess).exercises.map(ex => ({
@@ -911,7 +972,10 @@ async function finishSession() {
     showView('home');
     el('main').scrollTop = 0;   // the FINISH button is at the bottom: bring the card into view
   } finally {
+    if (locked) lockForFinish(false);   // active is null after a finish: no re-render
     finishing = false;
+    finishAwaitingSaves = false;
+    setFinishBusy(false);
   }
 }
 
@@ -1076,7 +1140,8 @@ function adoptActive(fresh) {
   for (const ex of fresh.exercises || []) {
     for (const st of ex.sets || []) {
       const f = setSaves.pendingFields(st.id);
-      if (f) for (const [k, v] of Object.entries(f)) st[k] = v ?? '';
+      // Queued values show; a queued savedAt doesn't: ✓ only once the server has it.
+      if (f) for (const [k, v] of Object.entries(f)) if (k !== 'savedAt') st[k] = v ?? '';
       const old = local.get(st.id);
       if (old && !st.savedAt) {
         for (const k of ['reps', 'weight']) if (setFieldError(k, old[k])) st[k] = old[k];
@@ -1287,8 +1352,12 @@ async function addSet(exId) {
 // The target ids are captured now, and setSaves.flushAll() pushes anything
 // pending before the workout is reloaded or finished.
 const setSaves = createSaveQueue(
-  ({ sessionId, exId, setId }, fields) =>
-    PATCH(`/sessions/${sessionId}/exercises/${exId}/sets/${setId}?live=1`, fields),
+  async (target, fields) => {
+    const { sessionId, exId, setId } = target;
+    const r = await PATCH(`/sessions/${sessionId}/exercises/${exId}/sets/${setId}?live=1`, fields);
+    if (fields.savedAt) markSetSaved(target, fields);   // a requeued save tap landed
+    return r;
+  },
   600,
   {
     // 4xx: never retried. A 404 just means the set/exercise was removed; a
@@ -1306,6 +1375,50 @@ const setSaves = createSaveQueue(
     },
   }
 );
+
+// A save tap that failed was requeued with savedAt (saveSet) and has now
+// landed: the set is saved, so show ✓ and count it (swap/remove confirms).
+function markSetSaved(target, fields) {
+  if (!active || active.id !== target.sessionId) return;
+  for (const ex of active.exercises) {
+    const st = ex.sets.find(x => x.id === target.setId);
+    if (!st) continue;
+    if (st.savedAt) return;
+    Object.assign(st, { reps: fields.reps ?? st.reps, weight: fields.weight ?? st.weight, savedAt: fields.savedAt });
+    markRowSaved(target.setId, st);
+    return;
+  }
+}
+
+// Show a row as saved IN PLACE (✓, read-only, no save button): a full
+// renderWorkout() would rebuild every input and kill the focus/keyboard of a
+// user typing in another row.
+function markRowSaved(setId, st) {
+  const row = el('setrow-' + setId);
+  if (row) {
+    row.querySelector('.set-num')?.classList.add('saved');
+    row.querySelectorAll('.set-input').forEach(inp => {
+      inp.classList.add('saved');
+      inp.classList.remove('invalid', 'target');
+      inp.readOnly = true;
+      if (inp !== document.activeElement) inp.value = st[inp.dataset.field] ?? '';
+    });
+    const btn = row.querySelector('.set-save-btn');
+    if (btn) {
+      const check = document.createElement('div');
+      check.className = 'set-saved-check';
+      check.textContent = '✓';
+      btn.replaceWith(check);
+    }
+  }
+  const msg = el('seterr-' + setId);
+  if (msg) { msg.textContent = ''; msg.classList.remove('hint'); }
+  const sub = el('workout-sub');
+  if (sub && active) {
+    sub.innerHTML = esc(`${plural(totalSavedSets(active), 'set')} saved`) +
+      (active.fromUsername ? ` · <span class="ex-from">from ${esc(active.fromUsername)}'s plan</span>` : '');
+  }
+}
 
 // Value limits and messages: js/setFields.js (same limits as the server).
 // Update one row's error state in place (no re-render, so the input keeps focus).
@@ -1390,11 +1503,33 @@ async function saveSet(exId, setId) {
       setMovedNotice();
       return;
     }
-    // Put the typed values back in the queue so FINISH still sends them.
-    queueSetFields(setSaves, setId, target, { reps: s.reps, weight: s.weight });
+    const retryable = !err.status || err.status >= 500;   // network, timeout, 5xx
+    // Not saved, but the server may just be unreachable: queue exactly what
+    // this tap would have sent — blank planned fields filled from the target,
+    // and savedAt — so the next flush (FINISH) saves the set as tapped. Show
+    // those values in the row too: a blank planned row otherwise still reads
+    // as "nothing logged" and FINISH would offer to discard it.
+    // (The timeout fast path in saveNow throws before read(): compute here.)
+    const v = retryable && setExists(target) && !setErrorText(s) && setSaveValues(s);
+    if (v) {
+      setSaves.schedule(setId, target, { ...v, savedAt: new Date().toISOString() });
+      // In place (no re-render), and never into the field being typed in.
+      const row = el('setrow-' + setId);
+      for (const f of ['reps', 'weight']) {
+        const inp = row && row.querySelector(`.set-input[data-field="${f}"]`);
+        if (inp && inp === document.activeElement) continue;
+        if (s[f] === '' || s[f] == null) s[f] = v[f];
+        if (inp) inp.value = s[f] ?? '';
+      }
+    } else {
+      // Put the typed values back in the queue so FINISH still sends them.
+      queueSetFields(setSaves, setId, target, { reps: s.reps, weight: s.weight });
+    }
     if (err.status === 400 && err.body && err.body.code === 'empty_set') { showEmptySetHint(setId); return; }
-    alert(err.status === 400 ? `Not saved: ${(err.body && err.body.error) || 'invalid value'}.`
-      : 'Could not save the set — check your connection and try again.');
+    // FINISH waiting on this save says it once, for all of them (saveTapsFailed).
+    if (finishAwaitingSaves && retryable) return;
+    if (err.status === 400) alert(`Not saved: ${(err.body && err.body.error) || 'invalid value'}.`);
+    else alertCoalesced('Could not save the set — check your connection and try again.');
     return;
   }
   if (!vals) return;
@@ -1402,6 +1537,15 @@ async function saveSet(exId, setId) {
   renderWorkout(setId);
 }
 
+// The same alert again within 2s of the last one closing is skipped: several
+// save taps failing together on dead wifi should say it once, not N times.
+const lastAlertClosed = new Map();
+function alertCoalesced(msg) {
+  const t = lastAlertClosed.get(msg);
+  if (t && Date.now() - t < 2000) return;
+  alert(msg);
+  lastAlertClosed.set(msg, Date.now());
+}
 // Explicit "save" taps still on their way (saveNow). A swap must wait for them:
 // a save landing after its row moved would be refused (409 moved).
 const savesInFlight = new Set();
@@ -1411,8 +1555,26 @@ function trackSave(p) {
   p.then(done, done);
   return p;
 }
+// Resolves to the save taps that failed while waiting ([] = all landed).
 async function settleSetSaves() {
-  while (savesInFlight.size) await Promise.allSettled([...savesInFlight]);
+  const errors = [];
+  while (savesInFlight.size) {
+    for (const r of await Promise.allSettled([...savesInFlight])) {
+      if (r.status === 'rejected') errors.push(r.reason);
+    }
+  }
+  return errors;
+}
+// For FINISH: wait for in-flight save taps; true (and the user told) if any
+// failed, so the finish stops. saveSet() already handled a refused save
+// (4xx: hint, reload or alert); a network error or timeout is said here.
+async function saveTapsFailed() {
+  const errors = await settleSetSaves();
+  if (!errors.length) return false;
+  if (errors.some(e => !e || !e.status || e.status >= 500)) {
+    alert("Your sets didn't save — check your connection, then tap FINISH again.");
+  }
+  return true;
 }
 // A save was refused because its row moved to another exercise (a swap here
 // or on another device): reload so the screen matches, and say so. Once per burst.
@@ -1437,8 +1599,11 @@ async function workoutFinishedElsewhere() {
   orderDirty = false;
   closeOverlay();
   alert('This workout was finished or discarded on another device — nothing here was changed. Finished workouts are in your history.');
-  try { sessions = await GET('/sessions'); } catch (e) { console.error(e); }
-  showView('home');
+  showView('home');   // now, not after the history GET (that can take up to 60s)
+  try {
+    sessions = await GET('/sessions', { timeoutMs: LONG_TIMEOUT_MS });
+    if (currentView === 'home' && !active) renderHome();
+  } catch (e) { console.error(e); }
 }
 // 409 { code: 'already_finished' }: a live-screen write to a finished workout.
 function isFinishedErr(err) {
@@ -1515,6 +1680,10 @@ function renderHome() {
 // ─── Render: Workout ──────────────────────────────────────────────────────────
 function renderWorkout(flashSetId) {
   if (!active) return;
+  // Never leave the workout's buttons locked from a FINISH (lockForFinish).
+  if (!document.body.classList.contains('finishing')) {
+    for (const id of ['add-ex-btn', 'discard-btn']) { const b = el(id); if (b) b.disabled = false; }
+  }
   el('workout-title').textContent = fmtDate(active.startedAt);
   el('workout-time').textContent = fmtTime(active.startedAt);
   el('workout-sub').innerHTML = esc(`${plural(totalSavedSets(active), 'set')} saved`) +
@@ -2983,7 +3152,8 @@ async function persistPlan() {
   const d = planDraft;
   const body = { kind: d.kind, name: d.name.trim() || null, plannedFor: d.plannedFor, exercises: planExercisesBody() };
   try {
-    const saved = d.id ? await PUT(`/plans/${Number(d.id)}`, body) : await POST('/plans', body);
+    // POST creates a plan: a short timeout + retry could make two (60s, like history).
+    const saved = d.id ? await PUT(`/plans/${Number(d.id)}`, body) : await POST('/plans', body, { timeoutMs: LONG_TIMEOUT_MS });
     planDraft = draftOf(saved);
     planDraftOrig = JSON.stringify(planDraft);
     await loadPlans();
@@ -3054,7 +3224,7 @@ async function saveAsRoutine() {
   if (!name.trim()) { peMsg('A routine needs a name.', true); return; }
   planBusy = true;
   try {
-    await POST('/plans', { kind: 'routine', name: name.trim(), exercises: planExercisesBody() });
+    await POST('/plans', { kind: 'routine', name: name.trim(), exercises: planExercisesBody() }, { timeoutMs: LONG_TIMEOUT_MS });
     await loadPlans();
     peMsg(`Saved as routine "${name.trim()}".`);
   } catch (e) {

@@ -101,12 +101,14 @@ export function buildShareModel(session, history, username, now = new Date()) {
     const pr = prSetIndex(sets, priorMaxWeight(ex.name, session, history));
     exercises.push({ name: String(ex.name).trim(), sets, best: bestSetIndex(sets), pr });
     gids.push(ex.supersetId || null);
+    if (ex.supersetId && ex.roundOffset > 0) exercises[exercises.length - 1].offset = ex.roundOffset;
   }
   let group = 0;
   for (let i = 0; i < exercises.length;) {
     let j = i;
     if (gids[i]) while (j + 1 < exercises.length && gids[j + 1] === gids[i]) j++;
     if (j > i) { group++; for (let k = i; k <= j; k++) exercises[k].group = group; }
+    else delete exercises[i].offset;   // alone on the card: no rounds to line up with
     i = j + 1;
   }
   const setCount = exercises.reduce((a, e) => a + e.sets.length, 0);
@@ -275,7 +277,8 @@ export function layoutCard(model, measure) {
       badgeOnOwnLine = measure(last, FONTS.name) + 18 + badgeWidth(measure) > nameW;
     }
     const nameH = (lines.length + (badgeOnOwnLine ? 1 : 0)) * NAME_LH;
-    const setLines = Math.ceil(ex.sets.length / SETS_PER_LINE);
+    // A superset member that joined late (roundOffset) starts in a later column.
+    const setLines = Math.ceil((ex.sets.length + (ex.offset || 0)) / SETS_PER_LINE);
     const setsH = setLines * SET_LINE_H;
     return { ex, lines, badgeOnOwnLine, nameH, setsH,
       natural: Math.max(nameH, setsH) + 2 * (grouped ? GROUP_ROW_PAD : ROW_PAD) };
@@ -304,7 +307,8 @@ export function layoutCard(model, measure) {
     // sets, SETS_PER_LINE per line, vertically centred
     let sy = mid - r.setsH / 2;
     r.ex.sets.forEach((s, i) => {
-      const col = i % SETS_PER_LINE, line = Math.floor(i / SETS_PER_LINE);
+      const at = i + (r.ex.offset || 0);
+      const col = at % SETS_PER_LINE, line = Math.floor(at / SETS_PER_LINE);
       const cx = colX(col);
       const ly = sy + line * SET_LINE_H;
       const isPr = i === r.ex.pr, isTop = !isPr && r.ex.sets.length > 1 && i === r.ex.best;
@@ -328,7 +332,7 @@ export function layoutCard(model, measure) {
     while (j + 1 < rows.length && rows[j + 1].ex.group === g) j++;
     // Header: "superset · N rounds", and round numbers over the set columns
     // (set n of each exercise is round n, so the columns already line up).
-    const rounds = Math.max(...rows.slice(i, j + 1).map(r => r.ex.sets.length));
+    const rounds = Math.max(...rows.slice(i, j + 1).map(r => r.ex.sets.length + (r.ex.offset || 0)));
     const hb = y + 46;
     text(`superset · ${plural(rounds, 'round')}`, PAD_X + RAIL, hb, FONTS.key, COLORS.link);
     for (let k = 0; k < Math.min(rounds, SETS_PER_LINE); k++) text(String(k + 1), colX(k), hb, FONTS.key, COLORS.dim, 'center');

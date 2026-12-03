@@ -493,7 +493,15 @@
   }
   .round-done:active { background: var(--surface); }
   .round-done .n { text-align: center; color: var(--accent-t); font-size: 11px; }
-  .round-done .c { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .round-done { padding: 6px 0; }
+  .round-done .c { min-width: 0; overflow-wrap: anywhere; line-height: 1.35; }   /* wraps (3 exercises at 320px), never "…" */
+  .round-later {
+    display: flex; align-items: center; width: 100%; min-height: 44px; padding: 0; background: none; border: 0;
+    border-bottom: 1px solid var(--border); font-family: var(--mono); font-size: 12px; color: var(--text-f); text-align: left;
+  }
+  .round-later:active { background: var(--surface); }
+  .btn-ghost.ss-add { color: var(--text-d); border-color: var(--border-h); }
+  .w-input.col { width: 122px; }   /* = a stepper's width: lb inputs line up under the reps steppers */
   .round-done b { color: var(--text); font-weight: 400; }
   .round-done .ck { color: var(--accent-t); text-align: center; }
   .round-head { display: flex; justify-content: space-between; align-items: center; min-height: 44px; margin: 6px 0 2px; width: 100%; background: none; border: 0; padding: 0; font-family: var(--mono); text-align: left; }
@@ -520,7 +528,9 @@
   .pill.ss2 { background: var(--link-dim); color: var(--link); }
   .plan-line.ss .n { color: var(--link); }
   /* History: one round table per superset ("8 × 135" cells). */
-  .wc { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* Cells wrap (reps over weight) instead of cutting text off: 3 exercises at 320px. */
+  .wc { overflow-wrap: anywhere; line-height: 1.35; }
+  .wc .x { white-space: nowrap; }
   .wc .x { color: var(--accent-t); }
   .wc .x i { font-style: normal; color: var(--text-d); }
   .stat-row.wrap { flex-wrap: wrap; row-gap: 8px; }
@@ -722,8 +732,8 @@ import { createSaveQueue, saveNow } from './js/saveQueue.js?v=dev';
 import { SET_LIMITS_MSG, setFieldError, setErrorText, setFieldNumber, queueSetFields } from './js/setFields.js?v=dev';
 import { makeDraft, draftChanges, hasDraftChanges } from './js/editDraft.js?v=dev';
 import { buildShareModel, shareCaption, shareFileName, shareCacheKey, hasShareableSets, renderShareImage } from './js/shareCard.js?v=dev';
-import { PLAN_LIMITS, DEFAULT_TARGET, finishedCopy, setSaveValues, hasLoggedSet, plural, targetError, stepTarget, fmtTarget, localISODate, addDays, planDate, relativeDay, planLines, parsePlanLine, fmtSupersetTarget } from './js/plans.js?v=dev';
-import { supersetUnits, normalizeGroups, supersetTitle, linkWithNext, unlinkBefore, splitGroup, moveUnit, insertAfterUnit, supersetMap, supersetRounds, roundDone, carryWeight } from './js/supersets.js?v=dev';
+import { PLAN_LIMITS, DEFAULT_TARGET, finishedCopy, setSaveValues, hasLoggedSet, plural, targetError, stepTarget, fmtTarget, localISODate, addDays, planDate, relativeDay, planLines, parsePlanLine, fmtSupersetTarget, supersetParts } from './js/plans.js?v=dev';
+import { supersetUnits, normalizeGroups, supersetTitle, linkWithNext, unlinkBefore, splitGroup, moveUnit, insertAfterUnit, supersetMap, supersetRounds, supersetRoundCount, roundDone, carryWeight, carryFills } from './js/supersets.js?v=dev';
 
 // ─── State ────────────────────────────────────────────────────────────────────
 let exercises = [];   // string[]
@@ -967,6 +977,16 @@ async function finishSession() {
     if (await saveTapsFailed()) return;
     if (!active || active.id !== sess.id) return;   // gone/other: already handled
     sess = active;
+    // Superset rows with reps typed and the weight left blank: store the
+    // weight the placeholder showed (previous round's), exactly as "save"
+    // would — queued like typed input, so the flush below sends it.
+    for (const f of carryFills(sess.exercises)) {
+      const ex = sess.exercises.find(e => e.id === f.exId);
+      const st = ex && ex.sets.find(x => x.id === f.setId);
+      if (!st) continue;
+      st.weight = String(f.weight);
+      queueSetFields(setSaves, f.setId, { sessionId: sess.id, exId: f.exId, setId: f.setId }, { weight: st.weight });
+    }
     // Nothing logged (planned rows left empty don't count): offer to discard
     // instead of saving an empty workout. The server refuses it too (409).
     if (!hasLoggedSet(sess)) { await offerDiscard(); return; }
@@ -1357,7 +1377,7 @@ async function swapExercise(name) {
 // always carry the latest order, so fast taps all count and nothing races.
 let orderSending = null, orderDirty = false;
 async function toggleReorder() {
-  if (!active) return;
+  if (!active || ssBusy) return;
   if (!reorderMode) {
     // Send typed values first (they belong to the rows, which move as a whole).
     setSaves.dropWhere(t => !setExists(t));
@@ -1368,7 +1388,7 @@ async function toggleReorder() {
 }
 // A superset moves as one block (js/supersets.js moveUnit).
 function moveExercise(exId, dir) {
-  if (!active) return;
+  if (!active || ssBusy) return;   // "+ superset" POST in flight: its result lands first
   const moved = moveUnit(active.exercises, exId, dir);
   if (!moved) return;
   active.exercises = moved;
@@ -1411,19 +1431,19 @@ async function saveOrder() {
 // (saveOrder: one PUT at a time, always the latest state, waits for save taps;
 // FINISH waits for it). "+ superset" adds an exercise already linked.
 function linkNext(exId) {
-  if (!active) return;
+  if (!active || ssBusy) return;
   if (!linkWithNext(active.exercises, exId, uid())) return;
   renderWorkout();
   saveOrder();
 }
 function unlinkAt(exId) {
-  if (!active) return;
+  if (!active || ssBusy) return;
   if (!unlinkBefore(active.exercises, exId, uid())) return;
   renderWorkout();
   saveOrder();
 }
 function splitSuperset(gid) {
-  if (!active) return;
+  if (!active || ssBusy) return;
   splitGroup(active.exercises, gid);
   renderWorkout();
   saveOrder();
@@ -1487,6 +1507,17 @@ async function supersetWith(name) {
     active.exercises = list;
     renderWorkout();
     saveOrder();
+    // Blank rows up to the superset's round count, so its rounds don't show
+    // "—" (and count as done) for this exercise.
+    const unit = supersetOf(existing);
+    const want = unit ? supersetRoundCount(unit.exercises) : 0;
+    ssBusy = true;
+    try {
+      while (existing.sets.length + (existing.roundOffset > 0 ? existing.roundOffset : 0) < want) {
+        if (!(await postSet(existing.id))) break;
+      }
+    } finally { ssBusy = false; }
+    renderWorkout();
     focusExerciseCard(existing.id);
     return;
   }
@@ -1521,12 +1552,63 @@ async function supersetWith(name) {
     const gid = (res && res.supersetId) || want;
     const unit = supersetOf(anchor);
     for (const e of unit ? unit.exercises : [anchor]) e.supersetId = gid;
-    const rows = Math.max(1, ...(unit ? unit.exercises : [anchor]).map(e => e.sets.length));
+    const rows = Math.max(1, supersetRoundCount(unit ? unit.exercises : [anchor]));
     insertAfterUnit(active.exercises, anchor.id, { id, name: (res && res.name) || name, supersetId: gid, sets: [] });
     // Same number of rounds as the exercise(s) it was linked to.
     for (let k = 0; k < rows; k++) if (!(await postSet(id))) break;
     renderWorkout();
     focusExerciseCard(id);
+  } finally { ssBusy = false; }
+}
+
+// A typed line in the live workout's ADD EXERCISE ("Dips 3x10 + Push-Up 3x10"):
+// add the exercises (linked when 2+), each with its rounds as planned rows
+// (target reps / weight as placeholders, like a started plan).
+async function addParsedToWorkout(r) {
+  if (!active || !r || ssBusy) return;
+  const dup = r.exercises.find(x => workoutExercise(x.name));
+  if (dup) { alert(`${dup.name} is already in this workout.`); return; }
+  ssBusy = true;
+  try {
+    await settleSetSaves();
+    if (orderSending) await orderSending;
+    if (!active) return;
+    closeOverlay();
+    const sid = active.id;
+    const gid = r.superset ? uid() : null;
+    let prev = null;
+    for (const x of r.exercises) {
+      const id = uid();
+      let res;
+      try {
+        res = await POST(`/sessions/${sid}/exercises?live=1`, prev ? { id, name: x.name, supersetWith: prev, supersetId: gid } : { id, name: x.name });
+      } catch (err) {
+        if (isFinishedErr(err)) { await workoutFinishedElsewhere(); return; }
+        if (err.status === 400) alert(nameErrorMsg(err));
+        else if (err.status !== 404 && err.status !== 409) alert('Could not add exercise — try again.');
+        await reloadActive();
+        return;
+      }
+      if (!active || active.id !== sid) return;
+      const g = res && res.supersetId;
+      if (prev && g) for (const e of active.exercises) if (e.supersetId === gid || e.id === prev) e.supersetId = g;
+      const item = { id, name: (res && res.name) || x.name, sets: [], ...(prev && g ? { supersetId: g } : {}) };
+      if (prev) insertAfterUnit(active.exercises, prev, item); else active.exercises.push(item);
+      for (let k = 0; k < x.sets; k++) {
+        const setId = uid();
+        try {
+          await POST(`/sessions/${sid}/exercises/${id}/sets?live=1`, { id: setId, targetReps: x.reps, targetWeight: x.weight ?? null });
+        } catch (err) {
+          if (isFinishedErr(err)) { await workoutFinishedElsewhere(); return; }
+          await reloadActive();
+          return;
+        }
+        item.sets.push({ id: setId, reps: '', weight: '', savedAt: null, targetReps: x.reps, targetWeight: x.weight ?? null });
+      }
+      prev = id;
+    }
+    renderWorkout();
+    if (prev) focusExerciseCard(prev);
   } finally { ssBusy = false; }
 }
 
@@ -1977,8 +2059,10 @@ function supersetOf(ex) {
 
 // One set row of the live workout. `carry`: weight suggested from the
 // previous round (supersets), shown as the placeholder and used by "save".
-function setRowHtml(ex, s, si, { flashSetId, next = false, carry = null } = {}) {
+function setRowHtml(ex, s, si, { flashSetId, next = false, carry = null, dashZero = false } = {}) {
   const saved = !!s.savedAt;
+  // A saved bodyweight set (weight 0) reads "—" in a superset round.
+  const wVal = saved && dashZero && !(setFieldNumber(s.weight) > 0) ? '' : s.weight;
   const flash = s.id === flashSetId ? 'set-flash' : '';
   const tgt = !saved && s.targetReps != null;
   const repsPh = tgt ? esc(s.targetReps) : '—';
@@ -1993,7 +2077,7 @@ function setRowHtml(ex, s, si, { flashSetId, next = false, carry = null } = {}) 
         onchange="updateSetField(${jsArg(ex.id)},${jsArg(s.id)},'reps',this.value)"
         oninput="updateSetField(${jsArg(ex.id)},${jsArg(s.id)},'reps',this.value)">
       <input class="set-input ${saved ? 'saved' : ''} ${wSug != null ? 'target ' + wLong : ''} ${!saved && setFieldError('weight', s.weight) ? 'invalid' : ''}" data-field="weight" type="text" inputmode="decimal" autocomplete="off" placeholder="${wPh}"
-        value="${esc(s.weight)}" ${saved ? 'readonly' : ''} aria-label="${esc(ex.name)} set ${si + 1} weight"
+        value="${esc(wVal)}" ${saved ? 'readonly' : ''} aria-label="${esc(ex.name)} set ${si + 1} weight"
         onchange="updateSetField(${jsArg(ex.id)},${jsArg(s.id)},'weight',this.value)"
         oninput="updateSetField(${jsArg(ex.id)},${jsArg(s.id)},'weight',this.value)">
       ${saved
@@ -2040,55 +2124,62 @@ function exerciseCardHtml(ex, flashSetId) {
       ${ex.sets.map((s, si) => setRowHtml(ex, s, si, { flashSetId })).join('')}
       <div class="ex-foot">
         <button class="btn-ghost" onclick="addSet(${jsArg(ex.id)})">+ add set</button>
-        <button class="btn-ghost ss" onclick="startSuperset(${jsArg(ex.id)})" aria-label="superset ${esc(ex.name)} with another exercise">+ superset</button>
+        <button class="btn-ghost ss-add" onclick="startSuperset(${jsArg(ex.id)})" aria-label="superset ${esc(ex.name)} with another exercise">+ superset</button>
       </div>
     </div>`;
 }
 
 // A superset as ONE card, logged round by round: round n = set n of each
-// exercise (Dips, Push-Up, rest, repeat). Finished rounds fold to one line
-// (tap to unfold); an exercise with fewer sets makes a half round.
+// exercise (Dips, Push-Up, rest, repeat). Only the current round (the first
+// not finished) is open; finished rounds fold to one line and later rounds to
+// a quiet "Round 3 · 10 + 10" line — a tap opens either. An exercise with
+// fewer sets makes a half round; one that replaced another mid-superset
+// starts later (roundOffset).
 function supersetCardHtml(u, flashSetId) {
   const exs = u.exercises, gid = u.group;
   const rounds = supersetRounds(exs);
   const firstOpen = rounds.findIndex(r => !roundDone(r));
   const short = (ex) => ex.name.toLowerCase();
-  // Planned: "target 3 rounds · 10 + 10 reps" / "· 8 @ 135 + 10 @ 135"
+  // Planned: "target 4 rounds · 8 @ 135 + 8" (same parts as the plan line)
   const planned = exs.map(e => e.sets.find(s => s.targetReps != null));
-  let targetHtml = '';
-  if (planned.some(Boolean)) {
-    const anyW = planned.some(p => p && p.targetWeight != null);
-    const parts = planned.map(p => !p ? '—' : `${p.targetReps}${p.targetWeight != null ? ' @ ' + p.targetWeight : ''}`);
-    targetHtml = `<div class="ex-target">target ${plural(rounds.length, 'round')} · ${esc(parts.join(' + '))}${anyW ? '' : ' reps'}</div>`;
-  }
-  const members = exs.map(ex => {
-    const st = exerciseStats(ex.name);
-    return `
+  const targetHtml = planned.some(Boolean)
+    ? `<div class="ex-target">target ${plural(rounds.length, 'round')} · ${esc(supersetParts(planned.map(p => p && { reps: p.targetReps, weight: p.targetWeight })))}</div>` : '';
+  const members = exs.map(ex => `
       <div class="ss-member">
-        <div class="nm">${esc(ex.name)}${st ? `<span class="pr">PR ${st.maxWeight}lb · avg ${st.avgWeight}lb</span>` : ''}</div>
+        <div class="nm">${esc(ex.name)}</div>
         <button class="mini-btn ex-swap" onclick="startSwap(${jsArg(ex.id)})" aria-label="swap ${esc(ex.name)} for another exercise">⇄<span class="l">&nbsp;swap</span></button>
         <button class="ex-del" onclick="removeExercise(${jsArg(ex.id)})" aria-label="remove ${esc(ex.name)}">×</button>
-      </div>`;
-  }).join('');
+      </div>`).join('');
   const cols = `grid-template-columns: 20px repeat(${exs.length}, minmax(0, 1fr)) 22px`;
+  let headersShown = false;
   const roundsHtml = rounds.map(r => {
     const key = `${gid}:${r.index}`;
     const done = roundDone(r);
-    if (done && !openRounds.has(key)) {
+    const open = r.index === firstOpen || openRounds.has(key);
+    if (done && !open) {
       const cells = r.cells.map((c, k) => {
         if (!c) return `<span class="c">—</span>`;
         const w = setFieldNumber(c.set.weight);
-        return `<span class="c"><b>${esc(c.set.reps ?? 0)}</b>${w > 0 ? ' × ' + esc(w) : ''} ${esc(short(exs[k]))}</span>`;
+        return `<span class="c"><b>${esc(c.set.reps ?? 0)}</b>${w > 0 ? `<span class="nowrap"> × ${esc(w)}</span>` : ''} ${esc(short(exs[k]))}</span>`;
       }).join('');
       return `<button class="round-done" style="${cols}" onclick="toggleRound(${jsArg(key)})" aria-label="round ${r.index + 1}, done — show its sets"><span class="n">${r.index + 1}</span>${cells}<span class="ck">✓</span></button>`;
     }
+    if (!open) {
+      // A later round: one quiet line with what's planned / typed so far.
+      const reps = r.cells.map(c => !c ? null : (setFieldNumber(c.set.reps) > 0 ? setFieldNumber(c.set.reps) : c.set.targetReps ?? null));
+      const what = reps.some(x => x != null) ? ' · ' + reps.map(x => x ?? '—').join(' + ') : '';
+      return `<button class="round-later" onclick="toggleRound(${jsArg(key)})" aria-label="open round ${r.index + 1}">Round ${r.index + 1}${esc(what)}${r.half ? ' · half' : ''}</button>`;
+    }
     const nextCell = r.index === firstOpen ? r.cells.find(c => c && !c.set.savedAt) : null;
-    const head = `<span class="t">Round ${r.index + 1}</span><span class="h">${r.half ? 'half round' : ''}${done ? (r.half ? ' · ' : '') + 'hide' : ''}</span>`;
+    const canFold = r.index !== firstOpen;
+    const head = `<span class="t">Round ${r.index + 1}</span><span class="h">${r.half ? 'half round' : ''}${canFold ? (r.half ? ' · ' : '') + 'hide' : ''}</span>`;
+    const hdr = headersShown ? '' : SET_HEADERS;
+    headersShown = true;
     return `
-      ${done ? `<button class="round-head" onclick="toggleRound(${jsArg(key)})">${head}</button>` : `<div class="round-head">${head}</div>`}
-      ${SET_HEADERS}
+      ${canFold ? `<button class="round-head" onclick="toggleRound(${jsArg(key)})">${head}</button>` : `<div class="round-head">${head}</div>`}
+      ${hdr}
       ${r.cells.map(c => !c ? '' : `<div class="rx-name">${esc(c.ex.name)}</div>` +
-        setRowHtml(c.ex, c.set, r.index, { flashSetId, next: c === nextCell, carry: carryWeight(c.ex, r.index) })).join('')}`;
+        setRowHtml(c.ex, c.set, r.index, { flashSetId, next: c === nextCell, carry: carryWeight(c.ex, c.k), dashZero: true })).join('')}`;
   }).join('');
   return `
     <div class="ex-card ss2" id="excard-${esc(exs[0].id)}" data-members="${esc(exs.map(e => e.id).join(' '))}">
@@ -3322,11 +3413,21 @@ function renderPlans() {
 }
 
 // ── Editor ──
-const draftOf = (p) => ({
-  id: p.id ?? null, kind: p.kind, name: p.name || '', plannedFor: p.plannedFor || null,
-  exercises: (p.exercises || []).map(e => ({ name: e.name, sets: String(e.sets), reps: String(e.reps), weight: e.weight == null ? '' : String(e.weight),
-    group: e.superset != null ? 'g' + e.superset : null })),   // neighbours with one group = a superset
-});
+function draftOf(p) {
+  const d = {
+    id: p.id ?? null, kind: p.kind, name: p.name || '', plannedFor: p.plannedFor || null,
+    exercises: (p.exercises || []).map(e => ({ name: e.name, sets: String(e.sets), reps: String(e.reps), weight: e.weight == null ? '' : String(e.weight),
+      group: e.superset != null ? 'g' + e.superset : null })),   // neighbours with one group = a superset
+  };
+  // A superset has one rounds count (the editor's stepper): old data with
+  // different set counts takes the larger, shown and saved as such.
+  for (const u of supersetUnits(d.exercises, 'group')) {
+    if (!u.group) continue;
+    const n = String(Math.max(...u.exercises.map(e => Number(e.sets) || 0)));
+    for (const e of u.exercises) e.sets = n;
+  }
+  return d;
+}
 function openPlanEditor(draft) {
   planDraft = draft;
   planDraftOrig = JSON.stringify(draft);
@@ -3451,7 +3552,7 @@ function renderPlanList() {
       <div class="pe-steps wrap" style="margin-top:10px">${exs.map((e, k) => `
         <div class="st">
           <span class="st-k">${esc(e.name.toLowerCase())} lb</span>
-          <input class="w-input ${setFieldError('weight', e.weight) ? 'invalid' : ''}" id="pe-weight-${idx[k]}" type="text" inputmode="decimal" autocomplete="off"
+          <input class="w-input col ${setFieldError('weight', e.weight) ? 'invalid' : ''}" id="pe-weight-${idx[k]}" type="text" inputmode="decimal" autocomplete="off"
             placeholder="optional" aria-label="${esc(e.name)} target weight in lb (optional)" value="${esc(e.weight)}" oninput="planField(${idx[k]},'weight',this.value)">
         </div>`).join('')}
       </div>
@@ -3587,6 +3688,7 @@ function flashPlanCard(idx) {
 // The parsed line typed into the picker ("Dips + Push-Up 3 × 10 + 10").
 function addParsedLine() {
   const r = overlayParsed;
+  if (overlayMode === 'workout') return addParsedToWorkout(r);
   if (!planDraft || !r) return;
   const dup = r.exercises.find(x => planDraft.exercises.some(e => sameName(e.name, x.name)));
   if (dup) { alert(`${dup.name} is already in this plan.`); return; }
@@ -3789,6 +3891,7 @@ function openOverlay(mode = 'workout') {
     : with_ ? `done back to back with <span style="color:var(--text)">${esc(with_)}</span>, then rest` : '';
   el('overlay-sub').style.display = from || with_ ? '' : 'none';
   el('ex-filter').value = '';
+  el('ex-filter').placeholder = overlayMode === 'plan' ? 'search, or type Dips 3x10 + Push-Up 3x10' : 'search or type new...';
   renderOverlay();
   el('overlay').classList.add('open');
   if (window.visualViewport) {
@@ -3836,12 +3939,15 @@ function renderOverlay() {
   const createBtn = el('create-btn-container');
   // Plan editor: a typed line like "Dips + Push-Up 3 × 10 + 10" (or "Squat
   // 5x5", "Dips 3x10 + Pushups 3x10") adds it with its targets, linked.
-  overlayParsed = overlayMode === 'plan' && /\d/.test(filter) ? parsePlanLine(filter, exercises) : null;
+  // The live workout too: "add superset …" adds them linked, with their rounds.
+  overlayParsed = (overlayMode === 'plan' || overlayMode === 'workout') && /\d/.test(filter) ? parsePlanLine(filter, exercises) : null;
+  // Text that looks like a plan line is never offered as a new library name.
+  const lineLike = /\d\s*[x×*]\s*\d/i.test(filter) || filter.includes('+');
   if (overlayParsed) {
     const ex = overlayParsed.exercises;
     const label = overlayParsed.superset ? `${supersetTitle(ex)} · ${fmtSupersetTarget(ex)}` : `${ex[0].name} · ${fmtTarget(ex[0])}`;
     createBtn.innerHTML = `<button class="ex-create-btn" onclick="addParsedLine()">＋ add ${overlayParsed.superset ? 'superset ' : ''}${esc(label)}</button>`;
-  } else if (filter && !exercises.some(e => e.toLowerCase() === filter.toLowerCase())) {
+  } else if (filter && !lineLike && !exercises.some(e => e.toLowerCase() === filter.toLowerCase())) {
     createBtn.innerHTML = `<button class="ex-create-btn" data-name="${esc(filter)}">＋ create "${esc(filter)}"</button>`;
   } else {
     createBtn.innerHTML = '';

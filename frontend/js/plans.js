@@ -113,15 +113,20 @@ export function relativeDay(iso, today = localISODate()) {
 }
 
 // ─── Supersets in plans ──────────────────────────────────────────────────────
-// A plan's superset as one line: "3 × 10 + 10" (rounds × reps of each), plus
-// " @ 135 + 135 lb" when a weight is set ("BW" for one without). Uneven
-// rounds: each exercise's own target, joined: "3 × 10 + 2 × 12".
+// Each exercise's part of a superset target: "8 @ 135", or "10" without a
+// weight. The live card ("target 4 rounds · 8 @ 135 + 8") and the plan line
+// ("4 × 8 @ 135 + 8") both use it.
+export function supersetParts(items) {
+  return items.map(e => !e ? '—'
+    : `${e.reps}${e.weight != null && e.weight !== '' ? ` @ ${Number(e.weight)}` : ''}`).join(' + ');
+}
+// A plan's superset as one line: "4 × 8 @ 135 + 8" (rounds × each part).
+// Rounds differ (old data only; the editor keeps one rounds count): each
+// exercise's own target, joined.
 export function fmtSupersetTarget(exs) {
   const sets = exs.map(e => String(e.sets));
   if (!sets.every(x => x === sets[0])) return exs.map(fmtTarget).join(' + ');
-  const hasW = exs.some(e => e.weight != null && e.weight !== '');
-  const w = hasW ? ` @ ${exs.map(e => (e.weight != null && e.weight !== '' ? Number(e.weight) : 'BW')).join(' + ')} lb` : '';
-  return `${sets[0]} × ${exs.map(e => e.reps).join(' + ')}${w}`;
+  return `${sets[0]} × ${supersetParts(exs)}`;
 }
 
 // Plan lines for a card: [{ name, target, superset: bool }] — one per
@@ -165,7 +170,11 @@ export function parsePlanLine(text, library = []) {
     for (const e of items) {
       if (!e.name || e.name.length > 60 || !okSets(e.sets) || !okReps(e.reps) || e.weight === undefined) return null;
     }
-    const exercises = items.map(e => ({ ...e, name: matchExerciseName(e.name, library) }));
+    // A superset has ONE rounds count: different set counts ("Dips 3x10 +
+    // Pushups 4x12") take the larger, so the editor, the stored sets and the
+    // plan line all agree.
+    const rounds = Math.max(...items.map(e => e.sets));
+    const exercises = items.map(e => ({ ...e, sets: rounds, name: matchExerciseName(e.name, library) }));
     const keys = exercises.map(e => e.name.toLowerCase());
     if (new Set(keys).size !== keys.length) return null;
     return { exercises, superset: exercises.length > 1 };

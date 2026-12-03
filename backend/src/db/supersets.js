@@ -47,23 +47,27 @@ async function normalizeSupersets(db, sessionId) {
   );
   const fixes = supersetFixes(r.rows);
   for (const [id, gid] of fixes) {
-    await db.query('UPDATE session_exercises SET superset_id = $1 WHERE id = $2 AND session_id = $3', [gid, id, sessionId]);
+    // Not in a superset any more: a round offset means nothing.
+    await db.query(
+      `UPDATE session_exercises SET superset_id = $1, round_offset = CASE WHEN $1::text IS NULL THEN NULL ELSE round_offset END
+        WHERE id = $2 AND session_id = $3`,
+      [gid, id, sessionId]);
   }
   return fixes.size;
 }
 
-// After an exercise was removed: a superset left with one exercise goes back
-// to a normal exercise. One statement (atomic on its own). Removing from a
-// contiguous group keeps it contiguous, so this is all that can break.
-async function clearLoneSupersets(db, sessionId) {
+// Positions 0..n-1 in the current order (old data can hold ties, e.g. two
+// exercises at position 0). Call before inserting "right after" something.
+async function renumberPositions(db, sessionId) {
   await db.query(
-    `UPDATE session_exercises se SET superset_id = NULL
-      WHERE se.session_id = $1 AND se.superset_id IS NOT NULL
-        AND NOT EXISTS (SELECT 1 FROM session_exercises o
-                         WHERE o.session_id = $1 AND o.superset_id = se.superset_id AND o.id <> se.id)`,
+    `UPDATE session_exercises se SET position = o.rn - 1
+       FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY position ASC, created_at ASC, id ASC) AS rn
+               FROM session_exercises WHERE session_id = $1) o
+      WHERE se.id = o.id AND se.position IS DISTINCT FROM o.rn - 1`,
     [sessionId]
   );
 }
+
 
 // Validate PUT /order's `supersets` ({ exId: groupId } for linked exercises;
 // an exercise not in it is not linked) against the new order `ids`.
@@ -98,4 +102,4 @@ function parseSupersetMap(raw, ids) {
   return { map };
 }
 
-module.exports = { supersetFixes, normalizeSupersets, clearLoneSupersets, parseSupersetMap, newGroupId, GROUP_ID_RE };
+module.exports = { supersetFixes, normalizeSupersets, renumberPositions, parseSupersetMap, newGroupId, GROUP_ID_RE };

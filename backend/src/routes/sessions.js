@@ -6,7 +6,7 @@ const { toWeight } = require('../db/hydrate');
 const { parseSetFields } = require('../validation/setFields');
 const { EDIT_WINDOW_DAYS, EDIT_CLOSED_MSG, editableUntil } = require('../db/editWindow');
 const { planOwnerName } = require('../db/plans');
-const { normalizeSupersets, clearLoneSupersets, parseSupersetMap, newGroupId, GROUP_ID_RE } = require('../db/supersets');
+const { normalizeSupersets, renumberPositions, parseSupersetMap, newGroupId, GROUP_ID_RE } = require('../db/supersets');
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -127,6 +127,8 @@ async function hydrateSession(sess) {
       // Exercises sharing a supersetId are one superset (db/supersets.js);
       // only present when linked.
       ...(ex.superset_id ? { supersetId: ex.superset_id } : {}),
+      // Set 1 of this exercise is round (roundOffset + 1) of its superset.
+      ...(ex.superset_id && ex.round_offset > 0 ? { roundOffset: ex.round_offset } : {}),
       sets: setRes.rows.map(s => ({
         id: s.id,
         reps: s.reps,
@@ -161,6 +163,32 @@ async function fetchSession(sessionId, userId) {
   );
   if (!sessRes.rows.length) return null;
   return hydrateSession(sessRes.rows[0]);
+}
+
+// Swap 'split' inside a superset (see the swap route): `from` (now only its
+// saved sets) leaves the group and goes right above it; the replacement
+// `newId` (inserted right after `from`) joins the group at from's place,
+// starting `savedCount` rounds later than from did. Positions become 0..n-1.
+async function swapOutOfSuperset(client, sessionId, from, newId, savedCount) {
+  const r = await client.query(
+    'SELECT id, superset_id FROM session_exercises WHERE session_id = $1 ORDER BY position ASC, created_at ASC, id ASC',
+    [sessionId]
+  );
+  const order = r.rows.map(x => x.id).filter(id => id !== from.id);
+  const first = r.rows.findIndex(x => x.superset_id === from.superset_id);
+  const firstId = r.rows[first].id === from.id ? newId : r.rows[first].id;
+  order.splice(order.indexOf(firstId), 0, from.id);
+  await client.query(
+    `UPDATE session_exercises se SET position = o.pos - 1
+       FROM unnest($2::text[]) WITH ORDINALITY AS o(id, pos)
+      WHERE se.id = o.id AND se.session_id = $1`,
+    [sessionId, order]
+  );
+  await client.query('UPDATE session_exercises SET superset_id = NULL, round_offset = NULL WHERE id = $1', [from.id]);
+  await client.query(
+    'UPDATE session_exercises SET superset_id = $1, round_offset = $2 WHERE id = $3',
+    [from.superset_id, (from.round_offset || 0) + savedCount, newId]
+  );
 }
 
 // ── Routes ───────────────────────────────────────────────────────────────────
@@ -476,6 +504,9 @@ router.post('/:id/exercises', async (req, res) => {
     }
     let supersetId = null;
     if (anchorId) {
+      // "Right after the anchor's group" needs distinct positions (old data
+      // can hold ties).
+      await renumberPositions(client, req.params.id);
       const anc = await client.query(
         'SELECT id, superset_id, position FROM session_exercises WHERE id = $1 AND session_id = $2',
         [anchorId, req.params.id]
@@ -501,6 +532,8 @@ router.post('/:id/exercises', async (req, res) => {
         [id, req.params.id, name, end + 1, supersetId]
       );
       await normalizeSupersets(client, req.params.id);
+      // What is stored now (normalizing may have changed it), never a stale id.
+      supersetId = (await client.query('SELECT superset_id FROM session_exercises WHERE id = $1', [id])).rows[0].superset_id;
     } else {
       // Session row is locked, so MAX is stable for this insert.
       await client.query(
@@ -584,7 +617,8 @@ router.put('/:id/exercises/order', async (req, res) => {
     );
     if (groups) {
       await client.query(
-        `UPDATE session_exercises se SET superset_id = g.gid
+        `UPDATE session_exercises se SET superset_id = g.gid,
+                round_offset = CASE WHEN g.gid IS NULL OR g.gid IS DISTINCT FROM se.superset_id THEN NULL ELSE se.round_offset END
            FROM unnest($2::text[], $3::text[]) AS g(id, gid)
           WHERE se.id = g.id AND se.session_id = $1`,
         [req.params.id, [...groups.keys()], [...groups.values()]]
@@ -642,7 +676,7 @@ router.post('/:id/exercises/:exId/swap', async (req, res) => {
     // client must hear "finished", not "gone".
     if (sess.rows[0].finished_at) return fail(409, ALREADY_FINISHED);
     const src = await client.query(
-      'SELECT id, name, position, superset_id FROM session_exercises WHERE id = $1 AND session_id = $2 FOR UPDATE',
+      'SELECT id, name, position, superset_id, round_offset FROM session_exercises WHERE id = $1 AND session_id = $2 FOR UPDATE',
       [req.params.exId, req.params.id]
     );
     if (!src.rows.length) return fail(404, { error: 'Not found' });
@@ -689,13 +723,16 @@ router.post('/:id/exercises/:exId/swap', async (req, res) => {
         'UPDATE session_exercises SET position = position + 1 WHERE session_id = $1 AND position > $2',
         [req.params.id, from.position]
       );
-      // Swapping inside a superset: the replacement stays in it (right after
-      // the old exercise, so the group stays contiguous).
       await client.query(
-        'INSERT INTO session_exercises (id, session_id, name, position, superset_id) VALUES ($1, $2, $3, $4, $5)',
-        [exerciseId, req.params.id, name, from.position + 1, from.superset_id]
+        'INSERT INTO session_exercises (id, session_id, name, position) VALUES ($1, $2, $3, $4)',
+        [exerciseId, req.params.id, name, from.position + 1]
       );
       await moveUnsaved(exerciseId);
+      // Mid-superset (some rounds done): the old exercise keeps its saved
+      // sets and LEAVES the superset, as a normal card right above it; the
+      // replacement takes its place in the group and continues at the next
+      // unfinished round (round_offset), lined up with its partners.
+      if (from.superset_id) await swapOutOfSuperset(client, req.params.id, from, exerciseId, savedCount);
     }
     // merged away: its superset may be down to one exercise.
     await normalizeSupersets(client, req.params.id);
@@ -719,13 +756,27 @@ router.delete('/:id/exercises/:exId', async (req, res) => {
     if (await liveWriteToFinished(req, res)) return;
     const st = await editGate(res, req.params.id, req.params.exId, req.userId);
     if (!st) return;
+    // One statement (one transaction): the delete, and — removing one of a
+    // superset of two — the other goes back to a normal exercise. The
+    // sub-select sees the rows as they were before the delete, so it leaves
+    // the deleted one out by id.
     const gone = await pool.query(
-      `DELETE FROM session_exercises WHERE id = $1 AND session_id = $2 AND ${LIVE_SQL(3, 2)}`,
+      `WITH gone AS (
+         DELETE FROM session_exercises WHERE id = $1 AND session_id = $2 AND ${LIVE_SQL(3, 2)}
+         RETURNING id, superset_id
+       ), lone AS (
+         UPDATE session_exercises se SET superset_id = NULL, round_offset = NULL
+           FROM gone
+          WHERE gone.superset_id IS NOT NULL AND se.session_id = $2
+            AND se.superset_id = gone.superset_id AND se.id <> gone.id
+            AND (SELECT count(*) FROM session_exercises o
+                  WHERE o.session_id = $2 AND o.superset_id = gone.superset_id AND o.id <> gone.id) = 1
+          RETURNING se.id
+       )
+       SELECT id FROM gone`,
       [req.params.exId, req.params.id, isLive(req)]
     );
     if (!gone.rowCount && await liveZeroRows(req, res)) return;
-    // Removing one exercise of a superset of two leaves the other a normal one.
-    if (gone.rowCount) await clearLoneSupersets(pool, req.params.id);
     await markEdited(req.params.id, st);
     res.json({ ok: true });
   } catch (err) {
@@ -739,19 +790,29 @@ router.delete('/:id/exercises/:exId', async (req, res) => {
 // `position` is (highest in the exercise) + 1, assigned here for the same reason
 // as exercises; a client-sent `position` is ignored. Two truly concurrent adds
 // could tie, which the created_at/id tiebreak in the read query orders stably.
+// Optional targetReps (1–100) / targetWeight (0–9999.99): a planned row, as
+// starting a plan makes (placeholders; "save" fills blanks from them). Used
+// when a typed line ("Dips 3x10 + Push-Up 3x10") is added to a live workout.
 router.post('/:id/exercises/:exId/sets', async (req, res) => {
   const { id } = req.body;
   if (!id) return res.status(400).json({ error: 'id required' });
+  const tReps = req.body.targetReps ?? null, tWeight = req.body.targetWeight ?? null;
+  if (tReps !== null && !(Number.isInteger(tReps) && tReps >= 1 && tReps <= 100)) {
+    return res.status(400).json({ error: 'targetReps must be a whole number from 1 to 100' });
+  }
+  if (tWeight !== null && (tReps === null || typeof tWeight !== 'number' || !(tWeight >= 0 && tWeight <= 9999.99))) {
+    return res.status(400).json({ error: 'targetWeight must be 0–9999.99, with targetReps' });
+  }
   try {
     if (await liveWriteToFinished(req, res)) return;
     const st = await editGate(res, req.params.id, req.params.exId, req.userId);
     if (!st) return;
     const ins = await pool.query(
-      `INSERT INTO sets (id, session_exercise_id, position)
-       SELECT $1, $2, COALESCE(MAX(position) + 1, 0)
+      `INSERT INTO sets (id, session_exercise_id, position, target_reps, target_weight)
+       SELECT $1, $2, COALESCE(MAX(position) + 1, 0), $5::integer, $6::numeric
          FROM sets WHERE session_exercise_id = $2
        HAVING ${LIVE_SQL(3, 4)}`,
-      [id, req.params.exId, isLive(req), req.params.id]
+      [id, req.params.exId, isLive(req), req.params.id, tReps, tReps === null ? null : tWeight]
     );
     if (!ins.rowCount) {
       if (await liveZeroRows(req, res)) return;

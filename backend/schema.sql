@@ -60,6 +60,8 @@ CREATE TABLE IF NOT EXISTS session_exercises (
 -- Supersets: exercises of one workout with the same superset_id are done back
 -- to back (one group, contiguous by position). NULL = a normal exercise.
 ALTER TABLE session_exercises ADD COLUMN IF NOT EXISTS superset_id TEXT;
+-- Rounds a superset member starts late by (a swap mid-superset); NULL = 0.
+ALTER TABLE session_exercises ADD COLUMN IF NOT EXISTS round_offset INTEGER;
 
 CREATE TABLE IF NOT EXISTS sets (
   id TEXT PRIMARY KEY,           -- client-generated uid

@@ -111,12 +111,21 @@ export function supersetMap(list) {
 }
 
 // Rounds of a superset: round n holds set n of each exercise (null where an
-// exercise has fewer sets: a half round).
+// exercise has fewer sets: a half round). An exercise with `roundOffset` k
+// (it replaced one mid-superset by a swap) starts at round k + 1.
+const offsetOf = (e) => (e && e.roundOffset > 0 ? e.roundOffset : 0);
+export function supersetRoundCount(exs) {
+  return Math.max(0, ...exs.map(e => offsetOf(e) + (e.sets || []).length));
+}
 export function supersetRounds(exs) {
-  const n = Math.max(0, ...exs.map(e => (e.sets || []).length));
+  const n = supersetRoundCount(exs);
   const rounds = [];
   for (let i = 0; i < n; i++) {
-    const cells = exs.map(e => (e.sets || [])[i] ? { ex: e, set: e.sets[i] } : null);
+    const cells = exs.map(e => {
+      const k = i - offsetOf(e);
+      const set = k >= 0 ? (e.sets || [])[k] : null;
+      return set ? { ex: e, set, k } : null;
+    });
     rounds.push({ index: i, cells, half: cells.some(c => !c) });
   }
   return rounds;
@@ -131,6 +140,25 @@ export function carryWeight(ex, i) {
   const prev = i > 0 ? (ex.sets || [])[i - 1] : null;
   const w = prev ? setFieldNumber(prev.weight) : null;
   return w > 0 ? w : null;
+}
+
+// FINISH: superset rows with reps typed and the weight left blank get the
+// weight their placeholder showed (the previous round's), as "save" would
+// store. All computed from the state BEFORE any is written, so a fill never
+// feeds the next round's (that placeholder was blank). -> [{ exId, setId, weight }]
+export function carryFills(list) {
+  const out = [];
+  for (const u of supersetUnits(list)) {
+    if (!u.group) continue;
+    for (const ex of u.exercises) {
+      (ex.sets || []).forEach((s, k) => {
+        if (s.savedAt || !(setFieldNumber(s.reps) > 0) || setFieldNumber(s.weight) !== null) return;
+        const w = carryWeight(ex, k);
+        if (w > 0) out.push({ exId: ex.id, setId: s.id, weight: w });
+      });
+    }
+  }
+  return out;
 }
 
 // One history/share cell: "8 × 135", or "10" for bodyweight / no weight.

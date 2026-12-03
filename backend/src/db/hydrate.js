@@ -46,6 +46,7 @@ async function hydrateSessions(rows) {
       id: ex.id,
       name: ex.name,
       ...(ex.superset_id ? { supersetId: ex.superset_id } : {}),   // only when linked
+      ...(ex.superset_id && ex.round_offset > 0 ? { roundOffset: ex.round_offset } : {}),
       sets: setsByEx.get(ex.id) || [],
     });
   }

@@ -156,7 +156,7 @@ describe('supersets (integration, real test DB)', { skip }, () => {
     assert.deepStrictEqual(layout(await active('ann')).slice(0, 2), [['Dips', '_g5'], ['Push-Up', '_g5']]);
   });
 
-  test('swap inside a superset: renamed and split stay in it, merged-away unlinks', async () => {
+  test('swap inside a superset: split → old leaves (above), replacement continues at the next round; renamed stays; merged-away unlinks', async () => {
     const s = await active('ann');
     const dips = s.exercises.find(e => e.name === 'Dips');
     // one saved set on Dips, one unsaved → split
@@ -164,7 +164,14 @@ describe('supersets (integration, real test DB)', { skip }, () => {
     await patch('ann', `/api/sessions/${sid}/exercises/${dips.id}/sets/${ID('dsa')}?live=1`, { reps: 10, weight: 0, savedAt: now() });
     let r = await post('ann', `/api/sessions/${sid}/exercises/${dips.id}/swap`, { name: 'Bench Dips' });
     assert.strictEqual(r.body.mode, 'split');
-    assert.deepStrictEqual(layout(r.body.session).slice(0, 3), [['Dips', '_g5'], ['Bench Dips', '_g5'], ['Push-Up', '_g5']]);
+    // Dips (its 1 saved set) is a normal card right above; Bench Dips is in the
+    // group from round 2 on, still a group of 2 (no dead third member).
+    assert.deepStrictEqual(layout(r.body.session).slice(0, 3), [['Dips', null], ['Bench Dips', '_g5'], ['Push-Up', '_g5']]);
+    const bd = r.body.session.exercises[1];
+    assert.strictEqual(bd.roundOffset, 1);
+    assert.strictEqual(r.body.session.exercises[0].roundOffset, undefined);
+    assert.deepStrictEqual(r.body.session.exercises[0].sets.map(x => !!x.savedAt), [true]);
+    assert.strictEqual(bd.sets.length, 1);
     // renamed (no saved sets): same id, same group
     r = await post('ann', `/api/sessions/${sid}/exercises/${ex['Push-Up']}/swap`, { name: 'Diamond Push-Up' });
     assert.strictEqual(r.body.mode, 'renamed');
@@ -182,9 +189,10 @@ describe('supersets (integration, real test DB)', { skip }, () => {
     assert.deepStrictEqual(layout(r.body.session).find(x => x[0] === 'Squat'), ['Squat', null]);
   });
 
-  test('finish prunes an emptied exercise out of a group of 3; history/feed keep supersetId', async () => {
-    // Bench Dips has an unsaved empty row → pruned at finish (and Diamond Push-Up has none).
+  test('finish keeps the superset (and the replacement\'s round offset); history/feed carry them', async () => {
     const before = await active('ann');
+    const bd = before.exercises.find(e => e.name === 'Bench Dips');
+    await patch('ann', `/api/sessions/${sid}/exercises/${bd.id}/sets/${bd.sets[0].id}?live=1`, { reps: 12, savedAt: now() });
     const dp = before.exercises.find(e => e.name === 'Diamond Push-Up');
     await post('ann', `/api/sessions/${sid}/exercises/${dp.id}/sets?live=1`, { id: ID('dp1') });
     await patch('ann', `/api/sessions/${sid}/exercises/${dp.id}/sets/${ID('dp1')}?live=1`, { reps: 12, savedAt: now() });
@@ -192,11 +200,13 @@ describe('supersets (integration, real test DB)', { skip }, () => {
     assert.strictEqual(r.status, 200, JSON.stringify(r.body));
     const done = (await get('ann', `/api/sessions/${sid}`)).body;
     // Squat never had a set row: kept as it is (only exercises emptied BY the prune go).
-    assert.deepStrictEqual(layout(done), [['Dips', '_g5'], ['Diamond Push-Up', '_g5'], ['Squat', null]]);
+    assert.deepStrictEqual(layout(done), [['Dips', null], ['Bench Dips', '_g5'], ['Diamond Push-Up', '_g5'], ['Squat', null]]);
+    assert.strictEqual(done.exercises[1].roundOffset, 1);
     const feed = await get('ben', '/api/feed');
     const item = feed.body.items.find(s => s.id === sid);
     assert.ok(item, 'in the friend feed');
     assert.deepStrictEqual(layout(item), layout(done));
+    assert.strictEqual(item.exercises[1].roundOffset, 1);
     const fh = await get('ben', `/api/friends/${names.ann}/sessions/${sid}`);
     assert.deepStrictEqual(layout(fh.body), layout(done));
   });
@@ -207,14 +217,44 @@ describe('supersets (integration, real test DB)', { skip }, () => {
     assert.deepStrictEqual([r.status, r.body.code], [409, 'already_finished']);
     const a = await post('ann', `/api/sessions/${sid}/exercises?live=1`, { id: ID('late'), name: 'Curl', supersetWith: ids[0] });
     assert.deepStrictEqual([a.status, a.body.code], [409, 'already_finished']);
-    assert.deepStrictEqual(layout((await get('ann', `/api/sessions/${sid}`)).body).map(x => x[1]), ['_g5', '_g5', null]);
+    assert.deepStrictEqual(layout((await get('ann', `/api/sessions/${sid}`)).body).map(x => x[1]), [null, '_g5', '_g5', null]);
   });
 
   test('edit window: removing one of a finished pair unlinks the other', async () => {
     const s = (await get('ann', `/api/sessions/${sid}`)).body;
-    const r = await del('ann', `/api/sessions/${sid}/exercises/${s.exercises[1].id}`);
+    const r = await del('ann', `/api/sessions/${sid}/exercises/${s.exercises[2].id}`);
     assert.strictEqual(r.status, 200);
-    assert.deepStrictEqual(layout((await get('ann', `/api/sessions/${sid}`)).body), [['Dips', null], ['Squat', null]]);
+    assert.deepStrictEqual(layout((await get('ann', `/api/sessions/${sid}`)).body), [['Dips', null], ['Bench Dips', null], ['Squat', null]]);
+    assert.strictEqual((await get('ann', `/api/sessions/${sid}`)).body.exercises[1].roundOffset, undefined, 'offset cleared with the group');
+  });
+
+  test('"+ superset" on old data with tied positions: renumbered first, stored group id returned', async () => {
+    const s2 = ID('s2');
+    await pool.query('INSERT INTO sessions (id, started_at, user_id) VALUES ($1, NOW(), $2)', [s2, U.ben.id]);
+    for (const [i, n] of [['t1', 'Squat'], ['t2', 'Lunge'], ['t3', 'Row']]) {
+      await pool.query('INSERT INTO session_exercises (id, session_id, name, position) VALUES ($1, $2, $3, 0)', [ID(i), s2, n]);
+    }
+    const order = (await pool.query('SELECT id FROM session_exercises WHERE session_id = $1 ORDER BY position, created_at, id', [s2])).rows.map(r => r.id);
+    const r = await post('ben', `/api/sessions/${s2}/exercises?live=1`, { id: ID('t4'), name: 'Curl', supersetWith: order[0], supersetId: '_mine' });
+    assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+    const rows = (await pool.query('SELECT id, position, superset_id FROM session_exercises WHERE session_id = $1 ORDER BY position', [s2])).rows;
+    assert.deepStrictEqual(rows.map(x => x.position), [0, 1, 2, 3], 'distinct positions');
+    assert.deepStrictEqual(rows.map(x => x.id), [order[0], ID('t4'), order[1], order[2]], 'right after the anchor');
+    assert.strictEqual(r.body.supersetId, rows[1].superset_id);
+    assert.strictEqual(rows[0].superset_id, rows[1].superset_id);
+    await pool.query('DELETE FROM sessions WHERE id = $1', [s2]);
+  });
+
+  test('set rows can carry a target (a typed line added live); bad targets → 400', async () => {
+    const s3 = ID('s3');
+    assert.strictEqual((await post('ben', '/api/sessions', { id: s3, startedAt: now() })).status, 200);
+    await post('ben', `/api/sessions/${s3}/exercises?live=1`, { id: ID('u1'), name: 'Dips' });
+    assert.strictEqual((await post('ben', `/api/sessions/${s3}/exercises/${ID('u1')}/sets?live=1`, { id: ID('u1a'), targetReps: 10, targetWeight: 25 })).status, 200);
+    assert.strictEqual((await post('ben', `/api/sessions/${s3}/exercises/${ID('u1')}/sets?live=1`, { id: ID('u1b'), targetReps: 0 })).status, 400);
+    assert.strictEqual((await post('ben', `/api/sessions/${s3}/exercises/${ID('u1')}/sets?live=1`, { id: ID('u1c'), targetWeight: 5 })).status, 400);
+    const st = (await active('ben')).exercises[0].sets;
+    assert.deepStrictEqual(st.map(x => [x.targetReps, x.targetWeight]), [[10, 25]]);
+    await del('ben', `/api/sessions/${s3}?discard=1`);
   });
 
   let planId;

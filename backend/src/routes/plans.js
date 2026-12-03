@@ -32,9 +32,9 @@ async function insertExercises(client, id, exercises) {
   for (let i = 0; i < exercises.length; i++) {
     const e = exercises[i];
     await client.query(
-      `INSERT INTO plan_exercises (plan_id, position, name, target_sets, target_reps, target_weight)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
-      [id, i, e.name, e.sets, e.reps, e.weight]
+      `INSERT INTO plan_exercises (plan_id, position, name, target_sets, target_reps, target_weight, superset_group)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [id, i, e.name, e.sets, e.reps, e.weight, e.superset ?? null]
     );
   }
 }
@@ -86,7 +86,8 @@ router.get('/:id', async (req, res) => {
   }
 });
 
-// POST /api/plans — body { kind: 'plan'|'routine', name?, plannedFor?, exercises: [{ name, sets, reps, weight? }] }
+// POST /api/plans — body { kind: 'plan'|'routine', name?, plannedFor?, exercises: [{ name, sets, reps, weight?, superset? }] }
+// (superset: see validation/plan.js — neighbours with the same value are linked)
 // "Save as routine" is just a POST with kind 'routine' and the plan's exercises.
 router.post('/', async (req, res) => {
   const { plan, error } = parsePlan(req.body);
@@ -200,7 +201,7 @@ router.post('/:id/start', async (req, res) => {
       if (act.rows.length) return { status: 409, activeId: act.rows[0].id };
 
       const ex = await client.query(
-        'SELECT name, target_sets, target_reps, target_weight FROM plan_exercises WHERE plan_id = $1 ORDER BY position ASC, id ASC',
+        'SELECT name, target_sets, target_reps, target_weight, superset_group FROM plan_exercises WHERE plan_id = $1 ORDER BY position ASC, id ASC',
         [id]
       );
       const sessionId = newId();
@@ -208,12 +209,19 @@ router.post('/:id/start', async (req, res) => {
         'INSERT INTO sessions (id, started_at, user_id, plan_owner_id) VALUES ($1, NOW(), $2, $3)',
         [sessionId, req.userId, own ? null : p.rows[0].user_id]
       );
+      // The plan's supersets start linked: one new group id per plan group.
+      const groupIds = new Map();
       for (let i = 0; i < ex.rows.length; i++) {
         const e = ex.rows[i];
         const exId = newId();
+        let gid = null;
+        if (e.superset_group != null) {
+          if (!groupIds.has(e.superset_group)) groupIds.set(e.superset_group, newId());
+          gid = groupIds.get(e.superset_group);
+        }
         await client.query(
-          'INSERT INTO session_exercises (id, session_id, name, position) VALUES ($1, $2, $3, $4)',
-          [exId, sessionId, e.name, i]
+          'INSERT INTO session_exercises (id, session_id, name, position, superset_id) VALUES ($1, $2, $3, $4, $5)',
+          [exId, sessionId, e.name, i, gid]
         );
         for (let k = 0; k < e.target_sets; k++) {
           await client.query(

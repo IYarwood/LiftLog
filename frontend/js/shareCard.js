@@ -88,8 +88,11 @@ export function fmtDuration(startIso, endIso) {
 
 // Everything the card and the caption need. Sets with neither reps nor weight
 // are left out (an empty "+ add set" row), and so are exercises left empty.
+// Supersets: neighbours sharing a supersetId (2+ of them still on the card)
+// get `group` (1, 2, ...); the card draws them as one block with a rail.
 export function buildShareModel(session, history, username, now = new Date()) {
   const exercises = [];
+  const gids = [];
   for (const ex of session.exercises || []) {
     const sets = (ex.sets || [])
       .map(s => ({ weight: num(s.weight), reps: num(s.reps) }))
@@ -97,6 +100,14 @@ export function buildShareModel(session, history, username, now = new Date()) {
     if (!sets.length) continue;
     const pr = prSetIndex(sets, priorMaxWeight(ex.name, session, history));
     exercises.push({ name: String(ex.name).trim(), sets, best: bestSetIndex(sets), pr });
+    gids.push(ex.supersetId || null);
+  }
+  let group = 0;
+  for (let i = 0; i < exercises.length;) {
+    let j = i;
+    if (gids[i]) while (j + 1 < exercises.length && gids[j + 1] === gids[i]) j++;
+    if (j > i) { group++; for (let k = i; k <= j; k++) exercises[k].group = group; }
+    i = j + 1;
   }
   const setCount = exercises.reduce((a, e) => a + e.sets.length, 0);
   const volume = exercises.reduce((a, e) => a + e.sets.reduce((b, s) => b + s.weight * s.reps, 0), 0);
@@ -149,6 +160,7 @@ export const W = 1080, SETS_PER_LINE = 5;
 export const COLORS = {
   bg: '#080b0f', border: '#1e2530', accent: '#4af0b0', warn: '#f0a030',
   text: '#c8d8e8', text2: '#8299ac', ink: '#e8f0f7',
+  link: '#9db4ff', dim: '#5f7388', dash: '#1a2130',   // superset rail / round numbers / divider
 };
 const DISP = "'Barlow Condensed'", MONO = "'JetBrains Mono'";
 export const FONTS = {
@@ -174,6 +186,11 @@ const NAME_W = CONTENT_W - SETS_W - GAP; // 348
 const NAME_LH = 54;                      // line height for exercise names
 const SET_LINE_H = 104;                  // weight + reps, one line of sets
 const ROW_PAD = 19;                      // space above/below a row's content
+// Superset block: a header line ("superset · 4 rounds" + round numbers over
+// the set columns), then its exercises indented past a rail, split by dashes.
+const RAIL = 30;                         // indent of a superset's rows (8px rail + gap)
+const GROUP_ROW_PAD = 10;
+const GHEAD_H = 56;
 
 // fontSize from a CSS font shorthand ("600 57px 'X'") -> 57
 const sizeOf = (font) => Number(/([\d.]+)px/.exec(font)[1]);
@@ -248,17 +265,20 @@ export function layoutCard(model, measure) {
   y += 42;
   const rowsTop = y;
   const rows = model.exercises.map(ex => {
-    const lines = wrapText(ex.name, FONTS.name, NAME_W, measure);
+    const grouped = ex.group != null;
+    const nameW = grouped ? NAME_W - RAIL : NAME_W;
+    const lines = wrapText(ex.name, FONTS.name, nameW, measure);
     // PR badge goes after the name, or on its own line if it doesn't fit.
     let badgeOnOwnLine = false;
     if (ex.pr >= 0) {
       const last = lines[lines.length - 1];
-      badgeOnOwnLine = measure(last, FONTS.name) + 18 + badgeWidth(measure) > NAME_W;
+      badgeOnOwnLine = measure(last, FONTS.name) + 18 + badgeWidth(measure) > nameW;
     }
     const nameH = (lines.length + (badgeOnOwnLine ? 1 : 0)) * NAME_LH;
     const setLines = Math.ceil(ex.sets.length / SETS_PER_LINE);
     const setsH = setLines * SET_LINE_H;
-    return { ex, lines, badgeOnOwnLine, nameH, setsH, natural: Math.max(nameH, setsH) + 2 * ROW_PAD };
+    return { ex, lines, badgeOnOwnLine, nameH, setsH,
+      natural: Math.max(nameH, setsH) + 2 * (grouped ? GROUP_ROW_PAD : ROW_PAD) };
   });
   // Each row is as tall as its content; the card is as tall as its rows.
   rows.forEach(r => { r.h = r.natural; });
@@ -266,15 +286,16 @@ export function layoutCard(model, measure) {
   const weightFont = model.exercises.flatMap(ex => ex.sets.map(st => fmtWeight(st.weight)))
     .reduce((f, t) => fitFont(t, f, COL_W - 26, measure), FONTS.weight);
 
+  const colX = (col) => W - PAD_X - SETS_W + col * COL_W + COL_W / 2;
   items.push({ kind: 'line', x1: PAD_X, x2: W - PAD_X, y: rowsTop, color: COLORS.border });
-  for (const r of rows) {
+  const drawRow = (r, nameX) => {
     const top = y, mid = y + r.h / 2;
     // name block, vertically centred
     let ny = mid - r.nameH / 2;
     r.lines.forEach((ln, i) => {
-      text(ln, PAD_X, ny + NAME_LH * 0.78, FONTS.name, COLORS.ink);
+      text(ln, nameX, ny + NAME_LH * 0.78, FONTS.name, COLORS.ink);
       if (i === r.lines.length - 1 && r.ex.pr >= 0) {
-        const bx = r.badgeOnOwnLine ? PAD_X : PAD_X + measure(ln, FONTS.name) + 18;
+        const bx = r.badgeOnOwnLine ? nameX : nameX + measure(ln, FONTS.name) + 18;
         const by = r.badgeOnOwnLine ? ny + NAME_LH : ny;
         badge(items, text, bx, by + (NAME_LH - 42) / 2, measure);
       }
@@ -284,7 +305,7 @@ export function layoutCard(model, measure) {
     let sy = mid - r.setsH / 2;
     r.ex.sets.forEach((s, i) => {
       const col = i % SETS_PER_LINE, line = Math.floor(i / SETS_PER_LINE);
-      const cx = W - PAD_X - SETS_W + col * COL_W + COL_W / 2;
+      const cx = colX(col);
       const ly = sy + line * SET_LINE_H;
       const isPr = i === r.ex.pr, isTop = !isPr && r.ex.sets.length > 1 && i === r.ex.best;
       const wt = fmtWeight(s.weight);
@@ -294,13 +315,39 @@ export function layoutCard(model, measure) {
       text(rp, cx, ly + 10 + 48 + 9 + 28, rFont, (isPr || isTop) ? COLORS.text : COLORS.text2, 'center');
     });
     y = top + r.h;
+  };
+  for (let i = 0; i < rows.length;) {
+    const g = rows[i].ex.group;
+    if (g == null) {
+      drawRow(rows[i], PAD_X);
+      items.push({ kind: 'line', x1: PAD_X, x2: W - PAD_X, y, color: COLORS.border });
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j + 1 < rows.length && rows[j + 1].ex.group === g) j++;
+    // Header: "superset · N rounds", and round numbers over the set columns
+    // (set n of each exercise is round n, so the columns already line up).
+    const rounds = Math.max(...rows.slice(i, j + 1).map(r => r.ex.sets.length));
+    const hb = y + 46;
+    text(`superset · ${plural(rounds, 'round')}`, PAD_X + RAIL, hb, FONTS.key, COLORS.link);
+    for (let k = 0; k < Math.min(rounds, SETS_PER_LINE); k++) text(String(k + 1), colX(k), hb, FONTS.key, COLORS.dim, 'center');
+    y += GHEAD_H;
+    const railTop = y + 4;
+    for (let k = i; k <= j; k++) {
+      if (k > i) items.push({ kind: 'line', x1: PAD_X + RAIL, x2: W - PAD_X, y, color: COLORS.dash, dash: true });
+      drawRow(rows[k], PAD_X + RAIL);
+    }
+    items.push({ kind: 'rect', x: PAD_X, y: railTop, w: 8, h: Math.max(8, y - 14 - railTop), r: 4, color: COLORS.link });
     items.push({ kind: 'line', x1: PAD_X, x2: W - PAD_X, y, color: COLORS.border });
+    i = j + 1;
   }
 
   // Key right under the rows, with only the markers that appear on this card.
   const keys = [];
   if (model.exercises.some(ex => ex.sets.length > 1 && ex.best >= 0 && ex.best !== ex.pr)) keys.push(['best set', COLORS.accent]);
   if (model.exercises.some(ex => ex.pr >= 0)) keys.push(['personal record', COLORS.warn]);
+  if (model.exercises.some(ex => ex.group != null)) keys.push(['superset', COLORS.link]);
   let height = Math.ceil(y + PAD_BOT);
   if (keys.length) {
     const keyBase = y + 61;
@@ -342,7 +389,11 @@ export function drawCard(ctx, layout) {
       ctx.fill();
     } else if (it.kind === 'line') {
       ctx.fillStyle = it.color;
-      ctx.fillRect(it.x1, Math.round(it.y) - 1.5, it.x2 - it.x1, 3);
+      if (it.dash) {   // dashed divider between exercises of one superset
+        for (let x = it.x1; x < it.x2; x += 21) ctx.fillRect(x, Math.round(it.y) - 1.5, Math.min(12, it.x2 - x), 3);
+      } else {
+        ctx.fillRect(it.x1, Math.round(it.y) - 1.5, it.x2 - it.x1, 3);
+      }
     } else {
       ctx.font = it.font;
       ctx.fillStyle = it.color;

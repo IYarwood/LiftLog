@@ -45,6 +45,7 @@ async function hydrateSessions(rows) {
     exBySession.get(ex.session_id).push({
       id: ex.id,
       name: ex.name,
+      ...(ex.superset_id ? { supersetId: ex.superset_id } : {}),   // only when linked
       sets: setsByEx.get(ex.id) || [],
     });
   }

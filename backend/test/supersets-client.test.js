@@ -1,0 +1,144 @@
+// Tests for the frontend's superset helpers (frontend/js/supersets.js), the
+// plan helpers that know about supersets (frontend/js/plans.js: carry weight
+// on save, finish prune, plan lines, the typed-line parser) and the share
+// card's superset block (frontend/js/shareCard.js).
+const { test } = require('node:test');
+const assert = require('node:assert');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+
+const load = (f) => import(pathToFileURL(path.resolve(__dirname, '../../frontend/js', f)).href);
+const ex = (id, g, sets = []) => ({ id, name: id.toUpperCase(), supersetId: g, sets });
+const ids = (list) => list.map(e => e.id).join(',');
+const groups = (list) => list.map(e => e.supersetId ?? '-').join(',');
+
+test('supersetUnits: runs of 2+ neighbours are one unit; a lone or split id is not', async () => {
+  const { supersetUnits } = await load('supersets.js');
+  const u = supersetUnits([ex('a', 'g'), ex('b', 'g'), ex('c', null), ex('d', 'h'), ex('e', 'g')]);
+  assert.deepStrictEqual(u.map(x => [x.group, ids(x.exercises)]), [['g', 'a,b'], [null, 'c'], [null, 'd'], [null, 'e']]);
+});
+
+test('normalizeGroups matches the server rules', async () => {
+  const { normalizeGroups } = await load('supersets.js');
+  const l = [ex('a', 'g'), ex('b', 'g'), ex('c', null), ex('d', 'g'), ex('e', 'g'), ex('f', 'x')];
+  normalizeGroups(l, () => 'NEW');
+  assert.strictEqual(groups(l), 'g,g,-,NEW,NEW,-');
+});
+
+test('link / unlink / split / move as one unit / insert after a unit', async () => {
+  const s = await load('supersets.js');
+  let l = [ex('a', null), ex('b', null), ex('c', null), ex('d', null)];
+  assert.ok(s.linkWithNext(l, 'a', 'g1'));
+  assert.strictEqual(groups(l), 'g1,g1,-,-');
+  assert.ok(s.linkWithNext(l, 'b', 'zz'));          // a superset + the next exercise = one group of 3
+  assert.strictEqual(groups(l), 'g1,g1,g1,-');
+  assert.deepStrictEqual(s.supersetMap(l), { a: 'g1', b: 'g1', c: 'g1' });
+  assert.ok(s.unlinkBefore(l, 'c', 'g2'));          // cut between b and c: c is alone again
+  assert.strictEqual(groups(l), 'g1,g1,-,-');
+  l = s.moveUnit(l, 'b', 1);                         // the pair moves down past c as a block
+  assert.strictEqual(ids(l), 'c,a,b,d');
+  assert.strictEqual(s.moveUnit(l, 'a', 1) && ids(s.moveUnit(l, 'a', 1)), 'c,d,a,b');
+  assert.strictEqual(s.moveUnit(l, 'c', -1), null);
+  const at = s.insertAfterUnit(l, 'a', ex('n', 'g1'));
+  assert.deepStrictEqual([at, ids(l)], [3, 'c,a,b,n,d']);
+  s.splitGroup(l, 'g1');
+  assert.strictEqual(groups(l), '-,-,-,-,-');
+});
+
+test('rounds: set n of each exercise; uneven sets make a half round; done = all saved', async () => {
+  const { supersetRounds, roundDone } = await load('supersets.js');
+  const r = supersetRounds([
+    ex('a', 'g', [{ id: 1, savedAt: 'x' }, { id: 2, savedAt: null }, { id: 3, savedAt: null }]),
+    ex('b', 'g', [{ id: 4, savedAt: 'x' }, { id: 5, savedAt: 'x' }]),
+  ]);
+  assert.strictEqual(r.length, 3);
+  assert.deepStrictEqual(r.map(x => [roundDone(x), x.half]), [[true, false], [false, false], [false, true]]);
+  assert.strictEqual(r[2].cells[1], null);
+});
+
+test('carryWeight: previous round of the same exercise, typed or saved; else null', async () => {
+  const { carryWeight, roundCell } = await load('supersets.js');
+  const e = ex('a', 'g', [{ weight: 135 }, { weight: '155' }, { weight: '' }, { weight: 0 }]);
+  assert.deepStrictEqual([0, 1, 2, 3, 4].map(i => carryWeight(e, i)), [null, 135, 155, null, null]);
+  assert.deepStrictEqual([roundCell({ reps: 8, weight: 135 }), roundCell({ reps: 10, weight: 0 }), roundCell(null)], ['8 × 135', '10', '—']);
+});
+
+test('setSaveValues: a blank weight takes the carried weight, only for a row with reps', async () => {
+  const { setSaveValues } = await load('plans.js');
+  assert.deepStrictEqual(setSaveValues({ reps: '8', weight: '' }, 135), { reps: 8, weight: 135 });
+  assert.deepStrictEqual(setSaveValues({ reps: '8', weight: '155' }, 135), { reps: 8, weight: 155 });
+  assert.strictEqual(setSaveValues({ reps: '', weight: '' }, 135), null);            // blank row: still nothing
+  assert.deepStrictEqual(setSaveValues({ reps: '', weight: '', targetReps: 10, targetWeight: 100 }, 135), { reps: 10, weight: 135 });
+  assert.deepStrictEqual(setSaveValues({ reps: '8', weight: '' }), { reps: 8, weight: 0 });   // unchanged without carry
+});
+
+test('finishedCopy: a superset emptied down to one exercise is no longer one', async () => {
+  const { finishedCopy } = await load('plans.js');
+  const t = { targetReps: 10, targetWeight: null };
+  const out = finishedCopy({ id: 's', exercises: [
+    ex('a', 'g', [{ id: 1, reps: 10, weight: 0, savedAt: 'x' }]),
+    ex('b', 'g', [{ id: 2, reps: '', weight: '', savedAt: null, ...t }]),   // untouched planned row → gone
+    ex('c', 'h', [{ id: 3, reps: 5, weight: 100, savedAt: 'x' }]),
+    ex('d', 'h', [{ id: 4, reps: 5, weight: 100, savedAt: 'x' }]),
+  ] });
+  assert.deepStrictEqual(out.exercises.map(e => [e.id, e.supersetId ?? null]), [['a', null], ['c', 'h'], ['d', 'h']]);
+});
+
+test('plan lines: one line per superset, "3 × 10 + 10"', async () => {
+  const { planLines, fmtSupersetTarget } = await load('plans.js');
+  const lines = planLines([
+    { name: 'Dips', sets: 3, reps: 10, weight: null, superset: 1 },
+    { name: 'Push-Up', sets: 3, reps: 10, weight: null, superset: 1 },
+    { name: 'Barbell Row', sets: 4, reps: 8, weight: 135 },
+  ]);
+  assert.deepStrictEqual(lines, [
+    { name: 'Dips + Push-Up', target: '3 × 10 + 10', superset: true },
+    { name: 'Barbell Row', target: '4 × 8 @ 135 lb', superset: false },
+  ]);
+  assert.strictEqual(fmtSupersetTarget([{ sets: 4, reps: 8, weight: 135 }, { sets: 4, reps: 10, weight: null }]), '4 × 8 + 10 @ 135 + BW lb');
+  assert.strictEqual(fmtSupersetTarget([{ sets: 3, reps: 10 }, { sets: 2, reps: 12 }]), '3 × 10 + 2 × 12');
+});
+
+test('parsePlanLine: both superset spellings, single exercises, library matching, refusals', async () => {
+  const { parsePlanLine } = await load('plans.js');
+  const lib = ['Dips', 'Push-Up', 'Bench Press', 'Barbell Row'];
+  const p = (t) => { const r = parsePlanLine(t, lib); return r && [r.superset, r.exercises.map(e => [e.name, e.sets, e.reps, e.weight])]; };
+  const dipsPush = [true, [['Dips', 3, 10, null], ['Push-Up', 3, 10, null]]];
+  assert.deepStrictEqual(p('Dips + Push-Up 3 × 10 + 10'), dipsPush);
+  assert.deepStrictEqual(p('Dips 3x10 + Pushups 3x10'), dipsPush);
+  assert.deepStrictEqual(p('dips + push ups 3x10'), dipsPush);
+  assert.deepStrictEqual(p('Bench Press + Barbell Row 4 x 8 + 10 @ 135 + 135'),
+    [true, [['Bench Press', 4, 8, 135], ['Barbell Row', 4, 10, 135]]]);
+  assert.deepStrictEqual(p('Dips 3x10 @ 25 + Push-Up 3x12'), [true, [['Dips', 3, 10, 25], ['Push-Up', 3, 12, null]]]);
+  assert.deepStrictEqual(p('Bench Press 4x8 @ 135'), [false, [['Bench Press', 4, 8, 135]]]);
+  assert.deepStrictEqual(p('front squat 5x5'), [false, [['front squat', 5, 5, null]]]);
+  for (const bad of ['Bench', '', 'Dips 3x0', 'Dips 21x10', 'Dips + Dips 3x10', 'Bench Press 4x8 + 10', 'Dips + Push-Up 3x10 + 10 + 10']) {
+    assert.strictEqual(parsePlanLine(bad, lib), null, bad);
+  }
+});
+
+test('share card: a superset gets a group, a rail, round numbers, dashes and the key entry', async () => {
+  const { buildShareModel, layoutCard, COLORS } = await load('shareCard.js');
+  const S = (...p) => p.map(([w, r]) => ({ weight: w, reps: r, savedAt: 'x' }));
+  const sess = { id: 'w', startedAt: '2026-12-03T18:00:00', finishedAt: '2026-12-03T18:46:00', exercises: [
+    { name: 'Bench Press', supersetId: 'g', sets: S([135, 8], [135, 8], [155, 8], [155, 6]) },
+    { name: 'Barbell Row', supersetId: 'g', sets: S([135, 10], [135, 10], [135, 10], [135, 10]) },
+    { name: 'Overhead Press', sets: S([95, 8], [95, 8]) },
+    { name: 'Dips', supersetId: 'h', sets: S([25, 10]) },
+    { name: 'Push-Up', supersetId: 'h', sets: [{ weight: null, reps: null }] },   // empty → off the card, so Dips is alone
+  ] };
+  const model = buildShareModel(sess, [], 'u', new Date('2026-12-04T12:00:00'));
+  assert.deepStrictEqual(model.exercises.map(e => [e.name, e.group]), [['Bench Press', 1], ['Barbell Row', 1], ['Overhead Press', undefined], ['Dips', undefined]]);
+  const measure = (t, font) => String(t).length * (parseFloat(/([\d.]+)px/.exec(font)[1]) * 0.55);
+  const L = layoutCard(model, measure);
+  const texts = L.items.filter(i => i.kind === 'text').map(i => i.text);
+  assert.ok(texts.includes('superset · 4 rounds'));
+  assert.ok(['1', '2', '3', '4'].every(n => texts.includes(n)), 'round numbers');
+  assert.ok(texts.includes('superset'), 'key entry');
+  assert.strictEqual(L.items.filter(i => i.kind === 'rect' && i.color === COLORS.link && i.w === 8).length, 1, 'one rail');
+  assert.strictEqual(L.items.filter(i => i.kind === 'line' && i.dash).length, 1, 'one dashed divider');
+  // no superset → no key entry, no rail (the card is as before)
+  const plain = layoutCard(buildShareModel({ ...sess, exercises: sess.exercises.slice(2, 3) }, [], 'u'), measure);
+  assert.ok(!plain.items.some(i => i.kind === 'text' && i.text === 'superset'));
+  assert.ok(!plain.items.some(i => i.color === COLORS.link));
+});

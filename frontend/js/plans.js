@@ -2,6 +2,7 @@
 // by backend/test/plans-client.test.js).
 // Limits match the server (backend/src/validation/plan.js).
 import { setFieldNumber } from './setFields.js?v=dev';
+import { normalizeGroups, supersetUnits } from './supersets.js?v=dev';
 
 export const PLAN_LIMITS = { sets: [1, 20], reps: [1, 100] };
 export const DEFAULT_TARGET = { sets: 3, reps: 8 };
@@ -14,13 +15,15 @@ const isBlank = (v) => v === '' || v === null || v === undefined || (typeof v ==
 // any other blank field is 0, as before. A set with neither reps nor weight
 // (0 × 0) is not a set: null, and the server refuses it too (code empty_set).
 // Expects values that already passed setErrorText (valid or blank).
-export function setSaveValues(s) {
+// `carry` (superset rows): the weight of this exercise's previous round, shown
+// as the weight placeholder. A blank weight takes it — before the target —
+// but only for a row that has reps (a fully blank row stays "nothing to save").
+export function setSaveValues(s, carry = null) {
   let reps = setFieldNumber(s.reps);
   let weight = setFieldNumber(s.weight);
-  if (s.targetReps != null) {
-    reps = reps ?? s.targetReps;
-    weight = weight ?? s.targetWeight ?? null;
-  }
+  if (s.targetReps != null) reps = reps ?? s.targetReps;
+  if (weight === null && carry > 0 && reps > 0) weight = carry;
+  if (s.targetReps != null) weight = weight ?? s.targetWeight ?? null;
   reps = reps ?? 0;
   weight = Math.round((weight ?? 0) * 100) / 100;   // what NUMERIC(6,2) stores
   return reps > 0 || weight > 0 ? { reps, weight } : null;
@@ -46,10 +49,9 @@ export function plural(n, word) {
 //  2. every unsaved row that is still 0/empty x 0/empty is dropped (an
 //     untouched planned row is a target, not a set), and so is an exercise
 //     left with no sets by that. Exercises that had no sets stay as they were.
+//  3. a superset left with one exercise by that is no longer a superset.
 export function finishedCopy(session) {
-  return {
-    ...session,
-    exercises: (session.exercises || []).flatMap(ex => {
+  const exercises = (session.exercises || []).flatMap(ex => {
       const before = ex.sets || [];
       const sets = before.map(st => {
         if (st.savedAt || st.targetReps == null) return st;
@@ -58,8 +60,10 @@ export function finishedCopy(session) {
         return { ...st, reps: r ?? st.targetReps, weight: w ?? st.targetWeight ?? 0 };
       }).filter(st => st.savedAt || setFieldNumber(st.reps) > 0 || setFieldNumber(st.weight) > 0);
       return before.length && !sets.length ? [] : [{ ...ex, sets }];
-    }),
-  };
+    });
+  normalizeGroups(exercises, () => null);
+  for (const ex of exercises) if (ex.supersetId == null) delete ex.supersetId;
+  return { ...session, exercises };
 }
 
 // '' if OK, else a message. `field` is 'sets' | 'reps'.
@@ -106,4 +110,91 @@ export function relativeDay(iso, today = localISODate()) {
   if (iso === addDays(today, -1)) return 'yesterday';
   for (let n = 2; n <= 6; n++) if (iso === addDays(today, n)) return `in ${n} days`;
   return '';
+}
+
+// ─── Supersets in plans ──────────────────────────────────────────────────────
+// A plan's superset as one line: "3 × 10 + 10" (rounds × reps of each), plus
+// " @ 135 + 135 lb" when a weight is set ("BW" for one without). Uneven
+// rounds: each exercise's own target, joined: "3 × 10 + 2 × 12".
+export function fmtSupersetTarget(exs) {
+  const sets = exs.map(e => String(e.sets));
+  if (!sets.every(x => x === sets[0])) return exs.map(fmtTarget).join(' + ');
+  const hasW = exs.some(e => e.weight != null && e.weight !== '');
+  const w = hasW ? ` @ ${exs.map(e => (e.weight != null && e.weight !== '' ? Number(e.weight) : 'BW')).join(' + ')} lb` : '';
+  return `${sets[0]} × ${exs.map(e => e.reps).join(' + ')}${w}`;
+}
+
+// Plan lines for a card: [{ name, target, superset: bool }] — one per
+// superset (names joined with " + ") or exercise. Plan exercises carry
+// `superset` (the server's group number).
+export function planLines(exercises) {
+  return supersetUnits(exercises || [], 'superset').map(u => u.group
+    ? { name: u.exercises.map(e => e.name).join(' + '), target: fmtSupersetTarget(u.exercises), superset: true }
+    : { name: u.exercises[0].name, target: fmtTarget(u.exercises[0]), superset: false });
+}
+
+// Library lookup that forgives case, punctuation and a plural "s":
+// "pushups" / "Push ups" -> "Push-Up".
+const looseKey = (n) => String(n).toLowerCase().replace(/[^a-z0-9]/g, '').replace(/s$/, '');
+export function matchExerciseName(name, library = []) {
+  const k = looseKey(name);
+  return library.find(x => looseKey(x) === k) || String(name).trim().replace(/\s+/g, ' ');
+}
+
+// A typed plan line -> { exercises: [{ name, sets, reps, weight }], superset }
+// or null if it isn't one. Understands:
+//   "Squat 5x5", "Bench Press 4 × 8 @ 135", "Row 3x10 135lb"
+//   "Dips + Push-Up 3 × 10 + 10"  (one rounds count, reps for each; "@ 25 + 0")
+//   "Dips 3x10 + Pushups 3x10"    (each with its own sets x reps)
+// Names are matched to `library` loosely (matchExerciseName). 2+ exercises =
+// a superset. Limits are the plan limits (sets 1–20, reps 1–100).
+const X = '\\s*[x×*]\\s*';
+const W_RE = '(?:\\s*@\\s*([\\d.]+(?:\\s*\\+\\s*(?:[\\d.]+|bw))*)|\\s+([\\d.]+))?\\s*(?:lbs?)?';
+export function parsePlanLine(text, library = []) {
+  const t = String(text || '').trim().replace(/\s+/g, ' ');
+  if (!t) return null;
+  const okSets = (n) => n >= PLAN_LIMITS.sets[0] && n <= PLAN_LIMITS.sets[1];
+  const okReps = (n) => n >= PLAN_LIMITS.reps[0] && n <= PLAN_LIMITS.reps[1];
+  const wNum = (v) => {
+    if (v == null || /^bw$/i.test(v)) return null;
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 && n <= 9999.99 ? n : undefined;
+  };
+  const build = (items) => {
+    if (!items.length || items.length > 10) return null;
+    for (const e of items) {
+      if (!e.name || e.name.length > 60 || !okSets(e.sets) || !okReps(e.reps) || e.weight === undefined) return null;
+    }
+    const exercises = items.map(e => ({ ...e, name: matchExerciseName(e.name, library) }));
+    const keys = exercises.map(e => e.name.toLowerCase());
+    if (new Set(keys).size !== keys.length) return null;
+    return { exercises, superset: exercises.length > 1 };
+  };
+  // A: names joined by "+", one sets count, reps (and weights) joined by "+".
+  const a = new RegExp(`^(.+?)\\s+(\\d+)${X}(\\d+(?:\\s*\\+\\s*\\d+)*)${W_RE}$`, 'i').exec(t);
+  if (a) {
+    const names = a[1].split('+').map(x => x.trim());
+    const reps = a[3].split('+').map(Number);
+    const ws = a[4] ? a[4].split('+').map(x => x.trim()) : a[5] ? [a[5]] : [];
+    // A name holding its own "3x10" means format B ("Dips 3x10 + Pushups 3x10").
+    const ownTarget = names.some(n => new RegExp(`\\d${X}\\d`, 'i').test(n));
+    if (!ownTarget && names.every(Boolean) && (reps.length === names.length || reps.length === 1) &&
+        (ws.length <= 1 || ws.length === names.length)) {
+      const r = build(names.map((name, i) => ({
+        name, sets: Number(a[2]), reps: reps.length === 1 ? reps[0] : reps[i],
+        weight: wNum(ws.length === 1 ? ws[0] : ws[i]),
+      })));
+      if (r) return r;
+    }
+  }
+  // B: "Name SxR [@ W] + Name SxR [@ W] + ..."
+  const parts = t.split(/\s*\+\s*(?=[^\d\s])/);
+  const one = new RegExp(`^(.+?)\\s+(\\d+)${X}(\\d+)(?:\\s*@\\s*([\\d.]+|bw)|\\s+([\\d.]+))?\\s*(?:lbs?)?$`, 'i');
+  const items = [];
+  for (const p of parts) {
+    const m = one.exec(p.trim());
+    if (!m) return null;
+    items.push({ name: m[1].trim(), sets: Number(m[2]), reps: Number(m[3]), weight: wNum(m[4] ?? m[5]) });
+  }
+  return build(items);
 }

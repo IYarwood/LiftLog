@@ -1,0 +1,142 @@
+// Supersets: pure helpers (browser ES module; also imported by
+// backend/test/supersets-client.test.js).
+//
+// Exercises of a workout (or plan) that share a group id — `supersetId` on a
+// session exercise, `group` in the plan editor's draft — and sit next to each
+// other are ONE superset, done back to back. Sets stay per exercise; a
+// "round" is just set n of every exercise in the group. Same rules as the
+// server (backend/src/db/supersets.js): a group is contiguous and has at
+// least 2 exercises, otherwise it isn't a group.
+import { setFieldNumber } from './setFields.js?v=dev';
+
+const keyOf = (e, field) => (e && e[field] != null && e[field] !== '' ? e[field] : null);
+
+// [{ group: id|null, exercises: [...] }] in order: each run of 2+ neighbours
+// with the same id is one unit; everything else is a unit of one.
+export function supersetUnits(list, field = 'supersetId') {
+  const units = [];
+  let i = 0;
+  while (i < (list || []).length) {
+    const g = keyOf(list[i], field);
+    let j = i;
+    if (g !== null) while (j + 1 < list.length && keyOf(list[j + 1], field) === g) j++;
+    if (j > i) units.push({ group: g, exercises: list.slice(i, j + 1) });
+    else units.push({ group: null, exercises: [list[i]] });
+    i = j + 1;
+  }
+  return units;
+}
+
+// Put the rules back after a local change (mutates `list`): a lone group id
+// is cleared; an id reused by two separate runs gets `makeId()` on the later.
+export function normalizeGroups(list, makeId, field = 'supersetId') {
+  const used = new Set();
+  let i = 0;
+  while (i < list.length) {
+    const g = keyOf(list[i], field);
+    if (g === null) { i++; continue; }
+    let j = i;
+    while (j + 1 < list.length && keyOf(list[j + 1], field) === g) j++;
+    let want = g;
+    if (j === i) want = null;
+    else if (used.has(g)) want = makeId();
+    if (want !== null) used.add(want);
+    for (let k = i; k <= j; k++) list[k][field] = want;
+    i = j + 1;
+  }
+  return list;
+}
+
+// "Dips + Push-Up"
+export const supersetTitle = (exs) => exs.map(e => e.name).join(' + ');
+
+// The unit (index into units) holding exercise `id`.
+export function unitIndexOf(units, id) {
+  return units.findIndex(u => u.exercises.some(e => e.id === id));
+}
+
+// Link the unit holding `leftId` with the unit right after it. The joined
+// group keeps the left (else right) unit's id, else `newId`. Mutates `list`.
+export function linkWithNext(list, leftId, newId, field = 'supersetId') {
+  const units = supersetUnits(list, field);
+  const i = unitIndexOf(units, leftId);
+  if (i < 0 || i + 1 >= units.length) return false;
+  const g = units[i].group || units[i + 1].group || newId;
+  for (const e of [...units[i].exercises, ...units[i + 1].exercises]) e[field] = g;
+  return true;
+}
+
+// Cut a group between exercise `rightId` and the one before it: the part from
+// `rightId` on gets `newId` (a part of one is just an exercise again).
+export function unlinkBefore(list, rightId, newId, field = 'supersetId') {
+  const k = list.findIndex(e => e.id === rightId);
+  if (k <= 0) return false;
+  const g = keyOf(list[k], field);
+  if (g === null || keyOf(list[k - 1], field) !== g) return false;
+  for (let j = k; j < list.length && keyOf(list[j], field) === g; j++) list[j][field] = newId;
+  normalizeGroups(list, () => newId + '_', field);
+  return true;
+}
+
+// Unlink every exercise of group `g` (mutates).
+export function splitGroup(list, g, field = 'supersetId') {
+  for (const e of list) if (keyOf(e, field) === g) e[field] = null;
+}
+
+// Move the unit holding `id` one unit up (dir -1) or down (+1); returns the
+// new list (a superset moves as one block), or null if it can't move.
+export function moveUnit(list, id, dir, field = 'supersetId') {
+  const units = supersetUnits(list, field);
+  const i = unitIndexOf(units, id), j = i + dir;
+  if (i < 0 || j < 0 || j >= units.length) return null;
+  [units[i], units[j]] = [units[j], units[i]];
+  return units.flatMap(u => u.exercises);
+}
+
+// Insert `item` right after the unit holding `anchorId` (mutates; returns the index).
+export function insertAfterUnit(list, anchorId, item, field = 'supersetId') {
+  const units = supersetUnits(list, field);
+  const i = unitIndexOf(units, anchorId);
+  const end = i < 0 ? list.length : units.slice(0, i + 1).reduce((n, u) => n + u.exercises.length, 0);
+  list.splice(end, 0, item);
+  return end;
+}
+
+// What PUT /sessions/:id/exercises/order sends: { exId: groupId } for linked
+// exercises only.
+export function supersetMap(list) {
+  const out = {};
+  for (const u of supersetUnits(list)) if (u.group) for (const e of u.exercises) out[e.id] = u.group;
+  return out;
+}
+
+// Rounds of a superset: round n holds set n of each exercise (null where an
+// exercise has fewer sets: a half round).
+export function supersetRounds(exs) {
+  const n = Math.max(0, ...exs.map(e => (e.sets || []).length));
+  const rounds = [];
+  for (let i = 0; i < n; i++) {
+    const cells = exs.map(e => (e.sets || [])[i] ? { ex: e, set: e.sets[i] } : null);
+    rounds.push({ index: i, cells, half: cells.some(c => !c) });
+  }
+  return rounds;
+}
+// A round is done when every set in it is saved.
+export const roundDone = (r) => r.cells.every(c => !c || !!c.set.savedAt);
+
+// Weight to suggest for set `i` of `ex`: the weight of its previous round
+// (typed or saved), when that was > 0. Else null (the row's own target, if
+// any, stays the suggestion).
+export function carryWeight(ex, i) {
+  const prev = i > 0 ? (ex.sets || [])[i - 1] : null;
+  const w = prev ? setFieldNumber(prev.weight) : null;
+  return w > 0 ? w : null;
+}
+
+// One history/share cell: "8 × 135", or "10" for bodyweight / no weight.
+export function roundCell(set) {
+  if (!set) return '—';
+  const r = setFieldNumber(set.reps), w = setFieldNumber(set.weight);
+  if (!(r > 0) && !(w > 0)) return '—';
+  return w > 0 ? `${r > 0 ? r : 0} × ${Math.round(w * 100) / 100}` : String(r);
+}

@@ -629,6 +629,6 @@ cd /var/work/LiftLog && set -a && . backend/.env && set +a \
   && git fetch origin \
   && git show origin/main:backend/migrations/2026-12-03-supersets.sql \
        | psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f - \
-  && psql "$DATABASE_URL" -Atc "SELECT count(*) FROM information_schema.columns WHERE (table_name, column_name) IN (('session_exercises','superset_id'),('plan_exercises','superset_group'))" | grep -qx 2 \
+  && psql "$DATABASE_URL" -Atc "SELECT count(*) FROM information_schema.columns WHERE (table_name, column_name) IN (('session_exercises','superset_id'),('session_exercises','round_offset'),('plan_exercises','superset_group'))" | grep -qx 3 \
   && ./deploy.sh
 ```

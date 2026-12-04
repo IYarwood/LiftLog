@@ -156,14 +156,17 @@ test('DELETE exercise scopes delete to session when exercise is owned', async ()
       // ownsSessionExercise returns owned
       return { rows: [{}] };
     }
-    capturedMutation = { sql, params };
+    if (!capturedMutation) capturedMutation = { sql, params };
     return { rows: [], rowCount: 1 };
   });
   const res = await request(app)
     .delete('/api/sessions/abc/exercises/ex1')
     .set('Authorization', `Bearer ${token}`);
   assert.strictEqual(res.status, 200);
-  assert.match(capturedMutation.sql, /session_id/);
+  // (a second statement may follow: clearing a superset left with one exercise)
+  assert.match(capturedMutation.sql, /DELETE FROM session_exercises[\s\S]*session_id/);
+  // one statement: removing one of a superset pair unlinks the other in the same transaction
+  assert.match(capturedMutation.sql, /UPDATE session_exercises se SET superset_id = NULL/);
   assert.ok(capturedMutation.params.includes('abc'));
 });
 

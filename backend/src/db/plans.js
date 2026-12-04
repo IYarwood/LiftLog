@@ -20,7 +20,7 @@ const TODAY_SQL = (n) => `(NOW() AT TIME ZONE $${n})::date`;
 async function hydratePlans(rows) {
   if (!rows.length) return [];
   const ex = await pool.query(
-    `SELECT plan_id, name, target_sets, target_reps, target_weight
+    `SELECT plan_id, name, target_sets, target_reps, target_weight, superset_group
        FROM plan_exercises WHERE plan_id = ANY($1) ORDER BY position ASC, id ASC`,
     [rows.map(r => r.id)]
   );
@@ -29,6 +29,9 @@ async function hydratePlans(rows) {
     if (!byPlan.has(e.plan_id)) byPlan.set(e.plan_id, []);
     byPlan.get(e.plan_id).push({
       name: e.name, sets: e.target_sets, reps: e.target_reps, weight: toWeight(e.target_weight),
+      // Contiguous exercises with the same number are one superset; only
+      // present when linked.
+      ...(e.superset_group != null ? { superset: e.superset_group } : {}),
     });
   }
   return rows.map(r => {

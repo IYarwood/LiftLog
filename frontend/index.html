@@ -25,6 +25,10 @@
     --text-f: #2e3e4e;
     --danger: #ff4455;
     --warn: #f0a030;
+    /* Supersets: a cool hue no other state uses (accent = saved/done, warn = target/PR). */
+    --link: #9db4ff;
+    --link-dim: #1a2238;
+    --link-line: rgba(157,180,255,0.42);
     --mono: 'JetBrains Mono', monospace;
     --disp: 'Barlow Condensed', sans-serif;
     --safe-top: env(safe-area-inset-top, 0px);
@@ -466,6 +470,73 @@
   .link-row { display: flex; justify-content: center; gap: 18px; margin: 2px 0 4px; }
   .link-btn.danger { color: var(--danger); }
   .seg-hint { font-size: 10px; color: var(--text-d); line-height: 1.5; margin: -4px 0 14px; }
+
+  /* Supersets: exercises done back to back, one card logged round by round.
+     The tag is styled like .plan-tag / .edited-tag, in the superset colour. */
+  .ic { width: 15px; height: 15px; display: block; flex-shrink: 0; }
+  .ss-tag {
+    display: inline-block; font-size: 9px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--link);
+    border: 1px solid var(--link-line); border-radius: 4px; padding: 0 5px; line-height: 15px; vertical-align: middle; white-space: nowrap;
+  }
+  .link-btn.ss { color: var(--link); }
+  .ex-card.ss2, .card.ss2, .pe-card.ss2 { border-color: var(--link-line); }
+  .ss-title { margin-top: 6px; }
+  .ss-members { margin: 2px 0 6px; border-top: 1px solid var(--border); }
+  .ss-member { display: flex; align-items: center; gap: 8px; min-height: 48px; border-bottom: 1px solid var(--border); font-size: 12px; }
+  .ss-member .nm { flex: 1; min-width: 0; color: var(--text); overflow-wrap: anywhere; word-break: break-word; }
+  .ss-member .pr { display: block; font-size: 10px; color: var(--text-d); margin-top: 2px; }
+  .ss-member .mini-btn.ex-swap { height: 44px; }
+  .round-done {
+    display: grid; gap: 4px; align-items: center; width: 100%; min-height: 44px; padding: 0;
+    background: none; border: 0; border-bottom: 1px solid var(--border); text-align: left;
+    font-family: var(--mono); font-size: 12px; color: var(--text-d);
+  }
+  .round-done:active { background: var(--surface); }
+  .round-done .n { text-align: center; color: var(--accent-t); font-size: 11px; }
+  .round-done { padding: 6px 0; }
+  .round-done .c { min-width: 0; overflow-wrap: anywhere; line-height: 1.35; }   /* wraps (3 exercises at 320px), never "…" */
+  .round-later {
+    display: flex; align-items: center; width: 100%; min-height: 44px; padding: 0; background: none; border: 0;
+    border-bottom: 1px solid var(--border); font-family: var(--mono); font-size: 12px; color: #8299ac; text-align: left;   /* ~5:1 on the card */
+  }
+  .round-later:active { background: var(--surface); }
+  .btn-ghost.ss-add { color: var(--text-d); border-color: var(--border-h); }
+  .w-input.col { width: 122px; }   /* = a stepper's width: lb inputs line up under the reps steppers */
+  .round-done b { color: var(--text); font-weight: 400; }
+  .round-done .ck { color: var(--accent-t); text-align: center; }
+  .round-head { display: flex; justify-content: space-between; align-items: center; min-height: 44px; margin: 6px 0 2px; width: 100%; background: none; border: 0; padding: 0; font-family: var(--mono); text-align: left; }
+  .round-head .t { font-family: var(--disp); font-size: 17px; letter-spacing: 1px; color: var(--link); }
+  .round-head .h { font-size: 10px; color: var(--text-d); letter-spacing: 0.5px; }
+  .rx-name { font-size: 11px; color: var(--text-d); margin: 4px 0 4px 24px; overflow-wrap: anywhere; }
+  .set-row.next .set-num { color: var(--link); font-size: 14px; }
+  .set-row.next .set-input:not(.saved) { border-color: var(--link-line); }
+  .ex-foot { display: flex; gap: 8px; }
+  .ex-foot .btn-ghost { flex: 1; min-width: 0; }
+  .btn-ghost.ss { color: var(--link); border-color: var(--link-line); }
+  /* Reorder mode: a superset is one block; joints link / unlink neighbours. */
+  .group-box { border: 1px solid var(--link-line); border-radius: 12px; margin-bottom: 10px; background: var(--card); overflow: hidden; }
+  .group-box .gb-head { display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 14px; border-bottom: 1px solid var(--border); }
+  .group-box .gb-row { padding: 10px 14px; }
+  .link-joint {
+    width: 100%; min-height: 44px; background: none; border: 1px dashed var(--border-h); border-radius: 8px; color: var(--text-d);
+    font-family: var(--mono); font-size: 11px; letter-spacing: 0.5px; display: flex; align-items: center; justify-content: center; gap: 8px;
+    margin: 0 0 10px; padding: 4px 10px; text-align: center;
+  }
+  .link-joint span { min-width: 0; overflow-wrap: anywhere; }
+  .link-joint:active { background: var(--surface); }
+  .link-joint.on { border: 1px solid var(--link-line); color: var(--link); background: var(--link-dim); margin: 0; border-radius: 0; border-left: 0; border-right: 0; }
+  .pill.ss2 { background: var(--link-dim); color: var(--link); }
+  .plan-line.ss .n { color: var(--link); }
+  /* History: one round table per superset ("8 × 135" cells). */
+  /* Cells wrap (reps over weight) instead of cutting text off: 3 exercises at 320px. */
+  .wc { overflow-wrap: anywhere; line-height: 1.35; }
+  .wc .x { white-space: normal; }   /* "× 1234.5" may break too: never spills into the next column */
+  .detail-grid.n3 .detail-cell.wc { font-size: 12px; padding-left: 2px; padding-right: 2px; }
+  .wc .x { color: var(--accent-t); }
+  .wc .x i { font-style: normal; color: var(--text-d); }
+  .stat-row.wrap { flex-wrap: wrap; row-gap: 8px; }
+  .pe-steps.wrap { flex-wrap: wrap; }
+  .pe-wrow.wrap { flex-wrap: wrap; }
 </style>
 </head>
 <body>
@@ -662,7 +733,8 @@ import { createSaveQueue, saveNow } from './js/saveQueue.js?v=dev';
 import { SET_LIMITS_MSG, setFieldError, setErrorText, setFieldNumber, queueSetFields } from './js/setFields.js?v=dev';
 import { makeDraft, draftChanges, hasDraftChanges } from './js/editDraft.js?v=dev';
 import { buildShareModel, shareCaption, shareFileName, shareCacheKey, hasShareableSets, renderShareImage } from './js/shareCard.js?v=dev';
-import { PLAN_LIMITS, DEFAULT_TARGET, finishedCopy, setSaveValues, hasLoggedSet, plural, targetError, stepTarget, fmtTarget, localISODate, addDays, planDate, relativeDay } from './js/plans.js?v=dev';
+import { PLAN_LIMITS, DEFAULT_TARGET, finishedCopy, setSaveValues, hasLoggedSet, plural, targetError, stepTarget, fmtTarget, localISODate, addDays, planDate, relativeDay, planLines, parsePlanLine, fmtSupersetTarget, supersetParts } from './js/plans.js?v=dev';
+import { supersetUnits, normalizeGroups, supersetTitle, linkWithNext, unlinkBefore, splitGroup, moveUnit, insertAfterUnit, supersetMap, supersetRounds, supersetRoundCount, roundDone, carryWeight, carryFills, setGroup } from './js/supersets.js?v=dev';
 
 // ─── State ────────────────────────────────────────────────────────────────────
 let exercises = [];   // string[]
@@ -702,6 +774,13 @@ let feedPlans = [], fhPlans = [];
 let swapFromId = null;        // exercise the picker is choosing a replacement for (overlayMode 'swap')
 let swapBusy = false;
 let reorderMode = false;      // live workout: compact cards with ↑ / ↓
+let ssAnchorId = null;        // "+ superset": exercise the picker links the pick to (overlayMode 'superset')
+let ssBusy = false;
+let ssPlanAnchor = -1;        // same in the plan editor (index; overlayMode 'plan-superset')
+const openRounds = new Set(); // finished superset rounds unfolded by a tap ("<groupId>:<index>")
+let overlayParsed = null;     // plan editor: the typed "Dips + Push-Up 3 × 10 + 10" line, parsed
+// Chain-link icon (superset joints / tags).
+const CHAIN = `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/></svg>`;
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 function uid() { return '_' + Math.random().toString(36).slice(2) + Date.now().toString(36); }
@@ -729,6 +808,13 @@ function exerciseStats(exName) {
   };
 }
 function el(id) { return document.getElementById(id); }
+// A workout's exercises as pills: one superset-coloured pill per superset
+// ("Dips + Push-Up"), else one per exercise.
+function exercisePills(s) {
+  return supersetUnits(s.exercises || []).map(u => u.group
+    ? `<span class="pill ss2">${esc(supersetTitle(u.exercises))}</span>`
+    : `<span class="pill">${esc(u.exercises[0].name)}</span>`).join('');
+}
 // Exercise names match ignoring case everywhere ("Squat" == "squat"): the
 // library, the add sheet, one-exercise-per-workout, and all-time stats. The
 // server compares with lower(), and stores new names trimmed and Title Cased
@@ -892,6 +978,16 @@ async function finishSession() {
     if (await saveTapsFailed()) return;
     if (!active || active.id !== sess.id) return;   // gone/other: already handled
     sess = active;
+    // Superset rows with reps typed and the weight left blank: store the
+    // weight the placeholder showed (previous round's), exactly as "save"
+    // would — queued like typed input, so the flush below sends it.
+    for (const f of carryFills(sess.exercises)) {
+      const ex = sess.exercises.find(e => e.id === f.exId);
+      const st = ex && ex.sets.find(x => x.id === f.setId);
+      if (!st) continue;
+      st.weight = String(f.weight);
+      queueSetFields(setSaves, f.setId, { sessionId: sess.id, exId: f.exId, setId: f.setId }, { weight: st.weight });
+    }
     // Nothing logged (planned rows left empty don't count): offer to discard
     // instead of saving an empty workout. The server refuses it too (409).
     if (!hasLoggedSet(sess)) { await offerDiscard(); return; }
@@ -1156,7 +1252,9 @@ function focusExerciseCard(exId) {
   if (currentView !== 'workout') showView('workout');
   // Let the sheet close (and the iOS keyboard drop) before measuring.
   setTimeout(() => {
-    const card = el('excard-' + exId);
+    // A superset's exercises share one card (data-members lists them).
+    const card = el('excard-' + exId) ||
+      [...document.querySelectorAll('#exercises-list [data-members]')].find(c => c.dataset.members.split(' ').includes(exId));
     if (!card) return;
     card.scrollIntoView({ behavior: 'smooth', block: 'center' });
     card.classList.remove('ex-flash');
@@ -1184,6 +1282,7 @@ async function removeExercise(exId) {
   const gone = active.exercises.find(e => e.id === exId);
   (gone ? gone.sets : []).forEach(st => setSaves.drop(st.id));
   active.exercises = active.exercises.filter(e => e.id !== exId);
+  normalizeGroups(active.exercises, uid);   // a superset of one is a normal exercise again (as on the server)
   renderWorkout();
 }
 
@@ -1279,7 +1378,7 @@ async function swapExercise(name) {
 // always carry the latest order, so fast taps all count and nothing races.
 let orderSending = null, orderDirty = false;
 async function toggleReorder() {
-  if (!active) return;
+  if (!active || ssBusy) return;
   if (!reorderMode) {
     // Send typed values first (they belong to the rows, which move as a whole).
     setSaves.dropWhere(t => !setExists(t));
@@ -1288,12 +1387,12 @@ async function toggleReorder() {
   reorderMode = !reorderMode;
   renderWorkout();
 }
+// A superset moves as one block (js/supersets.js moveUnit).
 function moveExercise(exId, dir) {
-  if (!active) return;
-  const list = active.exercises;
-  const i = list.findIndex(e => e.id === exId), j = i + dir;
-  if (i < 0 || j < 0 || j >= list.length) return;
-  [list[i], list[j]] = [list[j], list[i]];
+  if (!active || ssBusy) return;   // "+ superset" POST in flight: its result lands first
+  const moved = moveUnit(active.exercises, exId, dir);
+  if (!moved) return;
+  active.exercises = moved;
   renderWorkout();
   saveOrder();
 }
@@ -1306,7 +1405,8 @@ async function saveOrder() {
     while (orderDirty && active === sess) {
       orderDirty = false;
       try {
-        await PUT(`/sessions/${sess.id}/exercises/order`, { ids: sess.exercises.map(e => e.id) });
+        // Superset links travel with the order (same queue, latest state).
+        await PUT(`/sessions/${sess.id}/exercises/order`, { ids: sess.exercises.map(e => e.id), supersets: supersetMap(sess.exercises) });
       } catch (err) {
         orderDirty = false;
         const code = err.body && err.body.code;
@@ -1317,13 +1417,220 @@ async function saveOrder() {
         await reloadActive();
         // Workout gone (404) → reloadActive already handled it; no second alert.
         if (err.status === 404 || !active || active.id !== sess.id) return;
-        alert(err.status === 400 && code === 'order_mismatch'
+        alert(err.status === 400 && (code === 'order_mismatch' || code === 'superset_split')
           ? 'This workout changed on another device — reloaded it. Try the move again.'
           : 'Could not save the new order — check your connection. Reloaded the workout.');
       }
     }
   })();
   try { await orderSending; } finally { orderSending = null; }
+}
+
+// ── Supersets (live workout) ──
+// Exercises done back to back share a supersetId (js/supersets.js). Linking,
+// unlinking and splitting change it locally and are saved with the order
+// (saveOrder: one PUT at a time, always the latest state, waits for save taps;
+// FINISH waits for it). "+ superset" adds an exercise already linked.
+function linkNext(exId) {
+  if (!active || ssBusy) return;
+  if (!linkWithNext(active.exercises, exId, uid())) return;
+  renderWorkout();
+  saveOrder();
+}
+function unlinkAt(exId) {
+  if (!active || ssBusy) return;
+  if (!unlinkBefore(active.exercises, exId, uid())) return;
+  renderWorkout();
+  saveOrder();
+}
+function splitSuperset(gid) {
+  if (!active || ssBusy) return;
+  splitGroup(active.exercises, gid);
+  renderWorkout();
+  saveOrder();
+}
+// × on a superset card removes all of its exercises (always asks).
+async function removeSuperset(gid) {
+  await settleSetSaves();
+  if (!active) return;
+  const exs = active.exercises.filter(e => e.supersetId === gid);
+  if (!exs.length) return;
+  const saved = exs.reduce((n, e) => n + e.sets.filter(st => st.savedAt).length, 0);
+  if (!confirm(`Remove ${supersetTitle(exs)}${saved ? ` and ${plural(saved, 'saved set')}` : ''}?`)) return;
+  const sid = active.id;
+  for (const ex of exs) {
+    try {
+      await DELETE(`/sessions/${sid}/exercises/${ex.id}?live=1`);
+    } catch (err) {
+      if (isFinishedErr(err)) { await workoutFinishedElsewhere(); return; }
+      if (err.status === 404) { await reloadActive(); return; }
+      alert('Could not remove the exercise — check your connection and try again.');
+      await reloadActive();
+      return;
+    }
+    if (!active || active.id !== sid) return;
+    ex.sets.forEach(st => setSaves.drop(st.id));
+    active.exercises = active.exercises.filter(e => e.id !== ex.id);
+  }
+  normalizeGroups(active.exercises, uid);
+  renderWorkout();
+}
+// "+ add round": one new set row for each exercise of the superset.
+async function addRound(gid) {
+  if (!active) return;
+  const ids = active.exercises.filter(e => e.supersetId === gid).map(e => e.id);
+  for (const exId of ids) if (!(await postSet(exId))) break;
+  renderWorkout();
+}
+// "+ superset" on a card: pick an exercise to do back to back with it.
+function startSuperset(exId) {
+  if (!active || ssBusy) return;
+  ssAnchorId = exId;
+  openOverlay('superset');
+}
+async function supersetWith(name) {
+  if (!active || ssBusy) return;
+  name = String(name || '').trim();
+  let anchor = active.exercises.find(e => e.id === ssAnchorId);
+  if (!anchor) { closeOverlay(); return; }
+  const existing = workoutExercise(name);
+  if (existing) {
+    // Already in this workout: link that one (it moves right after the superset).
+    closeOverlay();
+    if (existing === anchor || (anchor.supersetId && existing.supersetId === anchor.supersetId)) { focusExerciseCard(existing.id); return; }
+    const list = active.exercises.filter(e => e !== existing);
+    setGroup(existing, null);
+    normalizeGroups(list, uid);
+    const gid = anchor.supersetId || uid();
+    setGroup(anchor, gid);
+    setGroup(existing, gid);   // drops any old roundOffset, so the top-up below counts from round 1
+    insertAfterUnit(list, anchor.id, existing);
+    active.exercises = list;
+    renderWorkout();
+    saveOrder();
+    // Blank rows up to the superset's round count, so its rounds don't show
+    // "—" (and count as done) for this exercise.
+    const unit = supersetOf(existing);
+    const want = unit ? supersetRoundCount(unit.exercises) : 0;
+    ssBusy = true;
+    try {
+      while (existing.sets.length + (existing.roundOffset > 0 ? existing.roundOffset : 0) < want) {
+        if (!(await postSet(existing.id))) break;
+      }
+    } finally { ssBusy = false; }
+    renderWorkout();
+    focusExerciseCard(existing.id);
+    return;
+  }
+  ssBusy = true;
+  try {
+    // A reorder/link on its way carries the full id list: let it land first.
+    await settleSetSaves();
+    if (orderSending) await orderSending;
+    anchor = active && active.exercises.find(e => e.id === ssAnchorId);
+    if (!anchor) { closeOverlay(); return; }
+    const sid = active.id, id = uid();
+    const want = anchor.supersetId || uid();
+    let res;
+    try {
+      res = await POST(`/sessions/${sid}/exercises?live=1`, { id, name, supersetWith: anchor.id, supersetId: want });
+    } catch (err) {
+      if (isFinishedErr(err)) { closeOverlay(); await workoutFinishedElsewhere(); return; }
+      if (err.status === 404) { closeOverlay(); await reloadActive(); return; }
+      if (err.status === 409 && err.body && err.body.id) {
+        await reloadActive();
+        closeOverlay();
+        if (active) focusExerciseCard(err.body.id);
+        return;
+      }
+      alert(err.status === 400 ? nameErrorMsg(err) : 'Could not add exercise — try again.');
+      return;
+    }
+    closeOverlay();
+    if (!active || active.id !== sid) return;
+    anchor = active.exercises.find(e => e.id === anchor.id);
+    if (!anchor || active.exercises.some(e => e.id === id)) { await reloadActive(); return; }
+    const gid = (res && res.supersetId) || want;
+    const unit = supersetOf(anchor);
+    for (const e of unit ? unit.exercises : [anchor]) setGroup(e, gid);
+    const rows = Math.max(1, supersetRoundCount(unit ? unit.exercises : [anchor]));
+    insertAfterUnit(active.exercises, anchor.id, { id, name: (res && res.name) || name, supersetId: gid, sets: [] });
+    // Same number of rounds as the exercise(s) it was linked to.
+    for (let k = 0; k < rows; k++) if (!(await postSet(id))) break;
+    renderWorkout();
+    focusExerciseCard(id);
+  } finally { ssBusy = false; }
+}
+
+// A typed line in the live workout's ADD EXERCISE ("Dips 3x10 + Push-Up 3x10"):
+// add the exercises (linked when 2+), each with its rounds as planned rows
+// (target reps / weight as placeholders, like a started plan).
+async function addParsedToWorkout(r) {
+  if (!active || !r || ssBusy) return;
+  const dup = r.exercises.find(x => workoutExercise(x.name));
+  if (dup) { alert(`${dup.name} is already in this workout.`); return; }
+  ssBusy = true;
+  try {
+    await settleSetSaves();
+    if (orderSending) await orderSending;
+    if (!active) return;
+    closeOverlay();
+    const sid = active.id;
+    const gid = r.superset ? uid() : null;
+    let prev = null;
+    for (const x of r.exercises) {
+      const id = uid();
+      let res;
+      try {
+        res = await POST(`/sessions/${sid}/exercises?live=1`, prev ? { id, name: x.name, supersetWith: prev, supersetId: gid } : { id, name: x.name });
+      } catch (err) {
+        if (isFinishedErr(err)) { await workoutFinishedElsewhere(); return; }
+        if (err.status === 400) alert(nameErrorMsg(err));
+        else if (err.status !== 404 && err.status !== 409) alert('Could not add exercise — try again.');
+        await reloadActive();
+        return;
+      }
+      if (!active || active.id !== sid) return;
+      const g = res && res.supersetId;
+      if (prev && g) for (const e of active.exercises) if (e.supersetId === gid || e.id === prev) setGroup(e, g);
+      const item = { id, name: (res && res.name) || x.name, sets: [], ...(prev && g ? { supersetId: g } : {}) };
+      if (prev) insertAfterUnit(active.exercises, prev, item); else active.exercises.push(item);
+      for (let k = 0; k < x.sets; k++) {
+        const setId = uid();
+        try {
+          await POST(`/sessions/${sid}/exercises/${id}/sets?live=1`, { id: setId, targetReps: x.reps, targetWeight: x.weight ?? null });
+        } catch (err) {
+          if (isFinishedErr(err)) { await workoutFinishedElsewhere(); return; }
+          await reloadActive();
+          return;
+        }
+        item.sets.push({ id: setId, reps: '', weight: '', savedAt: null, targetReps: x.reps, targetWeight: x.weight ?? null });
+      }
+      prev = id;
+    }
+    renderWorkout();
+    if (prev) focusExerciseCard(prev);
+  } finally { ssBusy = false; }
+}
+
+// POST one empty set row (live); true if it was added. Errors are handled
+// (reload / finished elsewhere / alert) before false is returned.
+async function postSet(exId) {
+  if (!active) return false;
+  const sid = active.id;
+  const id = uid();
+  try {
+    await POST(`/sessions/${sid}/exercises/${exId}/sets?live=1`, { id });
+  } catch (err) {
+    if (isFinishedErr(err)) { await workoutFinishedElsewhere(); return false; }
+    if (err.status === 404) { await reloadActive(); return false; }
+    alert('Could not add a set — check your connection and try again.');
+    return false;
+  }
+  const cur = active && active.id === sid && active.exercises.find(e => e.id === exId);
+  if (!cur) return false;
+  if (!cur.sets.some(s => s.id === id)) cur.sets.push({ id, reps: '', weight: '', savedAt: null });
+  return true;
 }
 
 async function addSet(exId) {
@@ -1401,7 +1708,10 @@ function markRowSaved(setId, st) {
       inp.classList.add('saved');
       inp.classList.remove('invalid', 'target');
       inp.readOnly = true;
-      if (inp !== document.activeElement) inp.value = st[inp.dataset.field] ?? '';
+      if (inp !== document.activeElement) {
+        const v = st[inp.dataset.field] ?? '';
+        inp.value = inp.dataset.field === 'weight' && !(setFieldNumber(v) > 0) ? '' : v;   // 0 lb reads "—"
+      }
     });
     const btn = row.querySelector('.set-save-btn');
     if (btn) {
@@ -1470,7 +1780,9 @@ async function saveSet(exId, setId) {
   const s = ex.sets.find(s => s.id === setId);
   if (!s) return;
   if (setErrorText(s)) { showSetErrors(setId, s); return; }
-  if (!setSaveValues(s)) { showEmptySetHint(setId); return; }
+  // Superset rows: a blank weight takes the previous round's (the placeholder).
+  const carry = () => (supersetOf(ex) ? carryWeight(ex, ex.sets.indexOf(s)) : null);
+  if (!setSaveValues(s, carry())) { showEmptySetHint(setId); return; }
   const target = { sessionId: active.id, exId, setId };
   // saveNow waits for an as-you-type save already in flight, THEN reads the
   // values (so a keystroke made meanwhile is what gets saved and shown), and
@@ -1482,7 +1794,7 @@ async function saveSet(exId, setId) {
       if (!setExists(target)) return null;              // removed meanwhile
       if (setErrorText(s)) { showSetErrors(setId, s); return null; }
       // Blank planned fields take the target; 0 × 0 is never saved (js/plans.js).
-      const v = setSaveValues(s);
+      const v = setSaveValues(s, carry());
       if (!v) { showEmptySetHint(setId); return null; }
       setRowLocked(setId, true);   // no typing while the PATCH is out: it would be overwritten
       return { ...v, savedAt: new Date().toISOString() };
@@ -1510,7 +1822,7 @@ async function saveSet(exId, setId) {
     // those values in the row too: a blank planned row otherwise still reads
     // as "nothing logged" and FINISH would offer to discard it.
     // (The timeout fast path in saveNow throws before read(): compute here.)
-    const v = retryable && setExists(target) && !setErrorText(s) && setSaveValues(s);
+    const v = retryable && setExists(target) && !setErrorText(s) && setSaveValues(s, carry());
     if (v) {
       setSaves.schedule(setId, target, { ...v, savedAt: new Date().toISOString() });
       // In place (no re-render), and never into the field being typed in.
@@ -1669,7 +1981,7 @@ function renderHome() {
         <div class="flex-fill">
           <div class="disp-sm">${fmtDate(s.startedAt)}</div>
           <div class="text-d">${plural(s.exercises.length, 'exercise')} · ${plural(s.exercises.reduce((a,e)=>a+e.sets.length,0), 'set')}</div>
-          <div style="margin-top:8px; line-height:2;">${(s.exercises||[]).map(e=>`<span class="pill">${esc(e.name)}</span>`).join('')}</div>
+          <div style="margin-top:8px; line-height:2;">${exercisePills(s)}</div>
         </div>
         <span class="no-shrink" style="color:var(--text-f); font-size:18px;">›</span>
       </div>
@@ -1699,93 +2011,201 @@ function renderWorkout(flashSetId) {
   // Reorder is a mode, so the normal view keeps just swap + × per exercise.
   const bar = active.exercises.length >= 2 ? `
     <div class="section-row" style="margin-top:0">
-      <div class="section-label">${reorderMode ? 'order · tap ↑ ↓' : `exercises · ${active.exercises.length}`}</div>
+      <div class="section-label">${reorderMode ? 'order · tap ↑ ↓ or link' : `exercises · ${active.exercises.length}`}</div>
       <button class="link-btn ${reorderMode ? 'order-done' : ''}" onclick="toggleReorder()">${reorderMode ? 'done' : 'reorder'}</button>
     </div>` : '';
-  if (reorderMode) {
-    const n = active.exercises.length;
-    list.innerHTML = bar + active.exercises.map((ex, i) => `
-      <div class="ex-card compact" id="excard-${esc(ex.id)}">
+  if (reorderMode) { list.innerHTML = bar + reorderHtml(); return; }
+
+  list.innerHTML = bar + supersetUnits(active.exercises).map(u =>
+    u.group ? supersetCardHtml(u, flashSetId) : exerciseCardHtml(u.exercises[0], flashSetId)).join('');
+}
+
+// Reorder mode: compact cards, a superset as one block that moves as a unit.
+// Between neighbours a joint links them; inside a superset "linked · tap to
+// unlink" cuts it there. Every change is sent with the order (saveOrder).
+function reorderHtml() {
+  const units = supersetUnits(active.exercises);
+  const savedOf = (ex) => `${ex.sets.filter(st => st.savedAt).length} of ${plural(ex.sets.length, 'set')} saved`;
+  const arrows = (ui, id, label) => `
+    <div class="order-btns">
+      <button class="mini-btn order-btn" ${ui === 0 ? 'disabled' : ''} onclick="moveExercise(${jsArg(id)},-1)" aria-label="move ${esc(label)} up">↑</button>
+      <button class="mini-btn order-btn" ${ui === units.length - 1 ? 'disabled' : ''} onclick="moveExercise(${jsArg(id)},1)" aria-label="move ${esc(label)} down">↓</button>
+    </div>`;
+  return units.map((u, ui) => {
+    const first = u.exercises[0], last = u.exercises[u.exercises.length - 1];
+    const card = u.group ? `
+      <div class="group-box" id="excard-${esc(first.id)}">
+        <div class="gb-head"><span class="ss-tag">superset</span><span class="flex-fill"></span>${arrows(ui, first.id, supersetTitle(u.exercises))}</div>
+        ${u.exercises.map((ex, k) => `${k ? `<button class="link-joint on" onclick="unlinkAt(${jsArg(ex.id)})" aria-label="unlink ${esc(u.exercises[k - 1].name)} and ${esc(ex.name)}">${CHAIN}<span>linked · tap to unlink</span></button>` : ''}
+          <div class="gb-row"><div class="disp-md">${esc(ex.name)}</div><div class="text-d">${savedOf(ex)}</div></div>`).join('')}
+      </div>`
+      : `
+      <div class="ex-card compact" id="excard-${esc(first.id)}">
         <div class="ex-header">
           <div class="flex-fill">
-            <div class="disp-md">${esc(ex.name)}</div>
-            <div class="text-d">${ex.sets.filter(st => st.savedAt).length} of ${plural(ex.sets.length, 'set')} saved</div>
+            <div class="disp-md">${esc(first.name)}</div>
+            <div class="text-d">${savedOf(first)}</div>
           </div>
-          <div class="order-btns">
-            <button class="mini-btn order-btn" ${i === 0 ? 'disabled' : ''} onclick="moveExercise(${jsArg(ex.id)},-1)" aria-label="move ${esc(ex.name)} up">↑</button>
-            <button class="mini-btn order-btn" ${i === n - 1 ? 'disabled' : ''} onclick="moveExercise(${jsArg(ex.id)},1)" aria-label="move ${esc(ex.name)} down">↓</button>
-          </div>
+          ${arrows(ui, first.id, first.name)}
         </div>
-      </div>`).join('');
-    return;
-  }
-
-  list.innerHTML = bar + active.exercises.map(ex => {
-    const stats = exerciseStats(ex.name);
-    const statsHtml = stats ? `
-      <div class="stat-row">
-        <div class="stat-tag"><span class="stat-label">PR</span><span class="stat-val text-accent">${stats.maxWeight}lb</span></div>
-        <div class="stat-tag"><span class="stat-label">avg</span><span class="stat-val">${stats.avgWeight}lb</span></div>
-      </div>` : '';
-
-    const setsHeaderHtml = ex.sets.length ? `
-      <div class="set-headers">
-        <div class="set-header-cell">#</div>
-        <div class="set-header-cell">REPS</div>
-        <div class="set-header-cell">LB</div>
-        <div class="set-header-cell">SAVE</div>
-        <div></div>
-      </div>` : '';
-
-    // Rows started from a plan show the target as placeholder text.
-    const planned = ex.sets.find(s => s.targetReps != null);
-    const targetHtml = planned
-      ? `<div class="ex-target">target ${esc(planned.targetReps)} reps${planned.targetWeight != null ? ' @ ' + esc(planned.targetWeight) + ' lb' : ''}</div>` : '';
-
-    const setsHtml = ex.sets.map((s, si) => {
-      const saved = !!s.savedAt;
-      const flash = s.id === flashSetId ? 'set-flash' : '';
-      const tgt = !saved && s.targetReps != null;
-      const repsPh = tgt ? esc(s.targetReps) : '—';
-      const wPh = tgt && s.targetWeight != null ? esc(s.targetWeight) : '—';
-      const wLong = wPh.length >= 6 ? 'ph-xs' : wPh.length === 5 ? 'ph-sm' : '';
-      return `
-        <div class="set-row ${flash}" id="setrow-${esc(s.id)}">
-          <div class="set-num ${saved ? 'saved' : ''}">${si+1}</div>
-          <input class="set-input ${saved ? 'saved' : ''} ${tgt ? 'target' : ''} ${!saved && setFieldError('reps', s.reps) ? 'invalid' : ''}" data-field="reps" type="text" inputmode="numeric" autocomplete="off" placeholder="${repsPh}"
-            value="${esc(s.reps)}" ${saved ? 'readonly' : ''}
-            onchange="updateSetField(${jsArg(ex.id)},${jsArg(s.id)},'reps',this.value)"
-            oninput="updateSetField(${jsArg(ex.id)},${jsArg(s.id)},'reps',this.value)">
-          <input class="set-input ${saved ? 'saved' : ''} ${tgt ? 'target ' + wLong : ''} ${!saved && setFieldError('weight', s.weight) ? 'invalid' : ''}" data-field="weight" type="text" inputmode="decimal" autocomplete="off" placeholder="${wPh}"
-            value="${esc(s.weight)}" ${saved ? 'readonly' : ''}
-            onchange="updateSetField(${jsArg(ex.id)},${jsArg(s.id)},'weight',this.value)"
-            oninput="updateSetField(${jsArg(ex.id)},${jsArg(s.id)},'weight',this.value)">
-          ${saved
-            ? `<div class="set-saved-check">✓</div>`
-            : `<button class="set-save-btn" onclick="saveSet(${jsArg(ex.id)},${jsArg(s.id)})">save</button>`
-          }
-          <button class="set-del-btn" onclick="removeSet(${jsArg(ex.id)},${jsArg(s.id)})">×</button>
-        </div>
-        <div class="set-err" id="seterr-${esc(s.id)}">${saved ? '' : esc(setErrorText(s))}</div>`;
-    }).join('');
-
-    return `
-      <div class="ex-card" id="excard-${esc(ex.id)}">
-        <div class="ex-header">
-          <div class="flex-fill">
-            <div class="disp-md">${esc(ex.name)}</div>
-          </div>
-          <div class="ex-actions">
-            <button class="mini-btn ex-swap" onclick="startSwap(${jsArg(ex.id)})" aria-label="swap ${esc(ex.name)} for another exercise">⇄<span class="l">&nbsp;swap</span></button>
-            <button class="ex-del" onclick="removeExercise(${jsArg(ex.id)})" aria-label="remove ${esc(ex.name)}">×</button>
-          </div>
-        </div>
-        <div class="ex-meta">${targetHtml}${statsHtml}</div>
-        ${setsHeaderHtml}
-        ${setsHtml}
-        <button class="btn-ghost" onclick="addSet(${jsArg(ex.id)})">+ add set</button>
       </div>`;
+    const next = units[ui + 1];
+    const joint = next ? `<button class="link-joint" onclick="linkNext(${jsArg(last.id)})">${CHAIN}<span>link ${esc(last.name)} and ${esc(next.exercises[0].name)}</span></button>` : '';
+    return card + joint;
   }).join('');
+}
+
+// Is exercise `ex` part of a superset (2+ linked neighbours)?
+function supersetOf(ex) {
+  const u = supersetUnits(active ? active.exercises : []).find(x => x.exercises.includes(ex));
+  return u && u.group ? u : null;
+}
+
+// One set row of the live workout. `carry`: weight suggested from the
+// previous round (supersets), shown as the placeholder and used by "save".
+function setRowHtml(ex, s, si, { flashSetId, next = false, carry = null } = {}) {
+  const saved = !!s.savedAt;
+  // A saved set without weight (bodyweight, 0) reads "—", like the history.
+  const wVal = saved && !(setFieldNumber(s.weight) > 0) ? '' : s.weight;
+  const flash = s.id === flashSetId ? 'set-flash' : '';
+  const tgt = !saved && s.targetReps != null;
+  const repsPh = tgt ? esc(s.targetReps) : '—';
+  const wSug = saved ? null : (carry ?? (tgt && s.targetWeight != null ? s.targetWeight : null));
+  const wPh = wSug != null ? esc(wSug) : '—';
+  const wLong = wPh.length >= 6 ? 'ph-xs' : wPh.length === 5 ? 'ph-sm' : '';
+  return `
+    <div class="set-row ${flash} ${next ? 'next' : ''}" id="setrow-${esc(s.id)}">
+      <div class="set-num ${saved ? 'saved' : ''}">${next ? '›' : si + 1}</div>
+      <input class="set-input ${saved ? 'saved' : ''} ${tgt ? 'target' : ''} ${!saved && setFieldError('reps', s.reps) ? 'invalid' : ''}" data-field="reps" type="text" inputmode="numeric" autocomplete="off" placeholder="${repsPh}"
+        value="${esc(s.reps)}" ${saved ? 'readonly' : ''} aria-label="${esc(ex.name)} set ${si + 1} reps"
+        onchange="updateSetField(${jsArg(ex.id)},${jsArg(s.id)},'reps',this.value)"
+        oninput="updateSetField(${jsArg(ex.id)},${jsArg(s.id)},'reps',this.value)">
+      <input class="set-input ${saved ? 'saved' : ''} ${wSug != null ? 'target ' + wLong : ''} ${!saved && setFieldError('weight', s.weight) ? 'invalid' : ''}" data-field="weight" type="text" inputmode="decimal" autocomplete="off" placeholder="${wPh}"
+        value="${esc(wVal)}" ${saved ? 'readonly' : ''} aria-label="${esc(ex.name)} set ${si + 1} weight"
+        onchange="updateSetField(${jsArg(ex.id)},${jsArg(s.id)},'weight',this.value)"
+        oninput="updateSetField(${jsArg(ex.id)},${jsArg(s.id)},'weight',this.value)">
+      ${saved
+        ? `<div class="set-saved-check">✓</div>`
+        : `<button class="set-save-btn" onclick="saveSet(${jsArg(ex.id)},${jsArg(s.id)})">save</button>`
+      }
+      <button class="set-del-btn" onclick="removeSet(${jsArg(ex.id)},${jsArg(s.id)})" aria-label="delete set">×</button>
+    </div>
+    <div class="set-err" id="seterr-${esc(s.id)}">${saved ? '' : esc(setErrorText(s))}</div>`;
+}
+const SET_HEADERS = `
+  <div class="set-headers">
+    <div class="set-header-cell">#</div>
+    <div class="set-header-cell">REPS</div>
+    <div class="set-header-cell">LB</div>
+    <div class="set-header-cell">SAVE</div>
+    <div></div>
+  </div>`;
+
+function exerciseCardHtml(ex, flashSetId) {
+  const stats = exerciseStats(ex.name);
+  const statsHtml = stats ? `
+    <div class="stat-row">
+      <div class="stat-tag"><span class="stat-label">PR</span><span class="stat-val text-accent">${stats.maxWeight}lb</span></div>
+      <div class="stat-tag"><span class="stat-label">avg</span><span class="stat-val">${stats.avgWeight}lb</span></div>
+    </div>` : '';
+  // Rows started from a plan show the target as placeholder text.
+  const planned = ex.sets.find(s => s.targetReps != null);
+  const targetHtml = planned
+    ? `<div class="ex-target">target ${esc(planned.targetReps)} reps${planned.targetWeight != null ? ' @ ' + esc(planned.targetWeight) + ' lb' : ''}</div>` : '';
+  return `
+    <div class="ex-card" id="excard-${esc(ex.id)}">
+      <div class="ex-header">
+        <div class="flex-fill">
+          <div class="disp-md">${esc(ex.name)}</div>
+        </div>
+        <div class="ex-actions">
+          <button class="mini-btn ex-swap" onclick="startSwap(${jsArg(ex.id)})" aria-label="swap ${esc(ex.name)} for another exercise">⇄<span class="l">&nbsp;swap</span></button>
+          <button class="ex-del" onclick="removeExercise(${jsArg(ex.id)})" aria-label="remove ${esc(ex.name)}">×</button>
+        </div>
+      </div>
+      <div class="ex-meta">${targetHtml}${statsHtml}</div>
+      ${ex.sets.length ? SET_HEADERS : ''}
+      ${ex.sets.map((s, si) => setRowHtml(ex, s, si, { flashSetId })).join('')}
+      <div class="ex-foot">
+        <button class="btn-ghost" onclick="addSet(${jsArg(ex.id)})">+ add set</button>
+        <button class="btn-ghost ss-add" onclick="startSuperset(${jsArg(ex.id)})" aria-label="superset ${esc(ex.name)} with another exercise">+ superset</button>
+      </div>
+    </div>`;
+}
+
+// A superset as ONE card, logged round by round: round n = set n of each
+// exercise (Dips, Push-Up, rest, repeat). Only the current round (the first
+// not finished) is open; finished rounds fold to one line and later rounds to
+// a quiet "Round 3 · 10 + 10" line — a tap opens either. An exercise with
+// fewer sets makes a half round; one that replaced another mid-superset
+// starts later (roundOffset).
+function supersetCardHtml(u, flashSetId) {
+  const exs = u.exercises, gid = u.group;
+  const rounds = supersetRounds(exs);
+  const firstOpen = rounds.findIndex(r => !roundDone(r));
+  const short = (ex) => ex.name.toLowerCase();
+  // Planned: "target 4 rounds · 8 @ 135 + 8" (same parts as the plan line)
+  const planned = exs.map(e => e.sets.find(s => s.targetReps != null));
+  const targetHtml = planned.some(Boolean)
+    ? `<div class="ex-target">target ${plural(rounds.length, 'round')} · ${esc(supersetParts(planned.map(p => p && { reps: p.targetReps, weight: p.targetWeight })))}</div>` : '';
+  const members = exs.map(ex => `
+      <div class="ss-member">
+        <div class="nm">${esc(ex.name)}</div>
+        <button class="mini-btn ex-swap" onclick="startSwap(${jsArg(ex.id)})" aria-label="swap ${esc(ex.name)} for another exercise">⇄<span class="l">&nbsp;swap</span></button>
+        <button class="ex-del" onclick="removeExercise(${jsArg(ex.id)})" aria-label="remove ${esc(ex.name)}">×</button>
+      </div>`).join('');
+  const cols = `grid-template-columns: 20px repeat(${exs.length}, minmax(0, 1fr)) 22px`;
+  let headersShown = false;
+  const roundsHtml = rounds.map(r => {
+    const key = `${gid}:${r.index}`;
+    const done = roundDone(r);
+    const open = r.index === firstOpen || openRounds.has(key);
+    if (done && !open) {
+      const cells = r.cells.map((c, k) => {
+        if (!c) return `<span class="c">—</span>`;
+        const w = setFieldNumber(c.set.weight);
+        return `<span class="c"><b>${esc(c.set.reps ?? 0)}</b>${w > 0 ? `<span class="nowrap"> × ${esc(w)}</span>` : ''} ${esc(short(exs[k]))}</span>`;
+      }).join('');
+      return `<button class="round-done" style="${cols}" onclick="toggleRound(${jsArg(key)})" aria-label="round ${r.index + 1}, done — show its sets"><span class="n">${r.index + 1}</span>${cells}<span class="ck">✓</span></button>`;
+    }
+    if (!open) {
+      // A later round: one quiet line with what's planned / typed so far.
+      const reps = r.cells.map(c => !c ? null : (setFieldNumber(c.set.reps) > 0 ? setFieldNumber(c.set.reps) : c.set.targetReps ?? null));
+      const what = reps.some(x => x != null) ? ' · ' + reps.map(x => x ?? '—').join(' + ') : '';
+      return `<button class="round-later" onclick="toggleRound(${jsArg(key)})" aria-label="open round ${r.index + 1}">Round ${r.index + 1}${esc(what)}${r.half ? ' · half' : ''}</button>`;
+    }
+    const nextCell = r.index === firstOpen ? r.cells.find(c => c && !c.set.savedAt) : null;
+    const canFold = r.index !== firstOpen;
+    const head = `<span class="t">Round ${r.index + 1}</span><span class="h">${r.half ? 'half round' : ''}${canFold ? (r.half ? ' · ' : '') + 'hide' : ''}</span>`;
+    const hdr = headersShown ? '' : SET_HEADERS;
+    headersShown = true;
+    return `
+      ${canFold ? `<button class="round-head" onclick="toggleRound(${jsArg(key)})">${head}</button>` : `<div class="round-head">${head}</div>`}
+      ${hdr}
+      ${r.cells.map(c => !c ? '' : `<div class="rx-name">${esc(c.ex.name)}</div>` +
+        setRowHtml(c.ex, c.set, r.index, { flashSetId, next: c === nextCell, carry: carryWeight(c.ex, c.k) })).join('')}`;
+  }).join('');
+  return `
+    <div class="ex-card ss2" id="excard-${esc(exs[0].id)}" data-members="${esc(exs.map(e => e.id).join(' '))}">
+      <div class="ex-header">
+        <div class="flex-fill"><span class="ss-tag">superset</span><div class="disp-md ss-title">${esc(supersetTitle(exs))}</div></div>
+        <div class="ex-actions">
+          <button class="mini-btn ex-swap" onclick="splitSuperset(${jsArg(gid)})" aria-label="split ${esc(supersetTitle(exs))} into separate exercises">split</button>
+          <button class="ex-del" onclick="removeSuperset(${jsArg(gid)})" aria-label="remove ${esc(supersetTitle(exs))}">×</button>
+        </div>
+      </div>
+      <div class="ex-meta">${targetHtml}</div>
+      <div class="ss-members">${members}</div>
+      ${roundsHtml}
+      <div class="ex-foot">
+        <button class="btn-ghost ss" onclick="addRound(${jsArg(gid)})">+ add round</button>
+        <button class="btn-ghost ss" onclick="startSuperset(${jsArg(exs[exs.length - 1].id)})" aria-label="add another exercise to this superset">+ superset</button>
+      </div>
+    </div>`;
+}
+function toggleRound(key) {
+  if (openRounds.has(key)) openRounds.delete(key); else openRounds.add(key);
+  renderWorkout();
 }
 
 // ─── Render: History ──────────────────────────────────────────────────────────
@@ -1801,7 +2221,7 @@ function renderHistory() {
         <div class="flex-fill">
           <div class="disp-sm">${fmtDate(s.startedAt)}${s.editedAt ? editedTag(s.editedAt) : ''}</div>
           <div class="text-d">${fmtTime(s.startedAt)}${s.finishedAt ? ' → ' + fmtTime(s.finishedAt) : ''}</div>
-          <div style="margin-top:8px; line-height:2;">${(s.exercises||[]).map(e=>`<span class="pill">${esc(e.name)}</span>`).join('')}</div>
+          <div style="margin-top:8px; line-height:2;">${exercisePills(s)}</div>
         </div>
         <span class="no-shrink" style="color:var(--text-f); font-size:18px;">›</span>
       </div>
@@ -1849,7 +2269,51 @@ function renderDetail() {
     ? `<button class="btn-danger" onclick="deleteWorkout()">DELETE WORKOUT</button>` : '';
   if (detailEditing && editDraft) { renderDetailEdit(); return; }
 
-  el('detail-exercises').innerHTML = (detailSession.exercises||[]).map(ex => {
+  el('detail-exercises').innerHTML = supersetUnits(detailSession.exercises || []).map(u =>
+    u.group ? detailSupersetHtml(u.exercises) : detailExerciseHtml(u.exercises[0])).join('');
+}
+
+// A finished superset: one table, a row per round, a column per exercise
+// ("8 × 135"; reps only for bodyweight), then rounds + each exercise's max
+// (or total reps when it had no weight).
+function detailSupersetHtml(exs) {
+  const rounds = supersetRounds(exs);
+  const cell = (c) => {
+    if (!c) return '<div class="detail-cell dim">—</div>';
+    const r = setFieldNumber(c.set.reps), w = setFieldNumber(c.set.weight);
+    if (!(r > 0) && !(w > 0)) return '<div class="detail-cell dim">—</div>';
+    return `<div class="detail-cell wc">${esc(r > 0 ? r : 0)}${w > 0 ? ` <span class="x"><i>×</i> ${esc(w)}</span>` : ''}</div>`;
+  };
+  const time = (r) => {
+    const t = r.cells.map(c => c && c.set.savedAt).filter(Boolean).sort()[0];
+    return t ? fmtTime(t) : '—';
+  };
+  const stats = exs.map(ex => {
+    const ws = ex.sets.map(st => Number(st.weight) || 0);
+    const label = ex.name.toLowerCase();
+    return ws.some(w => w > 0)
+      ? `<div class="stat-tag"><span class="stat-label">${esc(label)} max</span><span class="stat-val" style="color:var(--warn)">${Math.max(...ws)}lb</span></div>`
+      : `<div class="stat-tag"><span class="stat-label">${esc(label)}</span><span class="stat-val">${ex.sets.reduce((a, st) => a + (Number(st.reps) || 0), 0)}</span></div>`;
+  }).join('');
+  return `
+    <div class="card ss2" style="margin-bottom:14px;">
+      <span class="ss-tag">superset</span>
+      <div class="disp-md" style="margin:6px 0 12px;">${esc(supersetTitle(exs))}</div>
+      <div class="detail-grid ${exs.length >= 3 ? 'n3' : ''}" style="grid-template-columns: 26px repeat(${exs.length}, minmax(0, 1fr)) 58px;">
+        <div class="detail-head">RND</div>
+        ${exs.map(ex => `<div class="detail-head wc">${esc(ex.name.toUpperCase())}</div>`).join('')}
+        <div class="detail-head">TIME</div>
+        ${rounds.map(r => `<div class="detail-cell">${r.index + 1}</div>${r.cells.map(cell).join('')}<div class="detail-cell dim">${time(r)}</div>`).join('')}
+      </div>
+      <div class="stat-row wrap" style="margin-top:12px; padding-top:10px; border-top:1px solid var(--border);">
+        <div class="stat-tag"><span class="stat-label">rounds</span><span class="stat-val">${rounds.length}</span></div>
+        ${stats}
+      </div>
+    </div>`;
+}
+
+function detailExerciseHtml(ex) {
+  {
     // All-time stats come from MY history, so only show them on my own sessions
     const stats = detailOwner ? null : exerciseStats(ex.name);
     const allTimeHtml = stats ? `
@@ -1885,7 +2349,7 @@ function renderDetail() {
         </div>
         ${sessionStatsHtml}
       </div>`;
-  }).join('');
+  }
 }
 
 
@@ -2126,9 +2590,9 @@ async function doneEditing() {
 function renderDetailEdit() {
   const sess = editDraft;
   el('detail-exercises').innerHTML = (sess.exercises || []).map(ex => `
-    <div class="ex-card" id="edcard-${esc(ex.id)}">
+    <div class="ex-card ${ex.supersetId ? 'ss2' : ''}" id="edcard-${esc(ex.id)}">
       <div class="ex-header">
-        <div class="flex-fill"><div class="disp-md">${esc(ex.name)}</div></div>
+        <div class="flex-fill">${ex.supersetId ? '<span class="ss-tag">superset</span>' : ''}<div class="disp-md">${esc(ex.name)}</div></div>
         <button class="ex-del" aria-label="remove exercise" onclick="editRemoveExercise(${jsArg(ex.id)})">×</button>
       </div>
       ${ex.sets.length ? `
@@ -2222,7 +2686,7 @@ function sessionCard(s, onclick, showWho) {
           ${showWho ? `<div class="who">@${esc(s.username)}</div>` : ''}
           <div class="disp-sm">${fmtDate(s.startedAt)}${s.editedAt ? editedTag(s.editedAt) : ''}</div>
           <div class="text-d">${fmtTime(s.startedAt)}${s.finishedAt ? ' → ' + fmtTime(s.finishedAt) : ''} · ${plural((s.exercises||[]).length, 'exercise')} · ${plural(sets, 'set')}</div>
-          <div style="margin-top:8px; line-height:2;">${(s.exercises||[]).map(e=>`<span class="pill">${esc(e.name)}</span>`).join('')}</div>
+          <div style="margin-top:8px; line-height:2;">${exercisePills(s)}</div>
         </div>
         <span class="no-shrink" style="color:var(--text-f); font-size:18px;">›</span>
       </div>
@@ -2900,8 +3364,9 @@ function planCard(p, { who = false, open = '', start = false, friend = false, to
   const title = isRoutine ? esc(p.name)
     : `<span class="nowrap">${esc(fmtDate(planDate(p.plannedFor)))}</span>` + (rel && !isToday && !past ? `<span class="plan-rel">${esc(rel)}</span>` : '');
   const sub = !isRoutine && p.name ? `<div class="text-d">${esc(p.name)}</div>` : '';
-  const lines = (p.exercises || []).map(e =>
-    `<div class="plan-line"><span class="n">${esc(e.name)}</span><span class="t">${esc(fmtTarget(e))}</span></div>`).join('');
+  // A superset is one line: "Dips + Push-Up   3 × 10 + 10".
+  const lines = planLines(p.exercises).map(l =>
+    `<div class="plan-line ${l.superset ? 'ss' : ''}"><span class="n">${esc(l.name)}</span><span class="t">${esc(l.target)}</span></div>`).join('');
   const startBtn = start
     ? `<button class="mini-btn ${isToday && !friend ? 'accent' : ''}" onclick="event.stopPropagation(); startPlan(${Number(p.id)}${friend ? ', true' : ''})">start</button>` : '';
   return `
@@ -2952,10 +3417,21 @@ function renderPlans() {
 }
 
 // ── Editor ──
-const draftOf = (p) => ({
-  id: p.id ?? null, kind: p.kind, name: p.name || '', plannedFor: p.plannedFor || null,
-  exercises: (p.exercises || []).map(e => ({ name: e.name, sets: String(e.sets), reps: String(e.reps), weight: e.weight == null ? '' : String(e.weight) })),
-});
+function draftOf(p) {
+  const d = {
+    id: p.id ?? null, kind: p.kind, name: p.name || '', plannedFor: p.plannedFor || null,
+    exercises: (p.exercises || []).map(e => ({ name: e.name, sets: String(e.sets), reps: String(e.reps), weight: e.weight == null ? '' : String(e.weight),
+      group: e.superset != null ? 'g' + e.superset : null })),   // neighbours with one group = a superset
+  };
+  // A superset has one rounds count (the editor's stepper): old data with
+  // different set counts takes the larger, shown and saved as such.
+  for (const u of supersetUnits(d.exercises, 'group')) {
+    if (!u.group) continue;
+    const n = String(Math.max(...u.exercises.map(e => Number(e.sets) || 0)));
+    for (const e of u.exercises) e.sets = n;
+  }
+  return d;
+}
 function openPlanEditor(draft) {
   planDraft = draft;
   planDraftOrig = JSON.stringify(draft);
@@ -3014,12 +3490,15 @@ function renderPlanEditor() {
   renderPlanList();
 }
 
+// field 'rounds' = the shared sets of a superset (validated as sets).
 function stepperHtml(i, field, val, label) {
+  const lim = field === 'rounds' ? 'sets' : field;
+  label = esc(label);
   return `<div class="st">
       <span class="st-k">${label}</span>
       <div class="js-step">
         <button class="step-btn" onclick="planStep(${i},'${field}',-1)" aria-label="fewer ${label}">−</button>
-        <input class="step-input ${targetError(field, val) ? 'invalid' : ''}" id="pe-${field}-${i}" type="text" inputmode="numeric" autocomplete="off"
+        <input class="step-input ${targetError(lim, val) ? 'invalid' : ''}" id="pe-${field}-${i}" type="text" inputmode="numeric" autocomplete="off"
           aria-label="${label}" value="${esc(val)}" oninput="planField(${i},'${field}',this.value)">
         <button class="step-btn" onclick="planStep(${i},'${field}',1)" aria-label="more ${label}">+</button>
       </div>
@@ -3030,14 +3509,22 @@ function planExErr(e) {
 }
 function renderPlanList() {
   const d = planDraft;
-  el('pe-list').innerHTML = d.exercises.length ? d.exercises.map((e, i) => `
+  const units = supersetUnits(d.exercises, 'group');
+  let i0 = 0;
+  const arrows = (ui, i) => units.length > 1 ? `<div class="order-btns">
+      <button class="mini-btn order-btn" ${ui === 0 ? 'disabled' : ''} onclick="planMove(${i},-1)" aria-label="move up">↑</button>
+      <button class="mini-btn order-btn" ${ui === units.length - 1 ? 'disabled' : ''} onclick="planMove(${i},1)" aria-label="move down">↓</button>
+    </div>` : '';
+  el('pe-list').innerHTML = d.exercises.length ? units.map((u, ui) => {
+    const i = i0;
+    i0 += u.exercises.length;
+    if (!u.group) {
+      const e = u.exercises[0];
+      return `
     <div class="pe-card" id="pe-card-${i}">
       <div class="pe-head">
         <div class="disp-sm flex-fill">${esc(e.name)}</div>
-        ${d.exercises.length > 1 ? `<div class="order-btns">
-          <button class="mini-btn order-btn" ${i === 0 ? 'disabled' : ''} onclick="planMove(${i},-1)" aria-label="move up">↑</button>
-          <button class="mini-btn order-btn" ${i === d.exercises.length - 1 ? 'disabled' : ''} onclick="planMove(${i},1)" aria-label="move down">↓</button>
-        </div>` : ''}
+        ${arrows(ui, i)}
         <button class="ex-del" onclick="removePlanExercise(${i})" aria-label="remove">×</button>
       </div>
       <div class="pe-steps">
@@ -3048,26 +3535,68 @@ function renderPlanList() {
         <input class="w-input ${setFieldError('weight', e.weight) ? 'invalid' : ''}" id="pe-weight-${i}" type="text" inputmode="decimal" autocomplete="off"
           placeholder="optional" aria-label="target weight in lb (optional)" value="${esc(e.weight)}" oninput="planField(${i},'weight',this.value)">
         <span class="st-k">lb</span>
+        <span class="flex-fill"></span>
+        <button class="link-btn ss" onclick="startPlanSuperset(${i})">+ superset</button>
       </div>
       <div class="pe-err" id="pe-err-${i}">${esc(planExErr(e))}</div>
-    </div>`).join('')
+    </div>`;
+    }
+    // A superset: one shared rounds stepper, then reps (and lb) per exercise.
+    const exs = u.exercises;
+    const idx = exs.map((_, k) => i + k);
+    return `
+    <div class="pe-card ss2" id="pe-card-${i}">
+      <div class="pe-head">
+        <div class="flex-fill"><span class="ss-tag">superset</span><div class="disp-sm" style="margin-top:4px">${esc(supersetTitle(exs))}</div></div>
+        ${arrows(ui, i)}
+        <button class="ex-del" onclick="removePlanExercise(${i})" aria-label="remove this superset">×</button>
+      </div>
+      <div class="pe-steps">${stepperHtml(i, 'rounds', exs[0].sets, 'rounds')}</div>
+      <div class="pe-steps wrap" style="margin-top:10px">${exs.map((e, k) => stepperHtml(idx[k], 'reps', e.reps, `${e.name.toLowerCase()} reps`)).join('')}</div>
+      <div class="pe-steps wrap" style="margin-top:10px">${exs.map((e, k) => `
+        <div class="st">
+          <span class="st-k">${esc(e.name.toLowerCase())} lb</span>
+          <input class="w-input col ${setFieldError('weight', e.weight) ? 'invalid' : ''}" id="pe-weight-${idx[k]}" type="text" inputmode="decimal" autocomplete="off"
+            placeholder="optional" aria-label="${esc(e.name)} target weight in lb (optional)" value="${esc(e.weight)}" oninput="planField(${idx[k]},'weight',this.value)">
+        </div>`).join('')}
+      </div>
+      ${idx.map(j => `<div class="pe-err" id="pe-err-${j}">${esc(planExErr(d.exercises[j]))}</div>`).join('')}
+      <div class="link-row" style="justify-content:flex-start; margin-top:4px">
+        <button class="link-btn ss" onclick="splitPlanSuperset(${i})">split into ${exs.length === 2 ? 'two' : 'separate'} exercises</button>
+        <button class="link-btn ss" onclick="startPlanSuperset(${i})">+ superset</button>
+      </div>
+    </div>`;
+  }).join('')
     : `<div class="empty" style="padding:16px 0;">no exercises yet — add one below</div>`;
 }
+// The exercises (draft objects) of the plan unit holding index i.
+function planUnitAt(i) {
+  const d = planDraft;
+  if (!d || !d.exercises[i]) return [];
+  const u = supersetUnits(d.exercises, 'group').find(x => x.exercises.includes(d.exercises[i]));
+  return u ? u.exercises : [];
+}
 // Typing updates the draft in place (no re-render, so the input keeps focus).
+// 'rounds' sets the sets of every exercise in that superset.
 function planField(i, field, val) {
   const e = planDraft && planDraft.exercises[i];
   if (!e) return;
-  e[field] = val;
+  const targets = field === 'rounds' ? planUnitAt(i) : [e];
+  for (const t of targets) t[field === 'rounds' ? 'sets' : field] = val;
   const inp = el(`pe-${field}-${i}`);
-  if (inp) inp.classList.toggle('invalid', !!(field === 'weight' ? setFieldError('weight', val) : targetError(field, val)));
-  el(`pe-err-${i}`).textContent = planExErr(e);
+  if (inp) inp.classList.toggle('invalid', !!(field === 'weight' ? setFieldError('weight', val) : targetError(field === 'rounds' ? 'sets' : field, val)));
+  for (const t of targets) {
+    const j = planDraft.exercises.indexOf(t);
+    const m = el(`pe-err-${j}`);
+    if (m) m.textContent = planExErr(t);
+  }
 }
 function planStep(i, field, delta) {
   const e = planDraft && planDraft.exercises[i];
   if (!e) return;
-  e[field] = String(stepTarget(field, e[field], delta));
-  el(`pe-${field}-${i}`).value = e[field];
-  planField(i, field, e[field]);
+  const v = String(stepTarget(field === 'rounds' ? 'sets' : field, field === 'rounds' ? e.sets : e[field], delta));
+  el(`pe-${field}-${i}`).value = v;
+  planField(i, field, v);
 }
 function planMeta(field, val) {
   if (!planDraft) return;
@@ -3090,17 +3619,98 @@ function syncDateChips() {
     b.classList.toggle('accent', !!planDraft && planDraft.plannedFor === addDays(today, Number(b.dataset.day))));
 }
 // Plans store their order (plan_exercises.position = list index on save).
+// A superset moves as one block.
 function planMove(i, dir) {
   const list = planDraft && planDraft.exercises;
-  const j = i + dir;
-  if (!list || !list[i] || j < 0 || j >= list.length) return;
-  [list[i], list[j]] = [list[j], list[i]];
+  if (!list || !list[i]) return;
+  list.forEach((e, k) => { e.id = k; });   // moveUnit finds items by id
+  const moved = moveUnit(list, i, dir, 'group');
+  list.forEach(e => { delete e.id; });
+  if (!moved) return;
+  planDraft.exercises = moved;
   renderPlanList();
 }
+// × on a card: the exercise, or the whole superset.
 function removePlanExercise(i) {
-  if (!planDraft) return;
-  planDraft.exercises.splice(i, 1);
+  if (!planDraft || !planDraft.exercises[i]) return;
+  const unit = planUnitAt(i);
+  planDraft.exercises = planDraft.exercises.filter(e => !unit.includes(e));
   renderPlanList();
+}
+function splitPlanSuperset(i) {
+  for (const e of planUnitAt(i)) e.group = null;
+  renderPlanList();
+}
+// "+ superset" in the plan editor: pick an exercise to link to this one.
+function startPlanSuperset(i) {
+  if (!planDraft || !planDraft.exercises[i]) return;
+  ssPlanAnchor = i;
+  openOverlay('plan-superset');
+}
+function planSupersetMembers() {
+  return planDraft && ssPlanAnchor >= 0 && planDraft.exercises[ssPlanAnchor] ? planUnitAt(ssPlanAnchor) : [];
+}
+function planSupersetAnchorName() {
+  const m = planSupersetMembers();
+  return m.length ? supersetTitle(m) : '';
+}
+function planSupersetWith(name) {
+  const d = planDraft;
+  const anchor = d && d.exercises[ssPlanAnchor];
+  closeOverlay();
+  if (!anchor) return;
+  name = String(name || '').trim();
+  const members = planUnitAt(ssPlanAnchor);
+  if (members.some(e => sameName(e.name, name))) return;
+  const gid = anchor.group && members.length > 1 ? anchor.group : uid();
+  for (const e of members) e.group = gid;
+  let item = d.exercises.find(e => sameName(e.name, name));
+  const list = d.exercises.filter(e => e !== item);
+  if (item) item.group = gid;   // already in the plan: it moves next to the superset
+  else item = { name, sets: anchor.sets, reps: anchor.reps, weight: '', group: gid };
+  item.sets = anchor.sets;     // one rounds count for the superset
+  list.forEach((e, k) => { e.id = k; });
+  item.id = -1;
+  const at = insertAfterUnit(list, members[members.length - 1].id, item, 'group');
+  list.forEach(e => { delete e.id; });
+  normalizeGroups(list, uid, 'group');
+  d.exercises = list;
+  renderPlanList();
+  flashPlanCard(at);
+}
+function flashPlanCard(idx) {
+  setTimeout(() => {
+    // a superset's card carries its first exercise's index
+    let k = idx;
+    while (k >= 0 && !el('pe-card-' + k)) k--;
+    const card = el('pe-card-' + k);
+    if (!card) return;
+    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    card.classList.remove('ex-flash'); void card.offsetWidth; card.classList.add('ex-flash');
+  }, 120);
+}
+// The parsed line typed into the picker ("Dips + Push-Up 3 × 10 + 10").
+function addParsedLine() {
+  const r = overlayParsed;
+  if (overlayMode === 'workout') return addParsedToWorkout(r);
+  if (!planDraft || !r) return;
+  const dup = r.exercises.find(x => planDraft.exercises.some(e => sameName(e.name, x.name)));
+  if (dup) { alert(`${dup.name} is already in this plan.`); return; }
+  closeOverlay();
+  const gid = r.superset ? uid() : null;
+  const at = planDraft.exercises.length;
+  for (const x of r.exercises) {
+    planDraft.exercises.push({ name: x.name, sets: String(x.sets), reps: String(x.reps), weight: x.weight == null ? '' : String(x.weight), group: gid });
+    // New names join the shared library too, as "create" does (best effort).
+    if (!exercises.some(n => sameName(n, x.name))) {
+      POST('/exercises', { name: x.name }).then(res => {
+        const n = (res && res.name) || x.name;
+        if (!exercises.some(e => sameName(e, n))) { exercises.push(n); sortExercises(); }
+      }).catch(() => {});
+    }
+  }
+  renderPlanList();
+  flashPlanCard(at);
 }
 function addExerciseToPlan(name) {
   if (!planDraft) return;
@@ -3115,16 +3725,11 @@ function addExerciseToPlan(name) {
       sets: last && !targetError('sets', last.sets) ? last.sets : String(DEFAULT_TARGET.sets),
       reps: last && !targetError('reps', last.reps) ? last.reps : String(DEFAULT_TARGET.reps),
       weight: '',
+      group: null,
     });
     renderPlanList();
   }
-  const idx = i === -1 ? planDraft.exercises.length - 1 : i;
-  setTimeout(() => {
-    const card = el('pe-card-' + idx);
-    if (!card) return;
-    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    card.classList.remove('ex-flash'); void card.offsetWidth; card.classList.add('ex-flash');
-  }, 120);
+  flashPlanCard(i === -1 ? planDraft.exercises.length - 1 : i);
 }
 
 // '' if the draft can be saved, else a message (and the bad fields go red).
@@ -3135,13 +3740,14 @@ function validatePlanDraft() {
   if (!d.exercises.length) return 'Add at least one exercise.';
   const bad = d.exercises.findIndex(e => planExErr(e));
   if (bad !== -1) {
-    el('pe-card-' + bad)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    (el('pe-err-' + bad)?.closest('.pe-card'))?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     return `Fix ${d.exercises[bad].name}: sets ${PLAN_LIMITS.sets.join('–')}, reps ${PLAN_LIMITS.reps.join('–')}, weight 0–9999.99 lb.`;
   }
   return '';
 }
 const planExercisesBody = () => planDraft.exercises.map(e => ({
   name: e.name, sets: Number(e.sets), reps: Number(e.reps), weight: setFieldNumber(e.weight),
+  ...(e.group ? { superset: String(e.group) } : {}),   // neighbours with the same value = a superset
 }));
 
 let planBusy = false;   // one save/start/delete at a time (double taps do nothing)
@@ -3276,13 +3882,20 @@ function fitOverlayToViewport() {
   o.style.height = vv.height + 'px';
 }
 function openOverlay(mode = 'workout') {
-  overlayMode = mode === 'plan' || mode === 'swap' ? mode : 'workout';
+  overlayMode = ['plan', 'swap', 'superset', 'plan-superset'].includes(mode) ? mode : 'workout';
   if (overlayMode !== 'swap') swapFromId = null;
+  if (overlayMode !== 'superset') ssAnchorId = null;
+  if (overlayMode !== 'plan-superset') ssPlanAnchor = -1;
   const from = overlayMode === 'swap' && active && active.exercises.find(e => e.id === swapFromId);
-  el('overlay-title').textContent = from ? 'SWAP EXERCISE' : 'ADD EXERCISE';
-  el('overlay-sub').innerHTML = from ? `replacing <span style="color:var(--text)">${esc(from.name)}</span>` : '';
-  el('overlay-sub').style.display = from ? '' : 'none';
+  // "+ superset": SUPERSET WITH DIPS (or with the whole superset it is in)
+  const with_ = overlayMode === 'superset' ? supersetAnchorName()
+    : overlayMode === 'plan-superset' ? planSupersetAnchorName() : '';
+  el('overlay-title').textContent = from ? 'SWAP EXERCISE' : with_ ? `SUPERSET WITH ${with_.toUpperCase()}` : 'ADD EXERCISE';
+  el('overlay-sub').innerHTML = from ? `replacing <span style="color:var(--text)">${esc(from.name)}</span>`
+    : with_ ? `done back to back with <span style="color:var(--text)">${esc(with_)}</span>, then rest` : '';
+  el('overlay-sub').style.display = from || with_ ? '' : 'none';
   el('ex-filter').value = '';
+  el('ex-filter').placeholder = overlayMode === 'plan' ? 'e.g. Dips 3x10 + Rows 3x8' : 'search or type new...';
   renderOverlay();
   el('overlay').classList.add('open');
   if (window.visualViewport) {
@@ -3315,13 +3928,30 @@ function closeOverlay() {
   el('overlay').style.height = '';
 }
 function overlayBgClick(e) { if (e.target === el('overlay')) closeOverlay(); }
+// Title for "+ superset": the exercise, or the superset it is already in.
+function supersetAnchorName() {
+  const a = active && active.exercises.find(e => e.id === ssAnchorId);
+  if (!a) return '';
+  const u = supersetOf(a);
+  return u ? supersetTitle(u.exercises) : a.name;
+}
 
 function renderOverlay() {
   const filter = el('ex-filter').value.trim();
   const filtered = exercises.filter(e => e.toLowerCase().includes(filter.toLowerCase()));
 
   const createBtn = el('create-btn-container');
-  if (filter && !exercises.some(e => e.toLowerCase() === filter.toLowerCase())) {
+  // Plan editor: a typed line like "Dips + Push-Up 3 × 10 + 10" (or "Squat
+  // 5x5", "Dips 3x10 + Pushups 3x10") adds it with its targets, linked.
+  // The live workout too: "add superset …" adds them linked, with their rounds.
+  overlayParsed = (overlayMode === 'plan' || overlayMode === 'workout') && /\d/.test(filter) ? parsePlanLine(filter, exercises) : null;
+  // Text that looks like a plan line is never offered as a new library name.
+  const lineLike = /\d\s*[x×*]\s*\d/i.test(filter) || filter.includes('+');
+  if (overlayParsed) {
+    const ex = overlayParsed.exercises;
+    const label = overlayParsed.superset ? `${supersetTitle(ex)} · ${fmtSupersetTarget(ex)}` : `${ex[0].name} · ${fmtTarget(ex[0])}`;
+    createBtn.innerHTML = `<button class="ex-create-btn" onclick="addParsedLine()">＋ add ${overlayParsed.superset ? 'superset ' : ''}${esc(label)}</button>`;
+  } else if (filter && !lineLike && !exercises.some(e => e.toLowerCase() === filter.toLowerCase())) {
     createBtn.innerHTML = `<button class="ex-create-btn" data-name="${esc(filter)}">＋ create "${esc(filter)}"</button>`;
   } else {
     createBtn.innerHTML = '';
@@ -3359,6 +3989,14 @@ async function createAndAdd(name) {
 }
 // The sheet is shared by the live workout and the plan editor.
 function overlayTag(name) {
+  if (overlayMode === 'superset') {
+    if (overlayIsCurrent(name)) return ' <span style="color:var(--text-d); font-size:10px;">in this superset</span>';
+    return workoutExercise(name) ? ' <span style="color:var(--text-d); font-size:10px;">in this workout · link</span>' : '';
+  }
+  if (overlayMode === 'plan-superset') {
+    if (overlayIsCurrent(name)) return ' <span style="color:var(--text-d); font-size:10px;">in this superset</span>';
+    return planDraft && planDraft.exercises.some(e => sameName(e.name, name)) ? ' <span style="color:var(--text-d); font-size:10px;">in this plan · link</span>' : '';
+  }
   if (overlayMode === 'swap') {
     const from = active && active.exercises.find(e => e.id === swapFromId);
     if (from && sameName(from.name, name)) return ' <span style="color:var(--text-d); font-size:10px;">current</span>';
@@ -3367,17 +4005,26 @@ function overlayTag(name) {
   return overlayHas(name) ? ' <span style="color:var(--accent-t); font-size:10px;">✓ added</span>' : '';
 }
 function overlayIsCurrent(name) {
+  if (overlayMode === 'superset') {
+    const a = active && active.exercises.find(e => e.id === ssAnchorId);
+    const u = a && (supersetOf(a) || { exercises: [a] });
+    return !!u && u.exercises.some(e => sameName(e.name, name));
+  }
+  if (overlayMode === 'plan-superset') return planSupersetMembers().some(e => sameName(e.name, name));
   const from = overlayMode === 'swap' && active && active.exercises.find(e => e.id === swapFromId);
   return !!from && sameName(from.name, name);
 }
 function overlayHas(name) {
-  if (overlayMode === 'swap') return false;   // swap handles a name already in the workout itself
+  // swap / superset handle a name already in the workout (or plan) themselves
+  if (overlayMode === 'swap' || overlayMode === 'superset' || overlayMode === 'plan-superset') return false;
   return overlayMode === 'plan'
     ? !!(planDraft && planDraft.exercises.some(e => sameName(e.name, name)))
     : !!workoutExercise(name);
 }
 function pickExercise(name) {
   if (overlayMode === 'swap') return swapExercise(name);
+  if (overlayMode === 'superset') return supersetWith(name);
+  if (overlayMode === 'plan-superset') return planSupersetWith(name);
   return overlayMode === 'plan' ? addExerciseToPlan(name) : addExerciseToSession(name);
 }
 
@@ -3419,7 +4066,7 @@ el('manage-list').addEventListener('keydown', e => {
 // not at the next tap.
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || !active) return;
-  if (finishing || swapBusy || orderSending) return;   // they reconcile on their own
+  if (finishing || swapBusy || ssBusy || orderSending) return;   // they reconcile on their own
   reloadActive();
 });
 
@@ -3438,6 +4085,8 @@ Object.assign(window, {
   openPlans, setPlansTab, newPlan, editPlan, startPlan, savePlan, deletePlan, saveAsRoutine,
   planStep, planField, planMeta, planDateQuick, removePlanExercise, startFromEditor, planFromRoutine,
   discardWorkout,
+  linkNext, unlinkAt, splitSuperset, removeSuperset, addRound, startSuperset, toggleRound,
+  splitPlanSuperset, startPlanSuperset, addParsedLine,
 });
 
 // ─── Boot: require a valid token before loading the app ───────────────────────

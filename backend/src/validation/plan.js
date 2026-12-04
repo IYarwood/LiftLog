@@ -43,7 +43,31 @@ function isPlanDate(s) {
     dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
 }
 
-// body: { kind, name?, plannedFor?, exercises: [{ name, sets, reps, weight? }] }
+// Supersets: each exercise may carry `superset` (any number or short text;
+// null/omitted = not linked). Exercises NEXT TO EACH OTHER with the same value
+// are one superset. Stored as 1, 2, ... in plan order; a value on a single
+// exercise (nothing next to it shares it) is dropped. The same value used for
+// two separate runs makes two supersets.
+function readGroupKey(v) {
+  if (v === undefined || v === null || v === '') return { key: null };
+  if (typeof v === 'number' && Number.isFinite(v)) return { key: 'n' + v };
+  if (typeof v === 'string' && v.length <= 64) return { key: 's' + v };
+  return { bad: true };
+}
+function numberGroups(keys) {
+  const out = keys.map(() => null);
+  let n = 0, i = 0;
+  while (i < keys.length) {
+    if (keys[i] === null) { i++; continue; }
+    let j = i;
+    while (j + 1 < keys.length && keys[j + 1] === keys[i]) j++;
+    if (j > i) { n++; for (let k = i; k <= j; k++) out[k] = n; }
+    i = j + 1;
+  }
+  return out;
+}
+
+// body: { kind, name?, plannedFor?, exercises: [{ name, sets, reps, weight?, superset? }] }
 // `kind` is taken from `fixedKind` when given (PUT can't change it).
 // Returns { plan: { kind, name, plannedFor, exercises } } or { error }.
 function parsePlan(body, fixedKind) {
@@ -72,6 +96,7 @@ function parsePlan(body, fixedKind) {
     return { error: `at most ${MAX_PLAN_EXERCISES} exercises` };
   }
   const exercises = [];
+  const keys = [];
   const seen = new Set();
   for (const raw of body.exercises) {
     const e = raw && typeof raw === 'object' ? raw : {};
@@ -86,12 +111,17 @@ function parsePlan(body, fixedKind) {
     if (reps === null) return { error: `reps must be a whole number from ${MIN_REPS} to ${MAX_REPS}` };
     const w = readWeight(e.weight);
     if (w.bad) return { error: `weight must be a number from 0 to ${MAX_WEIGHT}` };
+    const g = readGroupKey(e.superset);
+    if (g.bad) return { error: 'superset must be a number or short text' };
+    keys.push(g.key);
     exercises.push({ name: exName, sets, reps, weight: w.value });
   }
+  // Linked exercises carry `superset` (1, 2, ...); others have none.
+  numberGroups(keys).forEach((g, i) => { if (g !== null) exercises[i].superset = g; });
   return { plan: { kind, name, plannedFor, exercises } };
 }
 
 module.exports = {
-  parsePlan, isPlanDate,
+  parsePlan, isPlanDate, numberGroups,
   MIN_SETS, MAX_SETS, MIN_REPS, MAX_REPS, MAX_PLAN_EXERCISES, MAX_PLAN_NAME_LENGTH,
 };

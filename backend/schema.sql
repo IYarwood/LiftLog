@@ -57,6 +57,12 @@ CREATE TABLE IF NOT EXISTS session_exercises (
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- Supersets: exercises of one workout with the same superset_id are done back
+-- to back (one group, contiguous by position). NULL = a normal exercise.
+ALTER TABLE session_exercises ADD COLUMN IF NOT EXISTS superset_id TEXT;
+-- Rounds a superset member starts late by (a swap mid-superset); NULL = 0.
+ALTER TABLE session_exercises ADD COLUMN IF NOT EXISTS round_offset INTEGER;
+
 CREATE TABLE IF NOT EXISTS sets (
   id TEXT PRIMARY KEY,           -- client-generated uid
   session_exercise_id TEXT NOT NULL REFERENCES session_exercises(id) ON DELETE CASCADE,
@@ -114,6 +120,8 @@ CREATE TABLE IF NOT EXISTS plan_exercises (
   target_weight NUMERIC(6,2) CHECK (target_weight >= 0)
 );
 CREATE INDEX IF NOT EXISTS idx_plan_exercises_plan ON plan_exercises(plan_id);
+-- Supersets in a plan/routine: contiguous exercises with the same number.
+ALTER TABLE plan_exercises ADD COLUMN IF NOT EXISTS superset_group INTEGER;
 
 -- A one-off plan that was started is soft-consumed: it points at the live
 -- session it became and is hidden everywhere. Finishing that workout deletes

@@ -168,8 +168,10 @@ async function fetchSession(sessionId, userId) {
 // Swap 'split' inside a superset (see the swap route): `from` (now only its
 // saved sets) leaves the group and goes right above it; the replacement
 // `newId` (inserted right after `from`) joins the group at from's place,
-// starting `savedCount` rounds later than from did. Positions become 0..n-1.
-async function swapOutOfSuperset(client, sessionId, from, newId, savedCount) {
+// starting `skip` rounds later than from did (skip = index of from's first
+// unsaved row; the moved rows are laid out one per round from there).
+// Positions become 0..n-1.
+async function swapOutOfSuperset(client, sessionId, from, newId, skip) {
   const r = await client.query(
     'SELECT id, superset_id FROM session_exercises WHERE session_id = $1 ORDER BY position ASC, created_at ASC, id ASC',
     [sessionId]
@@ -187,7 +189,7 @@ async function swapOutOfSuperset(client, sessionId, from, newId, savedCount) {
   await client.query('UPDATE session_exercises SET superset_id = NULL, round_offset = NULL WHERE id = $1', [from.id]);
   await client.query(
     'UPDATE session_exercises SET superset_id = $1, round_offset = $2 WHERE id = $3',
-    [from.superset_id, (from.round_offset || 0) + savedCount, newId]
+    [from.superset_id, (from.round_offset || 0) + skip, newId]
   );
 }
 
@@ -685,7 +687,7 @@ router.post('/:id/exercises/:exId/swap', async (req, res) => {
       return fail(400, { error: 'pick a different exercise to swap to' });
     }
     const sets = await client.query(
-      'SELECT id, saved_at FROM sets WHERE session_exercise_id = $1 FOR UPDATE',
+      'SELECT id, saved_at FROM sets WHERE session_exercise_id = $1 ORDER BY position ASC, created_at ASC, id ASC FOR UPDATE',
       [from.id]
     );
     const savedCount = sets.rows.filter(r => r.saved_at).length;
@@ -732,7 +734,12 @@ router.post('/:id/exercises/:exId/swap', async (req, res) => {
       // sets and LEAVES the superset, as a normal card right above it; the
       // replacement takes its place in the group and continues at the next
       // unfinished round (round_offset), lined up with its partners.
-      if (from.superset_id) await swapOutOfSuperset(client, req.params.id, from, exerciseId, savedCount);
+      // Its first round = the round of the first UNSAVED row (rounds 1 and 3
+      // saved, 2 not → it starts at round 2); its rows follow on from there.
+      if (from.superset_id) {
+        const firstUnsaved = sets.rows.findIndex(r => !r.saved_at);
+        await swapOutOfSuperset(client, req.params.id, from, exerciseId, firstUnsaved === -1 ? sets.rows.length : firstUnsaved);
+      }
     }
     // merged away: its superset may be down to one exercise.
     await normalizeSupersets(client, req.params.id);
@@ -797,6 +804,10 @@ router.post('/:id/exercises/:exId/sets', async (req, res) => {
   const { id } = req.body;
   if (!id) return res.status(400).json({ error: 'id required' });
   const tReps = req.body.targetReps ?? null, tWeight = req.body.targetWeight ?? null;
+  // Planned rows only in a live workout: the edit-a-finished-workout flow never makes them.
+  if ((tReps !== null || tWeight !== null) && !isLive(req)) {
+    return res.status(400).json({ error: 'targetReps/targetWeight are for a live workout (?live=1)' });
+  }
   if (tReps !== null && !(Number.isInteger(tReps) && tReps >= 1 && tReps <= 100)) {
     return res.status(400).json({ error: 'targetReps must be a whole number from 1 to 100' });
   }

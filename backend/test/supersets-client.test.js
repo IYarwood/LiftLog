@@ -222,3 +222,33 @@ test('share card: a late-joining member (offset) starts in its round column', as
   const round3 = xs('3')[0];                       // the "3" over the third column
   assert.ok(xs('×12').includes(round3), 'Bench Dips set 1 sits under round 3');
 });
+
+test('round 2 #1: any change of group drops a local roundOffset (link, unlink, split, normalize)', async () => {
+  const s = await load('supersets.js');
+  const mk = () => [{ ...ex('a', 'g', [{}]), roundOffset: 2 }, ex('b', 'g', [{}, {}, {}]), ex('c', null)];
+  let l = mk(); s.splitGroup(l, 'g');
+  assert.strictEqual(l[0].roundOffset, undefined, 'split');
+  l = mk(); s.unlinkBefore(l, 'b', 'n');           // a left alone → normalized to none
+  assert.strictEqual(l[0].roundOffset, undefined, 'unlink');
+  l = mk(); s.linkWithNext(l, 'b', 'n');            // same group kept → offset kept
+  assert.strictEqual(l[0].roundOffset, 2, 'link keeping its group keeps it');
+  l = [{ ...ex('a', 'h', [{}]), roundOffset: 2 }, ex('b', 'g', [{}])]; s.linkWithNext(l, 'a', 'n');
+  assert.deepStrictEqual([l[0].supersetId, l[0].roundOffset], ['n', undefined], 'two lone ids → a new group');
+  l = [ex('x', 'h', [{}]), { ...ex('a', 'g', [{}]), roundOffset: 2 }, ex('b', 'g', [{}])]; s.linkWithNext(l, 'x', 'n');
+  assert.deepStrictEqual([l[0].supersetId, l[1].supersetId, l[1].roundOffset], ['g', 'g', 2], 'x joins g; a stays in g, keeps its offset');
+  l = [{ ...ex('a', 'g', [{}]), roundOffset: 1 }, ex('c', null)]; s.normalizeGroups(l, () => 'N');
+  assert.strictEqual(l[0].roundOffset, undefined, 'normalize (lone)');
+  const e = { ...ex('a', 'g'), roundOffset: 3 }; s.setGroup(e, 'g');
+  assert.strictEqual(e.roundOffset, 3);
+  s.setGroup(e, 'z');
+  assert.strictEqual(e.roundOffset, undefined);
+});
+
+test('round 2 #1: "+ superset" on an existing exercise sets its group via setGroup before the row top-up', () => {
+  const html = require('node:fs').readFileSync(path.resolve(__dirname, '../../frontend/index.html'), 'utf8');
+  const i = html.indexOf('async function supersetWith(name)');
+  const body = html.slice(i, html.indexOf('ssBusy = true;\n  try {\n    // A reorder', i));
+  assert.match(body, /setGroup\(existing, gid\)/);
+  assert.ok(body.indexOf('setGroup(existing, gid)') < body.indexOf('existing.roundOffset'), 'offset cleared before the top-up reads it');
+  assert.doesNotMatch(html, /\.supersetId = (gid|g|null);/, 'no direct group writes left');
+});

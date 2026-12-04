@@ -11,6 +11,14 @@ import { setFieldNumber } from './setFields.js?v=dev';
 
 const keyOf = (e, field) => (e && e[field] != null && e[field] !== '' ? e[field] : null);
 
+// Put exercise `e` in group `g` (null = none). A change of group drops its
+// roundOffset: the offset only lines it up inside the group it was swapped
+// into (the server clears it the same way).
+export function setGroup(e, g, field = 'supersetId') {
+  if (keyOf(e, field) !== g) delete e.roundOffset;
+  e[field] = g;
+}
+
 // [{ group: id|null, exercises: [...] }] in order: each run of 2+ neighbours
 // with the same id is one unit; everything else is a unit of one.
 export function supersetUnits(list, field = 'supersetId') {
@@ -41,7 +49,7 @@ export function normalizeGroups(list, makeId, field = 'supersetId') {
     if (j === i) want = null;
     else if (used.has(g)) want = makeId();
     if (want !== null) used.add(want);
-    for (let k = i; k <= j; k++) list[k][field] = want;
+    for (let k = i; k <= j; k++) setGroup(list[k], want, field);
     i = j + 1;
   }
   return list;
@@ -62,7 +70,7 @@ export function linkWithNext(list, leftId, newId, field = 'supersetId') {
   const i = unitIndexOf(units, leftId);
   if (i < 0 || i + 1 >= units.length) return false;
   const g = units[i].group || units[i + 1].group || newId;
-  for (const e of [...units[i].exercises, ...units[i + 1].exercises]) e[field] = g;
+  for (const e of [...units[i].exercises, ...units[i + 1].exercises]) setGroup(e, g, field);
   return true;
 }
 
@@ -73,14 +81,14 @@ export function unlinkBefore(list, rightId, newId, field = 'supersetId') {
   if (k <= 0) return false;
   const g = keyOf(list[k], field);
   if (g === null || keyOf(list[k - 1], field) !== g) return false;
-  for (let j = k; j < list.length && keyOf(list[j], field) === g; j++) list[j][field] = newId;
+  for (let j = k; j < list.length && keyOf(list[j], field) === g; j++) setGroup(list[j], newId, field);
   normalizeGroups(list, () => newId + '_', field);
   return true;
 }
 
 // Unlink every exercise of group `g` (mutates).
 export function splitGroup(list, g, field = 'supersetId') {
-  for (const e of list) if (keyOf(e, field) === g) e[field] = null;
+  for (const e of list) if (keyOf(e, field) === g) setGroup(e, null, field);
 }
 
 // Move the unit holding `id` one unit up (dir -1) or down (+1); returns the

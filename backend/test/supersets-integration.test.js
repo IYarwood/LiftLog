@@ -257,6 +257,37 @@ describe('supersets (integration, real test DB)', { skip }, () => {
     await del('ben', `/api/sessions/${s3}?discard=1`);
   });
 
+  test('round 2 #2: swap mid-superset with non-contiguous saved rounds starts at the first unsaved round', async () => {
+    const s4 = ID('s4');
+    assert.strictEqual((await post('ben', '/api/sessions', { id: s4, startedAt: now() })).status, 200);
+    for (const [k, n] of [['v1', 'Dips'], ['v2', 'Push-Up']]) {
+      await post('ben', `/api/sessions/${s4}/exercises?live=1`, { id: ID(k), name: n });
+      for (let i = 0; i < 4; i++) await post('ben', `/api/sessions/${s4}/exercises/${ID(k)}/sets?live=1`, { id: ID(k + 's' + i) });
+    }
+    await put('ben', `/api/sessions/${s4}/exercises/order`, { ids: [ID('v1'), ID('v2')], supersets: { [ID('v1')]: '_q', [ID('v2')]: '_q' } });
+    // Dips: rounds 1 and 3 saved, 2 and 4 not
+    for (const i of [0, 2]) await patch('ben', `/api/sessions/${s4}/exercises/${ID('v1')}/sets/${ID('v1s' + i)}?live=1`, { reps: 10, savedAt: now() });
+    const r = await post('ben', `/api/sessions/${s4}/exercises/${ID('v1')}/swap`, { name: 'Bench Dips' });
+    assert.strictEqual(r.body.mode, 'split');
+    assert.deepStrictEqual(layout(r.body.session), [['Dips', null], ['Bench Dips', '_q'], ['Push-Up', '_q']]);
+    assert.strictEqual(r.body.session.exercises[1].roundOffset, 1, 'round 2 = first unsaved, not savedCount (2)');
+    assert.strictEqual(r.body.session.exercises[1].sets.length, 2);
+    await del('ben', `/api/sessions/${s4}?discard=1`);
+  });
+
+  test('round 2 #3: set targets only on a live write', async () => {
+    const s5 = ID('s5');
+    assert.strictEqual((await post('ben', '/api/sessions', { id: s5, startedAt: now() })).status, 200);
+    await post('ben', `/api/sessions/${s5}/exercises?live=1`, { id: ID('w1'), name: 'Dips' });
+    const no = await post('ben', `/api/sessions/${s5}/exercises/${ID('w1')}/sets`, { id: ID('w1a'), targetReps: 10 });
+    assert.strictEqual(no.status, 400);
+    assert.strictEqual((await post('ben', `/api/sessions/${s5}/exercises/${ID('w1')}/sets`, { id: ID('w1b') })).status, 200, 'plain add still fine');
+    assert.strictEqual((await post('ben', `/api/sessions/${s5}/exercises/${ID('w1')}/sets?live=1`, { id: ID('w1c'), targetReps: 10 })).status, 200);
+    const st = (await active('ben')).exercises[0].sets;
+    assert.deepStrictEqual(st.map(x => x.targetReps), [null, 10]);
+    await del('ben', `/api/sessions/${s5}?discard=1`);
+  });
+
   let planId;
   test('plans: superset groups are validated, numbered, stored and returned', async () => {
     const exercises = [

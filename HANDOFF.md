@@ -574,7 +574,7 @@ becomes its runs. 2+ exercises per group are supported.
 |--------|------|-------|
 | PUT | `/api/sessions/:id/exercises/order` | Optional `supersets: { <exId>: <groupId> }` for every LINKED exercise (client-made ids, `_` + letters/digits ≤ 64; `{}` = none). Omitted = keep the stored groups. 400 `superset_split` if a group isn't contiguous in `ids`. Link/unlink/split all go through this call, so they share the reorder's one-at-a-time queue and its guards (409 `already_finished`, 404, `order_mismatch`) |
 | POST | `/api/sessions/:id/exercises` | Optional `supersetWith: <exId>` (+ `supersetId`): positions are renumbered 0..n-1 first (old data can hold ties), then the new exercise goes right after that exercise's superset and is linked to it (the anchor's group id wins). 404 if the anchor isn't in the workout. Response adds `supersetId` — the stored one, read back after normalizing |
-| POST | `/api/sessions/:id/exercises/:exId/sets` | Optional `targetReps` (1–100) / `targetWeight` (0–9999.99, needs targetReps): a planned row. Used when a typed line is added to a live workout |
+| POST | `/api/sessions/:id/exercises/:exId/sets` | Optional `targetReps` (1–100) / `targetWeight` (0–9999.99, needs targetReps): a planned row, **live writes only** (`?live=1`, else 400). Used when a typed line is added to a live workout |
 | DELETE | `/api/sessions/:id/exercises/:exId` | One statement: removing one of a superset of two also unlinks the other |
 | POST | `/api/plans`, PUT `/api/plans/:id` | Exercises may carry `superset` (number or short text): neighbours with the same value are one superset; stored/returned as 1, 2, … |
 | POST | `/api/plans/:id/start` | Own or a friend's plan: the new workout's exercises start linked |
@@ -582,15 +582,17 @@ becomes its runs. 2+ exercises per group are supported.
 Swap inside a superset: `renamed` keeps the group; `merged` away → the group is re-checked.
 `split` (the old exercise has saved sets, i.e. some rounds are done): the old exercise keeps
 its saved sets and **leaves** the superset, as a normal card right above it; the replacement
-takes its place in the group with `round_offset` = old offset + its saved count, so it
-continues at the next unfinished round, lined up with its partners (`roundOffset` in the
+takes its place in the group with `round_offset` = old offset + the index of the old
+exercise's FIRST UNSAVED row, so it continues at that round, lined up with its partners
+(rounds 1 and 3 saved, 2 not → it starts at round 2; its moved rows follow one per round) (`roundOffset` in the
 API; rounds, history and the share card all honour it). The group never grows a dead member.
 
 **Client** (`frontend/js/supersets.js` pure helpers; UI in `index.html`):
 - Live workout: a superset is ONE card "Dips + Push-Up", logged round by round. Only the
   current round (first not finished) is open, with the REPS/LB header once; finished rounds
   fold to one line and later rounds to a quiet "Round 3 · 10 + 10" line (tap opens either).
-  Uneven sets = a "half round". **split** unlinks;
+  Uneven sets = a "half round". Locally, any change of an exercise's group drops its
+  `roundOffset` (`setGroup` in `js/supersets.js`), as the server does. **split** unlinks;
   × removes the whole superset (asks); each exercise has its own ⇄ swap and × in the card.
   **+ add round** adds one set row to each exercise. **+ superset** on any card opens the
   picker ("SUPERSET WITH DIPS"): a new exercise is added linked (with as many set rows as

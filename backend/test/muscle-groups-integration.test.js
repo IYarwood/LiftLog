@@ -117,6 +117,14 @@ describe('muscle groups (integration, real test DB)', { skip }, () => {
     assert.strictEqual(res.status, 400);
     assert.strictEqual(await groupOf(N('Edit3')), 'core');
 
+    // group only: a lower-case name stays exactly as stored (no Title Casing)
+    await pool.query("INSERT INTO exercises (name) VALUES ($1)", [N('lower case')]);
+    res = await patch(N('lower case'), { group: 'quads' });
+    assert.deepStrictEqual(res.body, { ok: true, name: N('lower case'), group: 'quads' });
+    assert.strictEqual(await groupOf(N('lower case')), 'quads');
+    res = await patch(N('missing'), { group: 'quads' });
+    assert.strictEqual(res.status, 404);
+
     res = await patch(N('Edit3'), { name: N('Edit3'), group: null });
     assert.strictEqual(res.body.group, null);
     assert.strictEqual(await groupOf(N('Edit3')), null);

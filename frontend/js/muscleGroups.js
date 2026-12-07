@@ -10,11 +10,14 @@ export const MUSCLE_GROUPS = ['chest', 'back', 'shoulders', 'arms', 'quads', 'ha
 export const CHIPS = ['all', ...MUSCLE_GROUPS];
 const key = (name) => String(name ?? '').trim().toLowerCase();
 
-// Library index from GET /api/exercises?groups=1 ([{ name, group }]).
+// Library index from GET /api/exercises?groups=1 ([{ name, group }], or plain names).
 // Returns { names: string[] (as given, A to Z), groups: Map(lower name -> group|null) }.
 export function libraryFrom(list) {
   const names = [], groups = new Map();
-  for (const e of Array.isArray(list) ? list : []) {
+  for (const item of Array.isArray(list) ? list : []) {
+    // A plain name (the old GET /exercises shape, e.g. from a server that
+    // isn't updated yet) counts as an exercise with no group.
+    const e = typeof item === 'string' ? { name: item, group: null } : item;
     if (!e || typeof e.name !== 'string') continue;
     names.push(e.name);
     groups.set(key(e.name), MUSCLE_GROUPS.includes(e.group) ? e.group : null);

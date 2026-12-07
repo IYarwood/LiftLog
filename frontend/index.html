@@ -189,7 +189,10 @@
     background: var(--surface); border-top: 1px solid var(--border);
     border-radius: 16px 16px 0 0; padding: 20px;
     padding-bottom: calc(var(--safe-bot) + 20px);
-    max-height: min(72vh, 92%); overflow-y: auto;
+    /* Fixed height while open: switching chips must not resize the sheet and
+       move the chip row under the finger. 92% of #overlay, which tracks the
+       visual viewport, so it still shrinks above the iOS keyboard. */
+    height: min(72vh, 92%); max-height: min(72vh, 92%); overflow-y: auto;
     animation: slideUp 0.25s ease;
   }
   @keyframes slideUp { from { transform: translateY(100%); } to { transform: none; } }
@@ -263,6 +266,7 @@
   .chip.on > span { background: var(--accent-dim); border-color: rgba(74,240,176,0.45); color: var(--accent-t); }
   .chip.on i { color: var(--accent-t); opacity: 0.7; }
   .chip.empty0 > span { border-style: dashed; }
+  .chip.on.empty0 > span { border-style: solid; }
   .chip:active > span { opacity: 0.75; }
   .chip:focus-visible > span { outline: 2px solid var(--accent); outline-offset: 2px; }
   /* sheet rows: name (+ a "current" / "in this workout" line) and a group tag */
@@ -270,7 +274,7 @@
   .ex-pick-btn.g .nm { flex: 1; min-width: 0; }
   .ex-pick-btn .nm > span { display: block; margin-top: 2px; }
   .gtag { flex-shrink: 0; font-size: 9px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--text-m); }
-  .other-h { font-size: 9px; letter-spacing: 2px; text-transform: uppercase; color: var(--text-d); padding: 18px 4px 4px; }
+  .other-h { font-size: 9px; letter-spacing: 2px; text-transform: uppercase; color: var(--text-m); padding: 18px 4px 4px; }
   .list-foot { font-size: 11px; color: var(--text-d); padding: 4px 4px 0; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
   .list-foot .link-btn { padding: 0 4px; flex-shrink: 0; }
   .empty-chip { padding: 18px 6px 10px; text-align: left; }
@@ -290,7 +294,7 @@
     padding: 18px 4px 6px; border-bottom: 1px solid var(--border-h);
   }
   .grp-h b { font-weight: 400; color: var(--text-d); letter-spacing: 1px; }
-  .grp-h:first-child { padding-top: 4px; }
+  .grp-h:first-child { padding-top: 12px; }
   .grp-pick-lbl { font-size: 9px; letter-spacing: 2px; text-transform: uppercase; color: var(--text-m); margin: 0 0 0; }
   #manage-new-group { margin: -6px 0 10px; }
   .ex-manage-row.ex-edit-block { display: block; padding: 10px 0 12px; }
@@ -1645,7 +1649,7 @@ async function addParsedToWorkout(r) {
   if (!active || !r || ssBusy) return;
   const dup = r.exercises.find(x => workoutExercise(x.name));
   if (dup) { alert(`${dup.name} is already in this workout.`); return; }
-  addParsedToLibrary(r);
+  const libGroup = sheetChip !== 'all' ? sheetChip : null;
   ssBusy = true;
   try {
     await settleSetSaves();
@@ -1668,6 +1672,7 @@ async function addParsedToWorkout(r) {
         return;
       }
       if (!active || active.id !== sid) return;
+      if (!prev) addParsedToLibrary(r, libGroup);   // only once the workout took it
       const g = res && res.supersetId;
       if (prev && g) for (const e of active.exercises) if (e.supersetId === gid || e.id === prev) setGroup(e, g);
       const item = { id, name: (res && res.name) || x.name, sets: [], ...(prev && g ? { supersetId: g } : {}) };
@@ -3476,7 +3481,10 @@ async function doSaveRename(oldName) {
   try {
     // Name and group together. An unchanged group isn't sent, so a "no group
     // yet" exercise stays that way when only its name changes.
-    res = await PATCH(`/exercises/${encodeURIComponent(oldName)}`, group === oldGroup ? { name } : { name, group });
+    // Only the group changed: send just { group }, so the stored name is
+    // never re-cased by the server.
+    res = await PATCH(`/exercises/${encodeURIComponent(oldName)}`,
+      name === oldName ? { group } : group === oldGroup ? { name } : { name, group });
   } catch (err) {
     if (err.status === 409) { showRowMsg(oldName, 'another exercise already has that name', true); return; }
     if (err.status === 400) { showRowMsg(oldName, nameErrorMsg(err), true); return; }
@@ -3895,13 +3903,18 @@ function addParsedLine() {
 }
 // New names in a typed line join the shared library too, as "create" does
 // (best effort), in the chip that was on (from "all": no group yet = misc).
-function addParsedToLibrary(r) {
-  const group = sheetChip !== 'all' ? sheetChip : null;
+function addParsedToLibrary(r, group = sheetChip !== 'all' ? sheetChip : null) {
   for (const x of r.exercises) {
     if (exercises.some(n => sameName(n, x.name))) continue;
     POST('/exercises', { name: x.name, group }).then(res => {
       if (res && res.name) libAdd(res.name, 'group' in res ? res.group : group);
-    }).catch(() => {});
+    }).catch(err => {
+      // Already in the library (someone added it meanwhile): list it here too,
+      // with its own group.
+      if (err && err.status === 409) {
+        libAdd((err.body && err.body.name) || x.name, err.body && 'group' in err.body ? err.body.group : undefined);
+      }
+    });
   }
 }
 function addExerciseToPlan(name) {

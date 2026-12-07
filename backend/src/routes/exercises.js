@@ -11,7 +11,8 @@ const { parseMuscleGroup } = require('../validation/muscleGroup');
 router.get('/', async (req, res) => {
   try {
     const result = await pool.query('SELECT name, muscle_group FROM exercises ORDER BY name ASC');
-    if (req.query.groups) return res.json(result.rows.map(r => ({ name: r.name, group: r.muscle_group ?? null })));
+    const g = String(req.query.groups ?? '').toLowerCase();
+    if (g && g !== '0' && g !== 'false') return res.json(result.rows.map(r => ({ name: r.name, group: r.muscle_group ?? null })));
     res.json(result.rows.map(r => r.name));
   } catch (err) {
     console.error(err);
@@ -59,9 +60,11 @@ router.post('/', async (req, res) => {
 });
 
 // PATCH /api/exercises/:name — rename a library exercise and/or set its group
-// body: { name: string, group?: string|null }  (same validation as POST)
-//   group absent = left as it is; null = cleared (misc). Send the current name
-//   to change only the group. Anyone may do this, as with renaming.
+// body: { name?: string, group?: string|null }  (same validation as POST)
+//   name absent = keep the stored name exactly as it is (no re-casing): send
+//   only { group } to change just the group. group absent = left as it is;
+//   null = cleared (misc). At least one of them is required (400 otherwise).
+//   Anyone may do this, as with renaming.
 // 200 { ok, name, group } with the stored spelling and group.
 // Changes the shared library row only. Logged workouts (session_exercises)
 // keep the name they were recorded with — history is never rewritten.
@@ -70,10 +73,23 @@ router.post('/', async (req, res) => {
 // The SELECT below is only for a friendly early answer; the real guarantee is
 // the unique index on lower(name), whose violation (23505) also maps to 409.
 router.patch('/:name', async (req, res) => {
-  const { name, error } = parseExerciseName(req.body && req.body.name);
-  if (error) return res.status(400).json({ error });
-  const { group, error: gErr } = parseMuscleGroup(req.body.group);
+  const body = req.body || {};
+  const { group, error: gErr } = parseMuscleGroup(body.group);
+  if (body.name === undefined && group !== undefined && !gErr) {
+    // Group only: the name is left exactly as stored.
+    try {
+      const upd = await pool.query(
+        'UPDATE exercises SET muscle_group = $2 WHERE name = $1 RETURNING name, muscle_group', [req.params.name, group]);
+      if (!upd.rowCount) return res.status(404).json({ error: 'exercise not found' });
+      return res.json({ ok: true, name: upd.rows[0].name, group: upd.rows[0].muscle_group ?? null });
+    } catch (err) {
+      console.error(err);
+      return res.status(500).json({ error: 'Failed to update exercise' });
+    }
+  }
   if (gErr) return res.status(400).json({ error: gErr });
+  const { name, error } = parseExerciseName(body.name);
+  if (error) return res.status(400).json({ error });
   const oldName = req.params.name;
   try {
     const cur = await pool.query('SELECT id FROM exercises WHERE name = $1', [oldName]);

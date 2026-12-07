@@ -38,7 +38,16 @@ test('libraryFrom + groupFor: null/unknown group = misc, unknown name = undefine
   assert.strictEqual(groupFor(groups, 'Weird'), 'misc');
   assert.strictEqual(groupFor(groups, 'Renamed Long Ago'), undefined);
   assert.deepStrictEqual(libraryFrom(null), { names: [], groups: new Map() });
-  assert.deepStrictEqual(libraryFrom([null, { name: 5 }, 'x']).names, []);
+  assert.deepStrictEqual(libraryFrom([null, { name: 5 }]).names, []);
+});
+
+test('libraryFrom accepts the plain-name shape (no groups yet): every name is misc', async () => {
+  const { libraryFrom, groupFor, sheetView } = await load();
+  const { names, groups } = libraryFrom(['Bench Press', 'Squat']);
+  assert.deepStrictEqual(names, ['Bench Press', 'Squat']);
+  assert.strictEqual(groupFor(groups, 'squat'), 'misc');
+  assert.deepStrictEqual(sheetView(names, groups, 'all', '').main, ['Bench Press', 'Squat']);
+  assert.deepStrictEqual(libraryFrom(['A', { name: 'B', group: 'back' }]).names, ['A', 'B']);
 });
 
 test('sheetView "all": A to Z, search filters, no other-groups block', async () => {

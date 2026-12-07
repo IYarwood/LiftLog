@@ -1,11 +1,17 @@
 const router = require('express').Router();
 const pool = require('../db/pool');
 const { parseExerciseName } = require('../validation/exerciseName');
+const { parseMuscleGroup } = require('../validation/muscleGroup');
 
 // GET /api/exercises — list all exercises
+// 200 ["Bench Press", ...] (names, A to Z) — the original shape, unchanged.
+// GET /api/exercises?groups=1 — 200 [{ name, group }, ...] in the same order;
+// `group` is the muscle group (validation/muscleGroup.js) or null = no group
+// yet, which the app shows as misc.
 router.get('/', async (req, res) => {
   try {
-    const result = await pool.query('SELECT name FROM exercises ORDER BY name ASC');
+    const result = await pool.query('SELECT name, muscle_group FROM exercises ORDER BY name ASC');
+    if (req.query.groups) return res.json(result.rows.map(r => ({ name: r.name, group: r.muscle_group ?? null })));
     res.json(result.rows.map(r => r.name));
   } catch (err) {
     console.error(err);
@@ -14,32 +20,37 @@ router.get('/', async (req, res) => {
 });
 
 // POST /api/exercises — add a new exercise
-// body: { name: string }  (trimmed, Title Cased; 1–60 chars, see validation/exerciseName.js)
-// 200 { ok, name } when created; `name` is the stored (Title Cased) spelling.
-// 409 { error, name } when the library already has that name ignoring case
-// (exact or case variant); `name` is the existing library spelling, or null if
-// that row vanished meanwhile. Uniqueness is guaranteed by the unique index on
+// body: { name: string, group?: string|null }
+//   name: trimmed, Title Cased; 1–60 chars, see validation/exerciseName.js
+//   group: a muscle group (validation/muscleGroup.js); absent/null = none (misc)
+// 200 { ok, name, group } when created; `name` is the stored (Title Cased) spelling.
+// 409 { error, name, group } when the library already has that name ignoring
+// case (exact or case variant); `name`/`group` are the existing row's (its
+// group is NOT changed), or name null if that row vanished meanwhile. Uniqueness is guaranteed by the unique index on
 // lower(name) (migrations/2026-11-22-exercise-name-ci-unique.sql); the NOT
 // EXISTS is just a same-statement pre-check, and ON CONFLICT with no target
 // turns a lost race on either unique index into "no row inserted".
 router.post('/', async (req, res) => {
   const { name, error } = parseExerciseName(req.body && req.body.name);
   if (error) return res.status(400).json({ error });
+  const { group, error: gErr } = parseMuscleGroup(req.body.group);
+  if (gErr) return res.status(400).json({ error: gErr });
   try {
     const ins = await pool.query(
-      `INSERT INTO exercises (name)
-       SELECT $1::text WHERE NOT EXISTS (SELECT 1 FROM exercises WHERE lower(name) = lower($1::text))
+      `INSERT INTO exercises (name, muscle_group)
+       SELECT $1::text, $2::text WHERE NOT EXISTS (SELECT 1 FROM exercises WHERE lower(name) = lower($1::text))
        ON CONFLICT DO NOTHING
-       RETURNING name`,
-      [name]
+       RETURNING name, muscle_group`,
+      [name, group ?? null]
     );
-    if (ins.rows.length) return res.json({ ok: true, name: ins.rows[0].name });
+    if (ins.rows.length) return res.json({ ok: true, name: ins.rows[0].name, group: ins.rows[0].muscle_group ?? null });
     const existing = await pool.query(
-      'SELECT name FROM exercises WHERE lower(name) = lower($1) LIMIT 1', [name]
+      'SELECT name, muscle_group FROM exercises WHERE lower(name) = lower($1) LIMIT 1', [name]
     );
     res.status(409).json({
       error: 'an exercise with that name already exists',
       name: existing.rows.length ? existing.rows[0].name : null,
+      group: existing.rows.length ? existing.rows[0].muscle_group ?? null : null,
     });
   } catch (err) {
     console.error(err);
@@ -47,9 +58,11 @@ router.post('/', async (req, res) => {
   }
 });
 
-// PATCH /api/exercises/:name — rename a library exercise
-// body: { name: string }  (same validation and Title Casing as POST)
-// 200 { ok, name } with the stored spelling.
+// PATCH /api/exercises/:name — rename a library exercise and/or set its group
+// body: { name: string, group?: string|null }  (same validation as POST)
+//   group absent = left as it is; null = cleared (misc). Send the current name
+//   to change only the group. Anyone may do this, as with renaming.
+// 200 { ok, name, group } with the stored spelling and group.
 // Changes the shared library row only. Logged workouts (session_exercises)
 // keep the name they were recorded with — history is never rewritten.
 // 404 if :name doesn't exist; 409 if another exercise already has the new name
@@ -59,6 +72,8 @@ router.post('/', async (req, res) => {
 router.patch('/:name', async (req, res) => {
   const { name, error } = parseExerciseName(req.body && req.body.name);
   if (error) return res.status(400).json({ error });
+  const { group, error: gErr } = parseMuscleGroup(req.body.group);
+  if (gErr) return res.status(400).json({ error: gErr });
   const oldName = req.params.name;
   try {
     const cur = await pool.query('SELECT id FROM exercises WHERE name = $1', [oldName]);
@@ -69,13 +84,15 @@ router.patch('/:name', async (req, res) => {
       [name, id]
     );
     if (clash.rows.length) return res.status(409).json({ error: 'an exercise with that name already exists' });
-    const upd = await pool.query('UPDATE exercises SET name = $1 WHERE id = $2', [name, id]);
+    const upd = group === undefined
+      ? await pool.query('UPDATE exercises SET name = $1 WHERE id = $2 RETURNING muscle_group', [name, id])
+      : await pool.query('UPDATE exercises SET name = $1, muscle_group = $3 WHERE id = $2 RETURNING muscle_group', [name, id, group]);
     if (!upd.rowCount) return res.status(404).json({ error: 'exercise not found' });  // deleted meanwhile
-    res.json({ ok: true, name });
+    res.json({ ok: true, name, group: upd.rows[0].muscle_group ?? null });
   } catch (err) {
     if (err.code === '23505') return res.status(409).json({ error: 'an exercise with that name already exists' });
     console.error(err);
-    res.status(500).json({ error: 'Failed to rename exercise' });
+    res.status(500).json({ error: 'Failed to update exercise' });
   }
 });
 

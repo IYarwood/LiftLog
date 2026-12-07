@@ -73,7 +73,7 @@ describe('case-insensitive exercise names (integration, real test DB)', { skip }
   test('POST a new name → 200 with the stored (trimmed) name', async () => {
     const res = await add(`  ${N('Squat')} `);
     assert.strictEqual(res.status, 200);
-    assert.deepStrictEqual(res.body, { ok: true, name: N('Squat') });
+    assert.deepStrictEqual(res.body, { ok: true, name: N('Squat'), group: null });
     assert.deepStrictEqual(await libNames(), [N('Squat')]);
   });
 
@@ -150,7 +150,7 @@ describe('case-insensitive exercise names (integration, real test DB)', { skip }
   test('new and renamed names are Title Cased; case variants still 409', async () => {
     const res = await add(`  ${N('leg   curl').toLowerCase()} `);
     assert.strictEqual(res.status, 200);
-    assert.deepStrictEqual(res.body, { ok: true, name: N('leg Curl') });
+    assert.deepStrictEqual(res.body, { ok: true, name: N('leg Curl'), group: null });
     const dup = await add(N('LEG CURL'));
     assert.strictEqual(dup.status, 409);
     assert.strictEqual(dup.body.name, N('leg Curl'));

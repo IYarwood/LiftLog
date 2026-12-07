@@ -54,6 +54,7 @@ for (const [file, minStmts] of [
   ['2026-11-23-session-edited-at.sql', 1],
   ['2026-11-30-friend-plan-start.sql', 1],
   ['2026-12-03-supersets.sql', 3],
+  ['2026-12-07-muscle-groups.sql', 2],
 ]) {
   test(`${file} matches schema.sql and is idempotent`, () => {
     const mig = fs.readFileSync(path.resolve(__dirname, '../migrations', file), 'utf8');
@@ -66,6 +67,8 @@ for (const [file, minStmts] of [
     for (const stmt of stmts) {
       if (/^DO \$\$/.test(stmt)) continue;          // read-only guard block
       if (/^SET /i.test(stmt)) continue;
+      // A data backfill is idempotent when it only ever fills a NULL.
+      if (/^UPDATE /i.test(stmt)) { assert.match(stmt, /WHERE [\s\S]*\bIS NULL\b/); continue; }
       assert.match(stmt, /IF NOT EXISTS/);
     }
   });

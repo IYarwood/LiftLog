@@ -23,6 +23,7 @@
     --text: #c8d8e8;
     --text-d: #5a7080;
     --text-f: #2e3e4e;
+    --text-m: #7d93a3;   /* secondary labels that must pass 4.5:1 (group tags, chips) */
     --danger: #ff4455;
     --warn: #f0a030;
     /* Supersets: a cool hue no other state uses (accent = saved/done, warn = target/PR). */
@@ -188,7 +189,10 @@
     background: var(--surface); border-top: 1px solid var(--border);
     border-radius: 16px 16px 0 0; padding: 20px;
     padding-bottom: calc(var(--safe-bot) + 20px);
-    max-height: min(72vh, 92%); overflow-y: auto;
+    /* Fixed height while open: switching chips must not resize the sheet and
+       move the chip row under the finger. 92% of #overlay, which tracks the
+       visual viewport, so it still shrinks above the iOS keyboard. */
+    height: min(72vh, 92%); max-height: min(72vh, 92%); overflow-y: auto;
     animation: slideUp 0.25s ease;
   }
   @keyframes slideUp { from { transform: translateY(100%); } to { transform: none; } }
@@ -236,6 +240,69 @@
   /* "already in this workout" — briefly highlight the existing card */
   @keyframes cardflash { 0%,100% { border-color: var(--border); box-shadow: none; } 25%,60% { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); } }
   .ex-flash { animation: cardflash 1.6s ease; }
+
+  /* Muscle groups. One row of filter chips that scrolls sideways (the right
+     edge fades while there is more); drawn 32px tall in a 44px tap area, the
+     app's button look (6px corners, lowercase mono, accent fill when on). */
+  .chips {
+    display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none;
+    margin: -8px -20px 4px; padding: 0 20px; overscroll-behavior-x: contain;
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent);
+            mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent);
+  }
+  .chips.end { -webkit-mask-image: none; mask-image: none; }
+  .chips::-webkit-scrollbar { display: none; }
+  .chips.wrap { flex-wrap: wrap; overflow: visible; margin: 0; padding: 0; row-gap: 0; -webkit-mask-image: none; mask-image: none; }
+  .chip {
+    flex-shrink: 0; height: 44px; background: none; border: 0; padding: 0; display: flex; align-items: center;
+    font-family: var(--mono);
+  }
+  .chip > span {
+    display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 11px;
+    border: 1px solid var(--border-h); border-radius: 6px;
+    color: var(--text-m); font-size: 11px; letter-spacing: 0.5px; white-space: nowrap;
+  }
+  .chip i { font-style: normal; color: var(--text-d); font-size: 10px; }
+  .chip.on > span { background: var(--accent-dim); border-color: rgba(74,240,176,0.45); color: var(--accent-t); }
+  .chip.on i { color: var(--accent-t); opacity: 0.7; }
+  .chip.empty0 > span { border-style: dashed; }
+  .chip.on.empty0 > span { border-style: solid; }
+  .chip:active > span { opacity: 0.75; }
+  .chip:focus-visible > span { outline: 2px solid var(--accent); outline-offset: 2px; }
+  /* sheet rows: name (+ a "current" / "in this workout" line) and a group tag */
+  .ex-pick-btn.g { display: flex; align-items: baseline; gap: 10px; }
+  .ex-pick-btn.g .nm { flex: 1; min-width: 0; }
+  .ex-pick-btn .nm > span { display: block; margin-top: 2px; }
+  .gtag { flex-shrink: 0; font-size: 9px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--text-m); }
+  .other-h { font-size: 9px; letter-spacing: 2px; text-transform: uppercase; color: var(--text-m); padding: 18px 4px 4px; }
+  .list-foot { font-size: 11px; color: var(--text-d); padding: 4px 4px 0; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .list-foot .link-btn { padding: 0 4px; flex-shrink: 0; }
+  .empty-chip { padding: 18px 6px 10px; text-align: left; }
+  .empty-chip .t { font-family: var(--disp); font-size: 18px; letter-spacing: 1px; color: var(--text); margin-bottom: 4px; }
+  .empty-chip .d { font-size: 11px; color: var(--text-m); line-height: 1.55; }
+  /* new exercise from "all": pick its group (one tap creates it) */
+  .newgrp { background: var(--card); border: 1px solid rgba(74,240,176,0.25); border-radius: 10px; padding: 12px 12px 4px; margin-bottom: 8px; }
+  .newgrp .q { font-size: 12px; color: var(--text); margin-bottom: 2px; overflow-wrap: anywhere; }
+  .newgrp .q b { color: var(--accent-t); font-weight: 400; }
+  .newgrp .d { font-size: 11px; color: var(--text-m); margin-bottom: 2px; }
+  .newgrp .skip { display: flex; justify-content: flex-end; }
+  .newgrp .skip .link-btn { color: var(--text-m); }
+  /* exercises page: section headers, group picker, edit block */
+  .grp-h {
+    display: flex; justify-content: space-between; align-items: baseline;
+    font-size: 9px; letter-spacing: 2px; text-transform: uppercase; color: var(--text-m);
+    padding: 18px 4px 6px; border-bottom: 1px solid var(--border-h);
+  }
+  .grp-h b { font-weight: 400; color: var(--text-d); letter-spacing: 1px; }
+  .grp-h:first-child { padding-top: 12px; }
+  .grp-pick-lbl { font-size: 9px; letter-spacing: 2px; text-transform: uppercase; color: var(--text-m); margin: 0 0 0; }
+  #manage-new-group { margin: -6px 0 10px; }
+  .ex-manage-row.ex-edit-block { display: block; padding: 10px 0 12px; }
+  .ex-edit-block .ex-edit-input { width: 100%; min-height: 44px; }
+  .ex-edit-block .grp-pick-lbl { margin-top: 12px; }
+  .ex-edit-block .acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+  /* history: the groups a workout hit */
+  .musc { font-size: 11px; color: var(--text-m); letter-spacing: 0.5px; margin-top: 2px; overflow-wrap: anywhere; }
 
   .ex-manage-row { display: flex; align-items: center; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--border); min-height: 52px; }
   .ex-manage-name { flex: 1; min-width: 0; font-size: 13px; color: var(--text-d); }
@@ -686,12 +753,14 @@
     <div class="text-d" style="margin-bottom:16px;">add, rename or remove — this list is shared by everyone. Past workouts keep the name they were logged with.</div>
     <div class="ex-add-row">
       <input class="search-input" id="manage-new" type="text" maxlength="60" placeholder="new exercise..."
-        autocomplete="off" enterkeyhint="done" onkeydown="manageNewKey(event)">
+        autocomplete="off" enterkeyhint="done" onkeydown="manageNewKey(event)" oninput="manageNewInput()">
       <button class="mini-btn accent" onclick="addLibraryExercise()">add</button>
     </div>
+    <div id="manage-new-group"></div>
     <div class="form-msg" id="manage-msg"></div>
     <input class="search-input" id="manage-filter" type="text" maxlength="60" placeholder="filter..."
       autocomplete="off" autocorrect="off" spellcheck="false" oninput="renderManage()">
+    <div class="chips" id="manage-chips" role="group" aria-label="muscle group"></div>
     <div id="manage-list"></div>
   </div>
 
@@ -710,7 +779,9 @@
   <div id="overlay-sheet">
     <div class="disp-sm" id="overlay-title" style="font-size:22px; letter-spacing:2px;">ADD EXERCISE</div>
     <div class="text-d" id="overlay-sub" style="display:none"></div>
-    <input class="search-input" id="ex-filter" maxlength="60" placeholder="search or type new..." oninput="renderOverlay()" style="margin-top:12px;">
+    <input class="search-input" id="ex-filter" maxlength="60" placeholder="search or type new..." oninput="renderOverlay()" style="margin-top:12px;"
+      autocomplete="off" autocorrect="off" spellcheck="false">
+    <div class="chips" id="ex-chips" role="group" aria-label="muscle group"></div>
     <div id="create-btn-container"></div>
     <div id="ex-list"></div>
   </div>
@@ -734,10 +805,17 @@ import { SET_LIMITS_MSG, setFieldError, setErrorText, setFieldNumber, queueSetFi
 import { makeDraft, draftChanges, hasDraftChanges } from './js/editDraft.js?v=dev';
 import { buildShareModel, shareCaption, shareFileName, shareCacheKey, hasShareableSets, renderShareImage } from './js/shareCard.js?v=dev';
 import { PLAN_LIMITS, DEFAULT_TARGET, finishedCopy, setSaveValues, hasLoggedSet, plural, targetError, stepTarget, fmtTarget, localISODate, addDays, planDate, relativeDay, planLines, parsePlanLine, fmtSupersetTarget, supersetParts } from './js/plans.js?v=dev';
+import { MUSCLE_GROUPS, CHIPS, libraryFrom, groupFor, sheetView, chipCounts, manageSections, workoutGroups, loadChip, saveChip } from './js/muscleGroups.js?v=dev';
 import { supersetUnits, normalizeGroups, supersetTitle, linkWithNext, unlinkBefore, splitGroup, moveUnit, insertAfterUnit, supersetMap, supersetRounds, supersetRoundCount, roundDone, carryWeight, carryFills, setGroup } from './js/supersets.js?v=dev';
 
 // ─── State ────────────────────────────────────────────────────────────────────
-let exercises = [];   // string[]
+let exercises = [];   // string[] — library names, A to Z
+let exGroups = new Map(); // library: lower-cased name -> muscle group | null (= misc); see js/muscleGroups.js
+let sheetChip = 'all';    // add sheet: the chip that's on ('all' or a group)
+let sheetPickNew = null;  // add sheet from "all": the typed name waiting for its group, or null
+let manageChip = 'all';   // exercises page: the chip that's on
+let manageNewGroup = null; // exercises page: group picked for the "new exercise" box (null = default)
+let manageDraftGroup = null; // exercises page: group in the open edit block
 let sessions  = [];   // completed Session[]
 let active    = null; // active Session | null
 let currentView = 'home';
@@ -893,11 +971,13 @@ function logout() {
 // ─── Init ─────────────────────────────────────────────────────────────────────
 async function init() {
   try {
-    [exercises, sessions, active] = await Promise.all([
-      GET('/exercises'),
+    let lib;
+    [lib, sessions, active] = await Promise.all([
+      fetchLibrary(),
       GET('/sessions', { timeoutMs: LONG_TIMEOUT_MS }),   // whole history: can be large
       GET('/sessions/active'),
     ]);
+    setLibrary(lib);
     renderHome();
     refreshFriendsBadge();
     loadPlans();
@@ -1569,6 +1649,7 @@ async function addParsedToWorkout(r) {
   if (!active || !r || ssBusy) return;
   const dup = r.exercises.find(x => workoutExercise(x.name));
   if (dup) { alert(`${dup.name} is already in this workout.`); return; }
+  const libGroup = sheetChip !== 'all' ? sheetChip : null;
   ssBusy = true;
   try {
     await settleSetSaves();
@@ -1591,6 +1672,7 @@ async function addParsedToWorkout(r) {
         return;
       }
       if (!active || active.id !== sid) return;
+      if (!prev) addParsedToLibrary(r, libGroup);   // only once the workout took it
       const g = res && res.supersetId;
       if (prev && g) for (const e of active.exercises) if (e.supersetId === gid || e.id === prev) setGroup(e, g);
       const item = { id, name: (res && res.name) || x.name, sets: [], ...(prev && g ? { supersetId: g } : {}) };
@@ -2209,6 +2291,12 @@ function toggleRound(key) {
 }
 
 // ─── Render: History ──────────────────────────────────────────────────────────
+// "chest · shoulders · arms": the groups a workout hit, from the library's
+// groups for its exercises (misc and names no longer in the library left out).
+function musclesLine(s) {
+  const g = workoutGroups(s.exercises, exGroups);
+  return g.length ? `<div class="musc">${esc(g.join(' · '))}</div>` : '';
+}
 function renderHistory() {
   const list = el('history-list');
   if (sessions.length === 0) {
@@ -2221,6 +2309,7 @@ function renderHistory() {
         <div class="flex-fill">
           <div class="disp-sm">${fmtDate(s.startedAt)}${s.editedAt ? editedTag(s.editedAt) : ''}</div>
           <div class="text-d">${fmtTime(s.startedAt)}${s.finishedAt ? ' → ' + fmtTime(s.finishedAt) : ''}</div>
+          ${musclesLine(s)}
           <div style="margin-top:8px; line-height:2;">${exercisePills(s)}</div>
         </div>
         <span class="no-shrink" style="color:var(--text-f); font-size:18px;">›</span>
@@ -2686,6 +2775,7 @@ function sessionCard(s, onclick, showWho) {
           ${showWho ? `<div class="who">@${esc(s.username)}</div>` : ''}
           <div class="disp-sm">${fmtDate(s.startedAt)}${s.editedAt ? editedTag(s.editedAt) : ''}</div>
           <div class="text-d">${fmtTime(s.startedAt)}${s.finishedAt ? ' → ' + fmtTime(s.finishedAt) : ''} · ${plural((s.exercises||[]).length, 'exercise')} · ${plural(sets, 'set')}</div>
+          ${musclesLine(s)}
           <div style="margin-top:8px; line-height:2;">${exercisePills(s)}</div>
         </div>
         <span class="no-shrink" style="color:var(--text-f); font-size:18px;">›</span>
@@ -3200,6 +3290,49 @@ function showRowMsg(name, text, isErr) {
   }
 }
 function sortExercises() { exercises.sort((a, b) => a.localeCompare(b)); }
+// The shared library with each exercise's muscle group. Returns true if it
+// changed (names or groups).
+const fetchLibrary = () => GET('/exercises?groups=1');
+function setLibrary(list) {
+  if (!Array.isArray(list)) return false;
+  const lib = libraryFrom(list);
+  const changed = JSON.stringify(lib.names) !== JSON.stringify(exercises) ||
+    lib.groups.size !== exGroups.size || [...lib.groups].some(([k, g]) => exGroups.get(k) !== g);
+  exercises = lib.names;
+  exGroups = lib.groups;
+  return changed;
+}
+// A library name added here (or found to exist by a 409). `group` undefined =
+// unknown: keep what we have.
+function libAdd(name, group) {
+  if (!exercises.includes(name)) { exercises.push(name); sortExercises(); }
+  const k = name.trim().toLowerCase();
+  if (group !== undefined || !exGroups.has(k)) exGroups.set(k, group ?? null);
+}
+const exGroupOf = (name) => groupFor(exGroups, name);   // group | 'misc' | undefined (not in library)
+// Chip buttons for `list`. With `counts` ({ group: n }), an empty group is drawn
+// dashed, and `showNums` puts the number after the label (exercises page).
+function chipsHtml(list, selected, counts = null, showNums = false) {
+  return list.map(g => {
+    const n = counts ? counts[g] : null;
+    const empty = counts && !n && g !== 'all';
+    return `<button type="button" class="chip${g === selected ? ' on' : ''}${empty ? ' empty0' : ''}" data-g="${esc(g)}" aria-pressed="${g === selected}"><span>${esc(g)}${showNums ? `<i>${n}</i>` : ''}</span></button>`;
+  }).join('');
+}
+// Bring the selected chip into view inside its row (only sideways: never
+// scrolls the sheet or page), and drop the edge fade once at the end.
+function scrollChipIntoView(row) {
+  const on = row && row.querySelector('.chip.on');
+  if (on) {
+    const pad = 20;
+    if (on.offsetLeft - pad < row.scrollLeft) row.scrollLeft = on.offsetLeft - pad;
+    else if (on.offsetLeft + on.offsetWidth + 40 > row.scrollLeft + row.clientWidth) row.scrollLeft = on.offsetLeft + on.offsetWidth + 40 - row.clientWidth;
+  }
+  chipsEdge(row);
+}
+function chipsEdge(row) {
+  if (row) row.classList.toggle('end', row.scrollLeft + row.clientWidth >= row.scrollWidth - 2);
+}
 // One library write at a time, so a double-tap can't send the same request twice.
 let manageBusy = false;
 async function manageWrite(fn) {
@@ -3211,41 +3344,86 @@ async function manageWrite(fn) {
 // Other people may have changed the list, so refresh it whenever the page opens.
 async function loadManage() {
   renderManage();
-  try { exercises = await GET('/exercises'); } catch (err) { console.error(err); return; }
+  try { setLibrary(await fetchLibrary()); } catch (err) { console.error(err); return; }
   if (manageEditing !== null && !exercises.includes(manageEditing)) manageEditing = null;
   if (currentView === 'manage') renderManage();
 }
 
 function renderManage() {
   const filter = (el('manage-filter').value || '').toLowerCase();
-  // The row being edited, or just renamed, stays visible even if the filter no
-  // longer matches it.
-  const filtered = exercises.filter(e => e.toLowerCase().includes(filter) || e === manageEditing ||
-    (manageRowMsg && e === manageRowMsg.name));
+  const counts = chipCounts(exercises, exGroups);
+  const chipRow = el('manage-chips');
+  const keepScroll = chipRow.scrollLeft;
+  chipRow.innerHTML = chipsHtml(CHIPS, manageChip, counts, true);
+  chipRow.scrollLeft = keepScroll;
+  chipsEdge(chipRow);
+  renderManageNewGroup();
+  // The row being edited, or just changed, stays visible even if the filter
+  // (or the chip) no longer matches it.
+  const keep = [manageEditing, manageRowMsg && manageRowMsg.name];
+  const sections = manageSections(exercises, exGroups, manageChip, filter, keep);
   const list = el('manage-list');
-  if (!filtered.length) {
-    list.innerHTML = `<div class="empty">${exercises.length ? 'no exercises match' : 'no exercises yet'}</div>`;
+  const shown = sections.reduce((a, x) => a + x.names.length, 0);
+  if (!shown) {
+    list.innerHTML = manageChip !== 'all' && !counts[manageChip]
+      ? `<div class="empty-chip"><div class="t">No ${esc(manageChip)} exercises yet</div>
+          <div class="d">Add one above, or move one here with edit.</div></div>`
+      : `<div class="empty">${exercises.length ? 'no exercises match' : 'no exercises yet'}</div>`;
     return;
   }
-  list.innerHTML = filtered.map(name => (name === manageEditing ? `
-    <div class="ex-manage-row" data-row="${esc(name)}">
+  list.innerHTML = sections.map(sec => `
+    <div class="grp-h"><span>${esc(sec.group)}</span><b>${sec.names.length}</b></div>` +
+    sec.names.map(name => (name === manageEditing ? `
+    <div class="ex-manage-row ex-edit-block" data-row="${esc(name)}">
       <input class="ex-edit-input" type="text" maxlength="60" value="${esc(manageDraft)}"
         aria-label="new name" autocomplete="off" enterkeyhint="done">
-      <button class="mini-btn accent ex-save-btn" data-name="${esc(name)}">save</button>
-      <button class="mini-btn ex-cancel-btn" data-name="${esc(name)}">cancel</button>
+      <div class="grp-pick-lbl">group</div>
+      <div class="chips wrap edit-groups">${chipsHtml(MUSCLE_GROUPS, manageDraftGroup)}</div>
+      <div class="acts">
+        <button class="mini-btn ex-cancel-btn" data-name="${esc(name)}">cancel</button>
+        <button class="mini-btn accent ex-save-btn" data-name="${esc(name)}">save</button>
+      </div>
     </div>` : `
     <div class="ex-manage-row" data-row="${esc(name)}">
       <span class="ex-manage-name">${esc(name)}</span>
       <button class="mini-btn ex-edit-btn" data-name="${esc(name)}">edit</button>
       <button class="mini-btn danger ex-remove-btn" data-name="${esc(name)}">remove</button>
-    </div>`) + manageRowMsgHtml(name)).join('');
+    </div>`) + manageRowMsgHtml(name)).join('')).join('');
+}
+// Group chips under the "new exercise" box, once something is typed. They
+// start on the chip being viewed, or misc.
+function manageNewDefault() { return manageChip !== 'all' ? manageChip : 'misc'; }
+function renderManageNewGroup() {
+  const box = el('manage-new-group');
+  if (!el('manage-new').value.trim()) { manageNewGroup = null; box.innerHTML = ''; return; }
+  const g = manageNewGroup || manageNewDefault();
+  box.innerHTML = `<div class="grp-pick-lbl">group</div><div class="chips wrap">${chipsHtml(MUSCLE_GROUPS, g)}</div>`;
+}
+function manageNewInput() {
+  const typed = !!el('manage-new').value.trim();
+  // Only redraw when the chips appear / disappear (not on every letter).
+  if (typed !== !!el('manage-new-group').innerHTML) renderManageNewGroup();
+}
+function setManageChip(g) {
+  if (!CHIPS.includes(g)) return;
+  manageChip = g;
+  renderManage();
+  scrollChipIntoView(el('manage-chips'));
+}
+// Pick a chip in a picker without re-rendering, so the input keeps focus.
+function markChip(row, g) {
+  row.querySelectorAll('.chip').forEach(c => {
+    const on = c.dataset.g === g;
+    c.classList.toggle('on', on);
+    c.setAttribute('aria-pressed', String(on));
+  });
 }
 
 function addLibraryExercise() { return manageWrite(doAddLibraryExercise); }
 // "new exercise..." box: Enter adds; Escape clears the box and any stale message.
 function manageNewKey(e) {
   if (e.key === 'Enter') addLibraryExercise();
-  if (e.key === 'Escape') { e.target.value = ''; manageMsg(''); }
+  if (e.key === 'Escape') { e.target.value = ''; manageMsg(''); renderManageNewGroup(); }
 }
 async function doAddLibraryExercise() {
   const input = el('manage-new');
@@ -3253,16 +3431,17 @@ async function doAddLibraryExercise() {
   if (!name) { manageMsg(''); return; }
   const dup = exercises.find(e => sameName(e, name));
   if (dup) { manageMsg(`"${dup}" is already in the list`, true); return; }
-  let saved = name;
+  const group = manageNewGroup || manageNewDefault();
+  let saved = name, savedGroup = group;
   try {
-    const res = await POST('/exercises', { name });
+    const res = await POST('/exercises', { name, group });
     if (res && res.name) saved = res.name;   // stored spelling (Title Cased)
+    if (res && 'group' in res) savedGroup = res.group;
   } catch (err) {
     if (err.status === 409) {
       // Someone else added it (in some casing) since this list was loaded.
       const existing = (err.body && err.body.name) || name;
-      if (!exercises.includes(existing)) exercises.push(existing);
-      sortExercises();
+      libAdd(existing, err.body && 'group' in err.body ? err.body.group : undefined);
       manageMsg(`"${existing}" is already in the list`, true);
       renderManage();
       return;
@@ -3270,16 +3449,17 @@ async function doAddLibraryExercise() {
     manageMsg(err.status === 400 ? nameErrorMsg(err) : 'Could not add exercise — try again.', true);
     return;
   }
-  if (!exercises.includes(saved)) exercises.push(saved);
-  sortExercises();
+  libAdd(saved, savedGroup);
   input.value = '';
-  manageMsg(`added "${saved}"`);
+  manageNewGroup = null;
+  manageMsg(`added "${saved}" to ${savedGroup || 'misc'}`);
   renderManage();
 }
 
 function startRename(name) {
   manageEditing = name;
   manageDraft = name;
+  manageDraftGroup = exGroupOf(name) || 'misc';
   manageMsg('');
   renderManage();
   const input = el('manage-list').querySelector('.ex-edit-input');
@@ -3294,10 +3474,17 @@ function saveRename(oldName) { return manageWrite(() => doSaveRename(oldName)); 
 async function doSaveRename(oldName) {
   const name = manageDraft.trim();
   if (!name) { showRowMsg(oldName, EXERCISE_NAME_MSG, true); return; }
-  if (name === oldName) { cancelRename(); return; }
+  const oldGroup = exGroupOf(oldName) || 'misc';
+  const group = manageDraftGroup || oldGroup;
+  if (name === oldName && group === oldGroup) { cancelRename(); return; }
   let res;
   try {
-    res = await PATCH(`/exercises/${encodeURIComponent(oldName)}`, { name });
+    // Name and group together. An unchanged group isn't sent, so a "no group
+    // yet" exercise stays that way when only its name changes.
+    // Only the group changed: send just { group }, so the stored name is
+    // never re-cased by the server.
+    res = await PATCH(`/exercises/${encodeURIComponent(oldName)}`,
+      name === oldName ? { group } : group === oldGroup ? { name } : { name, group });
   } catch (err) {
     if (err.status === 409) { showRowMsg(oldName, 'another exercise already has that name', true); return; }
     if (err.status === 400) { showRowMsg(oldName, nameErrorMsg(err), true); return; }
@@ -3312,10 +3499,17 @@ async function doSaveRename(oldName) {
     showRowMsg(oldName, 'Could not rename exercise — try again.', true);
     return;
   }
+  const oldKey = oldName.trim().toLowerCase();
+  const newGroup = 'group' in res ? res.group : exGroups.get(oldKey) ?? null;
+  exGroups.delete(oldKey);
+  exGroups.set(res.name.trim().toLowerCase(), newGroup);
   exercises = exercises.map(e => e === oldName ? res.name : e);
   sortExercises();
   manageEditing = null;
-  manageRowMsg = { name: res.name, text: `renamed to "${res.name}"`, isErr: false };
+  const renamed = res.name !== oldName, moved = (newGroup || 'misc') !== oldGroup;
+  const text = renamed && moved ? `renamed to "${res.name}", moved to ${newGroup || 'misc'}`
+    : moved ? `moved to ${newGroup || 'misc'}` : `renamed to "${res.name}"`;
+  manageRowMsg = { name: res.name, text, isErr: false };
   renderManage();
   // It may have moved in the sorted list: bring it (and its message) into view.
   const row = findManageRow(res.name);
@@ -3332,6 +3526,7 @@ async function doRemoveExercise(name) {
     return;
   }
   exercises = exercises.filter(e => e !== name);
+  exGroups.delete(name.trim().toLowerCase());
   manageMsg(`removed "${name}"`);
   renderManage();
 }
@@ -3701,16 +3896,26 @@ function addParsedLine() {
   const at = planDraft.exercises.length;
   for (const x of r.exercises) {
     planDraft.exercises.push({ name: x.name, sets: String(x.sets), reps: String(x.reps), weight: x.weight == null ? '' : String(x.weight), group: gid });
-    // New names join the shared library too, as "create" does (best effort).
-    if (!exercises.some(n => sameName(n, x.name))) {
-      POST('/exercises', { name: x.name }).then(res => {
-        const n = (res && res.name) || x.name;
-        if (!exercises.some(e => sameName(e, n))) { exercises.push(n); sortExercises(); }
-      }).catch(() => {});
-    }
   }
+  addParsedToLibrary(r);
   renderPlanList();
   flashPlanCard(at);
+}
+// New names in a typed line join the shared library too, as "create" does
+// (best effort), in the chip that was on (from "all": no group yet = misc).
+function addParsedToLibrary(r, group = sheetChip !== 'all' ? sheetChip : null) {
+  for (const x of r.exercises) {
+    if (exercises.some(n => sameName(n, x.name))) continue;
+    POST('/exercises', { name: x.name, group }).then(res => {
+      if (res && res.name) libAdd(res.name, 'group' in res ? res.group : group);
+    }).catch(err => {
+      // Already in the library (someone added it meanwhile): list it here too,
+      // with its own group.
+      if (err && err.status === 409) {
+        libAdd((err.body && err.body.name) || x.name, err.body && 'group' in err.body ? err.body.group : undefined);
+      }
+    });
+  }
 }
 function addExerciseToPlan(name) {
   if (!planDraft) return;
@@ -3896,14 +4101,22 @@ function openOverlay(mode = 'workout') {
   el('overlay-sub').style.display = from || with_ ? '' : 'none';
   el('ex-filter').value = '';
   el('ex-filter').placeholder = overlayMode === 'plan' ? 'e.g. Dips 3x10 + Rows 3x8' : 'search or type new...';
+  // Which chip it opens on: add = the last one used here; swap = the replaced
+  // exercise's group; "+ superset" = all (supersets usually pair muscles).
+  sheetChip = overlayMode === 'workout' || overlayMode === 'plan' ? loadChip(localStorageOrNull())
+    : from ? (exGroupOf(from.name) || 'all')
+    : 'all';
+  sheetPickNew = null;
   renderOverlay();
   el('overlay').classList.add('open');
+  el('overlay-sheet').scrollTop = 0;
+  scrollChipIntoView(el('ex-chips'));
   if (window.visualViewport) {
     visualViewport.addEventListener('resize', fitOverlayToViewport);
     visualViewport.addEventListener('scroll', fitOverlayToViewport);
     fitOverlayToViewport();
   }
-  setTimeout(() => el('ex-filter').focus(), 100);
+  // No autofocus: the keyboard would cover the list and the chips.
   refreshOverlayLibrary();
 }
 // The library is shared: show the cached list at once, then pick up other
@@ -3911,11 +4124,8 @@ function openOverlay(mode = 'workout') {
 // the list doesn't flicker under a finger.
 async function refreshOverlayLibrary() {
   let fresh;
-  try { fresh = await GET('/exercises'); } catch (err) { console.error(err); return; }
-  if (!Array.isArray(fresh)) return;
-  const changed = JSON.stringify(fresh) !== JSON.stringify(exercises);
-  exercises = fresh;
-  if (changed && el('overlay').classList.contains('open')) renderOverlay();
+  try { fresh = await fetchLibrary(); } catch (err) { console.error(err); return; }
+  if (setLibrary(fresh) && el('overlay').classList.contains('open')) renderOverlay();
 }
 function closeOverlay() {
   el('ex-filter').blur();   // drop the iOS keyboard
@@ -3936,9 +4146,31 @@ function supersetAnchorName() {
   return u ? supersetTitle(u.exercises) : a.name;
 }
 
+function localStorageOrNull() { try { return window.localStorage; } catch { return null; } }
+// A chip tapped in the sheet (or "show all"). Add mode remembers it.
+function setSheetChip(g) {
+  if (!CHIPS.includes(g)) return;
+  sheetChip = g;
+  sheetPickNew = null;
+  if (overlayMode === 'workout' || overlayMode === 'plan') saveChip(localStorageOrNull(), g);
+  renderOverlay();
+  scrollChipIntoView(el('ex-chips'));
+}
+function pickRowHtml(name, tag) {
+  return `<button class="ex-pick-btn g ${overlayIsCurrent(name) ? 'current' : ''}" data-name="${esc(name)}">
+      <span class="nm">${esc(name)}${overlayTag(name)}</span>${tag ? `<span class="gtag">${esc(exGroupOf(name) || 'misc')}</span>` : ''}
+    </button>`;
+}
+
 function renderOverlay() {
   const filter = el('ex-filter').value.trim();
-  const filtered = exercises.filter(e => e.toLowerCase().includes(filter.toLowerCase()));
+  const chip = sheetChip;
+  const view = sheetView(exercises, exGroups, chip, filter);
+  const chipRow = el('ex-chips');
+  const keepScroll = chipRow.scrollLeft;
+  chipRow.innerHTML = chipsHtml(CHIPS, chip, chipCounts(exercises, exGroups));   // no numbers here; dashed = empty
+  chipRow.scrollLeft = keepScroll;
+  chipsEdge(chipRow);
 
   const createBtn = el('create-btn-container');
   // Plan editor: a typed line like "Dips + Push-Up 3 × 10 + 10" (or "Squat
@@ -3947,44 +4179,75 @@ function renderOverlay() {
   overlayParsed = (overlayMode === 'plan' || overlayMode === 'workout') && /\d/.test(filter) ? parsePlanLine(filter, exercises) : null;
   // Text that looks like a plan line is never offered as a new library name.
   const lineLike = /\d\s*[x×*]\s*\d/i.test(filter) || filter.includes('+');
+  if (sheetPickNew !== null && sheetPickNew !== filter) sheetPickNew = null;   // typed on: back to the button
   if (overlayParsed) {
     const ex = overlayParsed.exercises;
     const label = overlayParsed.superset ? `${supersetTitle(ex)} · ${fmtSupersetTarget(ex)}` : `${ex[0].name} · ${fmtTarget(ex[0])}`;
     createBtn.innerHTML = `<button class="ex-create-btn" onclick="addParsedLine()">＋ add ${overlayParsed.superset ? 'superset ' : ''}${esc(label)}</button>`;
   } else if (filter && !lineLike && !exercises.some(e => e.toLowerCase() === filter.toLowerCase())) {
-    createBtn.innerHTML = `<button class="ex-create-btn" data-name="${esc(filter)}">＋ create "${esc(filter)}"</button>`;
+    if (chip !== 'all') {
+      // One tap: it goes into the chip that's on, and the button says so.
+      createBtn.innerHTML = `<button class="ex-create-btn" data-name="${esc(filter)}" data-g="${esc(chip)}">＋ create "${esc(filter)}" in ${esc(chip)}</button>`;
+    } else if (sheetPickNew === filter) {
+      createBtn.innerHTML = `<div class="newgrp">
+        <div class="q">New exercise: <b>${esc(filter)}</b></div>
+        <div class="d">Pick a group to create it and add it.</div>
+        <div class="chips wrap">${chipsHtml(MUSCLE_GROUPS.filter(g => g !== 'misc'), null)}</div>
+        <div class="skip"><button type="button" class="link-btn newgrp-skip">skip, put it in misc</button></div>
+      </div>`;
+    } else {
+      createBtn.innerHTML = `<button class="ex-create-btn" data-name="${esc(filter)}" data-ask="1">＋ create "${esc(filter)}"</button>`;
+    }
   } else {
     createBtn.innerHTML = '';
   }
 
-  el('ex-list').innerHTML = filtered.map(name => `
-    <button class="ex-pick-btn ${overlayIsCurrent(name) ? 'current' : ''}" data-name="${esc(name)}">
-      ${esc(name)}${overlayTag(name)}
-    </button>
-  `).join('');
+  let html;
+  if (chip === 'all') {
+    html = view.main.map(n => pickRowHtml(n, true)).join('');
+  } else {
+    html = view.main.map(n => pickRowHtml(n, false)).join('');
+    if (!view.inChip && !filter) {
+      html = `<div class="empty-chip"><div class="t">No ${esc(chip)} exercises yet</div>
+        <div class="d">Type a name above and it goes straight into ${esc(chip)}. You can also move an existing one from the exercises page.</div></div>`;
+    }
+    if (view.others.length) {
+      html += `<div class="other-h">in other groups</div>` + view.others.map(n => pickRowHtml(n, true)).join('');
+    }
+    if (view.inChip) {
+      html += `<div class="list-foot"><span>${view.inChip} in ${esc(chip)} · ${view.total} in all</span><button type="button" class="link-btn sheet-show-all">show all</button></div>`;
+    }
+  }
+  el('ex-list').innerHTML = html;
 }
 
 // Library names are unique ignoring case. If the name already exists in any
 // casing — locally, or on the server when this list is stale (409) — add the
 // existing library exercise, with the library's spelling, instead of erroring.
-async function createAndAdd(name) {
+// `group`: the muscle group it goes into (null = none yet, shows as misc).
+let creating = false;
+async function createAndAdd(name, group = null) {
   name = String(name || '').trim();
-  if (!name) return;
+  if (!name || creating) return;
   if (overlayHas(name)) { pickExercise(name); return; }   // jumps to it
   const local = exercises.find(e => sameName(e, name));
   if (local) { pickExercise(local); return; }
+  let stored;
+  creating = true;
   try {
-    const res = await POST('/exercises', { name });
+    const res = await POST('/exercises', { name, group });
     if (res && res.name) name = res.name;   // stored spelling (Title Cased)
+    stored = res && 'group' in res ? res.group : group;
   } catch (err) {
     if (err.status === 409) {
       name = (err.body && err.body.name) || name;
+      stored = err.body && 'group' in err.body ? err.body.group : undefined;   // it keeps its own group
     } else {
       alert(err.status === 400 ? nameErrorMsg(err) : 'Could not create exercise — try again.');
       return;
     }
-  }
-  if (!exercises.includes(name)) { exercises.push(name); sortExercises(); }
+  } finally { creating = false; }
+  libAdd(name, stored);
   pickExercise(name);
 }
 // The sheet is shared by the live workout and the plan editor.
@@ -4038,11 +4301,54 @@ function onNameButton(containerId, selector, fn) {
   });
 }
 onNameButton('ex-list', '.ex-pick-btn', pickExercise);
-onNameButton('create-btn-container', '.ex-create-btn', createAndAdd);
+el('create-btn-container').addEventListener('click', e => {
+  const box = el('create-btn-container');
+  const btn = e.target.closest('.ex-create-btn[data-name]');
+  if (btn && box.contains(btn)) {
+    // From "all": ask for the group first (one more tap creates it).
+    if (btn.dataset.ask) { sheetPickNew = btn.dataset.name; renderOverlay(); return; }
+    createAndAdd(btn.dataset.name, btn.dataset.g || null);
+    return;
+  }
+  if (sheetPickNew === null) return;
+  const chip = e.target.closest('.chip[data-g]');
+  if (chip && box.contains(chip)) { createAndAdd(sheetPickNew, chip.dataset.g); return; }
+  if (e.target.closest('.newgrp-skip')) createAndAdd(sheetPickNew, null);
+});
+el('ex-chips').addEventListener('click', e => {
+  const chip = e.target.closest('.chip[data-g]');
+  if (chip) setSheetChip(chip.dataset.g);
+});
+el('ex-chips').addEventListener('scroll', () => chipsEdge(el('ex-chips')), { passive: true });
+el('ex-list').addEventListener('click', e => {
+  if (e.target.closest('.sheet-show-all')) setSheetChip('all');
+});
 onNameButton('manage-list', '.ex-remove-btn', removeExercise_lib);
 onNameButton('manage-list', '.ex-edit-btn', startRename);
 onNameButton('manage-list', '.ex-save-btn', saveRename);
 onNameButton('manage-list', '.ex-cancel-btn', cancelRename);
+el('manage-chips').addEventListener('click', e => {
+  const chip = e.target.closest('.chip[data-g]');
+  if (chip) setManageChip(chip.dataset.g);
+});
+el('manage-chips').addEventListener('scroll', () => chipsEdge(el('manage-chips')), { passive: true });
+el('manage-new-group').addEventListener('click', e => {
+  const chip = e.target.closest('.chip[data-g]');
+  if (!chip) return;
+  manageNewGroup = chip.dataset.g;
+  markChip(el('manage-new-group'), manageNewGroup);
+});
+el('manage-list').addEventListener('click', e => {
+  const chip = e.target.closest('.edit-groups .chip[data-g]');
+  if (!chip) return;
+  manageDraftGroup = chip.dataset.g;
+  markChip(chip.parentElement, manageDraftGroup);
+});
+// Picking a group must not take focus from the name box (the iPhone keyboard
+// would drop and the page jump), same as "save" below.
+for (const id of ['manage-list', 'manage-new-group']) {
+  el(id).addEventListener('mousedown', e => { if (e.target.closest('.chips.wrap .chip')) e.preventDefault(); });
+}
 el('manage-list').addEventListener('input', e => {
   if (e.target.classList.contains('ex-edit-input')) {
     manageDraft = e.target.value;
@@ -4075,7 +4381,7 @@ Object.assign(window, {
   removeExercise, startSwap, toggleReorder, moveExercise, planMove,
   addSet, saveSet, removeSet, updateSetField,
   openOverlay, renderOverlay, overlayBgClick, openDetail, renderManage,
-  openManage, addLibraryExercise, manageNewKey,
+  openManage, addLibraryExercise, manageNewKey, manageNewInput,
   logout,
   onFriendSearch, sendRequest, acceptRequest, declineRequest, cancelRequest, removeFriend,
   openFriendHistory, loadMoreFriendHistory, openFhItem, loadMoreFeed, openFeedItem,

@@ -1,4 +1,5 @@
 const pool = require('./pool');
+const { tracksOf } = require('../validation/tracking');
 
 // sets.weight is NUMERIC(6,2), which node-postgres returns as a string
 // ("225.00"). Send it as a JSON number (225, 225.5, 102.25) so every client
@@ -37,6 +38,9 @@ async function hydrateSessions(rows) {
       // Set rows created from a plan carry its target (else null), see routes/plans.js.
       targetReps: s.target_reps ?? null,
       targetWeight: toWeight(s.target_weight),
+      // Timed sets: seconds (null otherwise); planned rows' target time.
+      duration: s.duration_sec ?? null,
+      targetDuration: s.target_duration ?? null,
     });
   }
   const exBySession = new Map();
@@ -45,6 +49,8 @@ async function hydrateSessions(rows) {
     exBySession.get(ex.session_id).push({
       id: ex.id,
       name: ex.name,
+      // What it logs (validation/tracking.js), as copied when it was added.
+      tracks: tracksOf(ex.tracks),
       ...(ex.superset_id ? { supersetId: ex.superset_id } : {}),   // only when linked
       ...(ex.superset_id && ex.round_offset > 0 ? { roundOffset: ex.round_offset } : {}),
       sets: setsByEx.get(ex.id) || [],

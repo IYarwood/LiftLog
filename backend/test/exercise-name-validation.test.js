@@ -58,7 +58,7 @@ test('POST /api/sessions/:id/exercises stores and returns the Title Cased name',
   const res = await auth(request(app).post('/api/sessions/s1/exercises'))
     .send({ id: 'ex1', name: ' leg  curl ', position: 0 });
   assert.strictEqual(res.status, 200);
-  assert.deepStrictEqual(res.body, { ok: true, id: 'ex1', name: 'Leg Curl' });
+  assert.deepStrictEqual(res.body, { ok: true, id: 'ex1', name: 'Leg Curl', tracks: 'reps_weight' });
   assert.strictEqual(insert().params[2], 'Leg Curl');
 });
 
@@ -112,7 +112,7 @@ test('POST /api/sessions/:id/exercises adds a library exercise unchanged', async
     .send({ id: 'ex1', name: 'Bench Press', position: 2 });
   assert.strictEqual(res.status, 200);
   // position is assigned server-side (MAX + 1), the client's value is ignored
-  assert.deepStrictEqual(insert().params, ['ex1', 's1', 'Bench Press']);
+  assert.deepStrictEqual(insert().params, ['ex1', 's1', 'Bench Press', 'reps_weight']);   // + what it tracks (library, else reps + lb)
 });
 
 test('POST /api/sessions/:id/exercises trims the name before inserting', async () => {

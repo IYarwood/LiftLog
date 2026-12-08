@@ -3,9 +3,11 @@
 // Limits match the server (backend/src/validation/plan.js).
 import { setFieldNumber } from './setFields.js?v=dev';
 import { normalizeGroups, supersetUnits } from './supersets.js?v=dev';
+import { isTimed, hasWeight, parseDuration, fmtSecs, guessTracks, PLAN_DURATION } from './timed.js?v=dev';
 
 export const PLAN_LIMITS = { sets: [1, 20], reps: [1, 100] };
 export const DEFAULT_TARGET = { sets: 3, reps: 8 };
+// A timed exercise's target time: js/timed.js (PLAN_DURATION, stepDuration).
 
 const isBlank = (v) => v === '' || v === null || v === undefined || (typeof v === 'string' && !v.trim());
 
@@ -18,7 +20,11 @@ const isBlank = (v) => v === '' || v === null || v === undefined || (typeof v ==
 // `carry` (superset rows): the weight of this exercise's previous round, shown
 // as the weight placeholder. A blank weight takes it — before the target —
 // but only for a row that has reps (a fully blank row stays "nothing to save").
-export function setSaveValues(s, carry = null) {
+// `tracks` (js/timed.js): a timed exercise saves { duration } (seconds) and,
+// for time + lb, { weight } too — blank weight stays empty (it's optional).
+// A timed set needs a time > 0: 10 lb held for no time is not a set.
+export function setSaveValues(s, carry = null, tracks = 'reps_weight') {
+  if (isTimed(tracks)) return timedSaveValues(s, carry, tracks);
   let reps = setFieldNumber(s.reps);
   let weight = setFieldNumber(s.weight);
   if (s.targetReps != null) reps = reps ?? s.targetReps;
@@ -28,13 +34,24 @@ export function setSaveValues(s, carry = null) {
   weight = Math.round((weight ?? 0) * 100) / 100;   // what NUMERIC(6,2) stores
   return reps > 0 || weight > 0 ? { reps, weight } : null;
 }
+function timedSaveValues(s, carry, tracks) {
+  const planned = s.targetDuration != null;
+  let d = parseDuration(s.duration);
+  if (planned) d = d ?? s.targetDuration;
+  if (!(d > 0)) return null;
+  if (!hasWeight(tracks)) return { duration: d };
+  let w = setFieldNumber(s.weight);
+  if (w === null && carry > 0) w = carry;
+  if (planned) w = w ?? s.targetWeight ?? null;
+  return { duration: d, weight: w === null ? null : Math.round(w * 100) / 100 };
+}
 
 // Does a (live) workout hold anything worth finishing: a set with reps or
 // weight, typed or saved, once unfilled planned rows are dropped? Same rule as
 // the server's 409 empty_workout on PATCH /finish.
 export function hasLoggedSet(session) {
   return (finishedCopy(session).exercises || []).some(ex =>
-    (ex.sets || []).some(st => setFieldNumber(st.reps) > 0 || setFieldNumber(st.weight) > 0));
+    (ex.sets || []).some(st => setFieldNumber(st.reps) > 0 || setFieldNumber(st.weight) > 0 || parseDuration(st.duration) > 0));
 }
 
 // "1 set", "2 sets", "0 exercises".
@@ -49,16 +66,27 @@ export function plural(n, word) {
 //  2. every unsaved row that is still 0/empty x 0/empty is dropped (an
 //     untouched planned row is a target, not a set), and so is an exercise
 //     left with no sets by that. Exercises that had no sets stay as they were.
+//     Timed exercises: the same with time/weight; an unsaved row with no
+//     time is dropped whatever its weight.
 //  3. a superset left with one exercise by that is no longer a superset.
 export function finishedCopy(session) {
   const exercises = (session.exercises || []).flatMap(ex => {
       const before = ex.sets || [];
+      const timed = isTimed(ex.tracks);
       const sets = before.map(st => {
-        if (st.savedAt || st.targetReps == null) return st;
-        const r = setFieldNumber(st.reps), w = setFieldNumber(st.weight);
+        if (st.savedAt) return st;
+        const w = setFieldNumber(st.weight);
+        if (st.targetDuration != null) {
+          const d = parseDuration(st.duration);
+          if ((d === null) === (w === null)) return st;
+          return { ...st, duration: d ?? st.targetDuration, weight: w ?? st.targetWeight ?? null };
+        }
+        if (st.targetReps == null) return st;
+        const r = setFieldNumber(st.reps);
         if ((r === null) === (w === null)) return st;
         return { ...st, reps: r ?? st.targetReps, weight: w ?? st.targetWeight ?? 0 };
-      }).filter(st => st.savedAt || setFieldNumber(st.reps) > 0 || setFieldNumber(st.weight) > 0);
+      }).filter(st => st.savedAt || setFieldNumber(st.reps) > 0 || parseDuration(st.duration) > 0 ||
+        (!timed && setFieldNumber(st.weight) > 0));
       return before.length && !sets.length ? [] : [{ ...ex, sets }];
     });
   normalizeGroups(exercises, () => null);
@@ -82,10 +110,12 @@ export function stepTarget(field, val, delta) {
   return Math.min(hi, Math.max(lo, base + delta));
 }
 
-// "4 × 8" plus " @ 225 lb" when a target weight is set.
+// One exercise's target (reps, or a timed one's "0:30").
+const targetPart = (ex) => (ex.duration != null && ex.duration !== '' ? fmtSecs(parseDuration(ex.duration)) : ex.reps);
+// "4 × 8" plus " @ 225 lb" when a target weight is set; timed "3 × 0:30 @ 10 lb".
 export function fmtTarget(ex) {
   const w = ex.weight != null && ex.weight !== '' ? ` @ ${Number(ex.weight)} lb` : '';
-  return `${ex.sets} × ${ex.reps}${w}`;
+  return `${ex.sets} × ${targetPart(ex)}${w}`;
 }
 
 // Local calendar date as YYYY-MM-DD (plans are dated in the user's own day).
@@ -118,7 +148,7 @@ export function relativeDay(iso, today = localISODate()) {
 // ("4 × 8 @ 135 + 8") both use it.
 export function supersetParts(items) {
   return items.map(e => !e ? '—'
-    : `${e.reps}${e.weight != null && e.weight !== '' ? ` @ ${Number(e.weight)}` : ''}`).join(' + ');
+    : `${targetPart(e)}${e.weight != null && e.weight !== '' ? ` @ ${Number(e.weight)}` : ''}`).join(' + ');
 }
 // A plan's superset as one line: "4 × 8 @ 135 + 8" (rounds × each part).
 // Rounds differ (old data only; the editor keeps one rounds count): each
@@ -151,15 +181,24 @@ export function matchExerciseName(name, library = []) {
 //   "Squat 5x5", "Bench Press 4 × 8 @ 135", "Row 3x10 135lb"
 //   "Dips + Push-Up 3 × 10 + 10"  (one rounds count, reps for each; "@ 25 + 0")
 //   "Dips 3x10 + Pushups 3x10"    (each with its own sets x reps)
+//   times: "Plank 3x30s @ 10", "Plank 3x0:30", "Plank 3x1:00 @ 10 + Crunch 3x20"
+//     and "Plank 3x30" when Plank tracks time (a bare number is seconds then).
+// A timed exercise comes back as { name, sets, reps: null, duration (s),
+// weight, tracks }. `tracksFor(name)` is the library's type for a name
+// (undefined if it isn't in the library: then the type a new exercise would
+// start with, js/timed.js guessTracks).
 // Names are matched to `library` loosely (matchExerciseName). 2+ exercises =
-// a superset. Limits are the plan limits (sets 1–20, reps 1–100).
+// a superset. Limits are the plan limits (sets 1–20, reps 1–100, time 0:01–9:59:59).
 const X = '\\s*[x×*]\\s*';
+// One target: reps, seconds ("30s", "30 sec") or a clock time ("0:30", "1:00:00").
+const T = '\\d+(?::\\d{1,2}){0,2}(?:\\s*(?:s|secs?)\\b)?';
 const W_RE = '(?:\\s*@\\s*([\\d.]+(?:\\s*\\+\\s*(?:[\\d.]+|bw))*)|\\s+([\\d.]+))?\\s*(?:lbs?)?';
-export function parsePlanLine(text, library = []) {
+export function parsePlanLine(text, library = [], tracksFor = () => undefined) {
   const t = String(text || '').trim().replace(/\s+/g, ' ');
   if (!t) return null;
   const okSets = (n) => n >= PLAN_LIMITS.sets[0] && n <= PLAN_LIMITS.sets[1];
   const okReps = (n) => n >= PLAN_LIMITS.reps[0] && n <= PLAN_LIMITS.reps[1];
+  const okTime = (n) => Number.isInteger(n) && n >= PLAN_DURATION[0] && n <= PLAN_DURATION[1];
   const wNum = (v) => {
     if (v == null || /^bw$/i.test(v)) return null;
     const n = Number(v);
@@ -168,42 +207,66 @@ export function parsePlanLine(text, library = []) {
   const build = (items) => {
     if (!items.length || items.length > 10) return null;
     for (const e of items) {
-      if (!e.name || e.name.length > 60 || !okSets(e.sets) || !okReps(e.reps) || e.weight === undefined) return null;
+      if (!e.name || e.name.length > 60 || !okSets(e.sets) || e.weight === undefined) return null;
     }
     // A superset has ONE rounds count: different set counts ("Dips 3x10 +
     // Pushups 4x12") take the larger, so the editor, the stored sets and the
     // plan line all agree.
     const rounds = Math.max(...items.map(e => e.sets));
-    const exercises = items.map(e => ({ ...e, sets: rounds, name: matchExerciseName(e.name, library) }));
+    const exercises = [];
+    for (const e of items) {
+      const name = matchExerciseName(e.name, library);
+      const lib = tracksFor(name);
+      const known = lib !== undefined ? lib : guessTracks(name);
+      // "30s" / "0:30" is a time whatever the exercise; a bare number is
+      // seconds only for one that tracks time.
+      const timed = e.explicitTime || isTimed(known);
+      const n = e.explicitTime ? parseDuration(e.target) : Number(e.target);
+      if (timed) {
+        if (!okTime(n)) return null;
+        const tracks = isTimed(known) && !(known === 'time' && e.weight != null) ? known : e.weight != null ? 'time_weight' : 'time';
+        exercises.push({ name, sets: rounds, reps: null, duration: n, weight: e.weight, tracks });
+      } else {
+        if (!okReps(n)) return null;
+        exercises.push({ name, sets: rounds, reps: n, weight: e.weight });
+      }
+    }
     const keys = exercises.map(e => e.name.toLowerCase());
     if (new Set(keys).size !== keys.length) return null;
     return { exercises, superset: exercises.length > 1 };
   };
-  // A: names joined by "+", one sets count, reps (and weights) joined by "+".
-  const a = new RegExp(`^(.+?)\\s+(\\d+)${X}(\\d+(?:\\s*\\+\\s*\\d+)*)${W_RE}$`, 'i').exec(t);
+  // "30s" -> { target: '30', explicitTime: true }; "0:30" likewise; "8" plain.
+  const tgt = (raw) => {
+    const v = raw.trim();
+    const sec = /^(\d+)\s*(?:s|secs?)$/i.exec(v);
+    if (sec) return { target: `0:${sec[1]}`, explicitTime: true };
+    return v.includes(':') ? { target: v, explicitTime: true } : { target: v, explicitTime: false };
+  };
+  // A: names joined by "+", one sets count, targets (and weights) joined by "+".
+  const a = new RegExp(`^(.+?)\\s+(\\d+)${X}(${T}(?:\\s*\\+\\s*${T})*)${W_RE}$`, 'i').exec(t);
   if (a) {
     const names = a[1].split('+').map(x => x.trim());
-    const reps = a[3].split('+').map(Number);
+    const targets = a[3].split('+').map(tgt);
     const ws = a[4] ? a[4].split('+').map(x => x.trim()) : a[5] ? [a[5]] : [];
     // A name holding its own "3x10" means format B ("Dips 3x10 + Pushups 3x10").
     const ownTarget = names.some(n => new RegExp(`\\d${X}\\d`, 'i').test(n));
-    if (!ownTarget && names.every(Boolean) && (reps.length === names.length || reps.length === 1) &&
+    if (!ownTarget && names.every(Boolean) && (targets.length === names.length || targets.length === 1) &&
         (ws.length <= 1 || ws.length === names.length)) {
       const r = build(names.map((name, i) => ({
-        name, sets: Number(a[2]), reps: reps.length === 1 ? reps[0] : reps[i],
+        name, sets: Number(a[2]), ...(targets.length === 1 ? targets[0] : targets[i]),
         weight: wNum(ws.length === 1 ? ws[0] : ws[i]),
       })));
       if (r) return r;
     }
   }
-  // B: "Name SxR [@ W] + Name SxR [@ W] + ..."
+  // B: "Name SxT [@ W] + Name SxT [@ W] + ..."
   const parts = t.split(/\s*\+\s*(?=[^\d\s])/);
-  const one = new RegExp(`^(.+?)\\s+(\\d+)${X}(\\d+)(?:\\s*@\\s*([\\d.]+|bw)|\\s+([\\d.]+))?\\s*(?:lbs?)?$`, 'i');
+  const one = new RegExp(`^(.+?)\\s+(\\d+)${X}(${T})(?:\\s*@\\s*([\\d.]+|bw)|\\s+([\\d.]+))?\\s*(?:lbs?)?$`, 'i');
   const items = [];
   for (const p of parts) {
     const m = one.exec(p.trim());
     if (!m) return null;
-    items.push({ name: m[1].trim(), sets: Number(m[2]), reps: Number(m[3]), weight: wNum(m[4] ?? m[5]) });
+    items.push({ name: m[1].trim(), sets: Number(m[2]), ...tgt(m[3]), weight: wNum(m[4] ?? m[5]) });
   }
   return build(items);
 }

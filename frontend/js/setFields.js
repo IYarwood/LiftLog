@@ -1,7 +1,9 @@
-// Client-side rules for set values (browser ES module, no dependencies; also
-// imported by backend/test/set-fields-client.test.js).
+// Client-side rules for set values (browser ES module; also imported by
+// backend/test/set-fields-client.test.js).
 // Same limits as the server (backend/src/validation/setFields.js): sets.reps is
-// an INTEGER, sets.weight is NUMERIC(6,2).
+// an INTEGER, sets.weight is NUMERIC(6,2), sets.duration_sec whole seconds
+// (timed sets; parsing/formatting in js/timed.js).
+import { parseDuration, durationError } from './timed.js?v=dev';
 
 export const MAX_REPS = 9999;
 export const MAX_WEIGHT = 9999.99;
@@ -41,6 +43,7 @@ export const REPS_FORMAT_MSG = 'Reps must be a whole number, like 8.';
 // '' if `val` is OK for `field` (blank is OK: it means "not entered yet"),
 // otherwise a message for the user.
 export function setFieldError(field, val) {
+  if (field === 'duration') return durationError(val);
   if (isBlank(val)) return '';
   const n = setFieldNumber(val);
   if (Number.isNaN(n)) return field === 'reps' ? REPS_FORMAT_MSG : WEIGHT_FORMAT_MSG;
@@ -53,7 +56,14 @@ export function setFieldError(field, val) {
 
 // All of a set's errors as one line ('' if none).
 export function setErrorText(s) {
-  return [setFieldError('reps', s.reps), setFieldError('weight', s.weight)].filter(Boolean).join(' ');
+  return [setFieldError('reps', s.reps), setFieldError('weight', s.weight), setFieldError('duration', s.duration)]
+    .filter(Boolean).join(' ');
+}
+
+// Any field's value as a number: null if blank, NaN if invalid. A duration is
+// seconds (its text "0:30" is read by js/timed.js parseDuration).
+export function fieldNumber(field, val) {
+  return field === 'duration' ? parseDuration(val) : setFieldNumber(val);
 }
 
 // What to save for a field the user just changed:
@@ -67,6 +77,7 @@ export function setErrorText(s) {
 export function fieldSaveValue(field, val) {
   if (isBlank(val)) return null;
   if (setFieldError(field, val)) return undefined;
+  if (field === 'duration') return parseDuration(val);   // the server takes seconds
   return normalizeSetInput(val);
 }
 

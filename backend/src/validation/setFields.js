@@ -4,6 +4,8 @@
 // 5xx saves, so a 500 for bad input would be retried forever.
 // The frontend applies the same limits before sending (frontend/js/setFields.js).
 
+const { MAX_DURATION } = require('./tracking');
+
 const MAX_REPS = 9999;
 const MAX_WEIGHT = 9999.99;   // NUMERIC(6,2): 4 digits before the point
 
@@ -48,6 +50,9 @@ function isIsoDateTime(s) {
 // Returns { fields } holding only the keys to change (null = clear it), or
 // { error } with a message for a 400.
 //   reps / weight: omitted → unchanged; null or '' → cleared; else validated.
+//   duration: seconds, a whole number 0–MAX_DURATION (sets.duration_sec);
+//     same omit/clear rules. Which fields an exercise may use is checked by
+//     the route (validation/tracking.js), not here.
 //   savedAt: omitted or null → unchanged (a saved set can't be un-saved).
 function parseSetFields(body) {
   body = body && typeof body === 'object' ? body : {};
@@ -70,6 +75,13 @@ function parseSetFields(body) {
   }
   if (!weight.omit) fields.weight = weight.value;
 
+  const duration = readNumber(body, 'duration');
+  if (duration.bad || (duration.value != null &&
+      !(Number.isInteger(duration.value) && duration.value >= 0 && duration.value <= MAX_DURATION))) {
+    return { error: `duration must be a whole number of seconds from 0 to ${MAX_DURATION}` };
+  }
+  if (!duration.omit) fields.duration = duration.value;
+
   if (body.savedAt !== undefined && body.savedAt !== null) {
     if (!isIsoDateTime(body.savedAt)) {
       return { error: 'savedAt must be an ISO-8601 date-time, e.g. 2026-11-22T01:00:00.000Z' };
@@ -79,4 +91,4 @@ function parseSetFields(body) {
   return { fields };
 }
 
-module.exports = { MAX_REPS, MAX_WEIGHT, parseSetFields, isIsoDateTime };
+module.exports = { MAX_REPS, MAX_WEIGHT, MAX_DURATION, parseSetFields, isIsoDateTime };

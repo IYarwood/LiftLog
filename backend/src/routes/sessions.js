@@ -3,12 +3,19 @@ const router = require('express').Router();
 const pool = require('../db/pool');
 const { parseExerciseName } = require('../validation/exerciseName');
 const { toWeight } = require('../db/hydrate');
-const { parseSetFields } = require('../validation/setFields');
+const { parseSetFields, MAX_DURATION } = require('../validation/setFields');
+const { tracksOf, fieldsOf, isTimed, parseTracks, ALL_FIELDS, TRACKING } = require('../validation/tracking');
 const { EDIT_WINDOW_DAYS, EDIT_CLOSED_MSG, editableUntil } = require('../db/editWindow');
 const { planOwnerName } = require('../db/plans');
 const { normalizeSupersets, renumberPositions, parseSupersetMap, newGroupId, GROUP_ID_RE } = require('../db/supersets');
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
+
+// SQL: is session exercise `se` timed? (validation/tracking.js; NULL = reps + lb)
+const TIMED_TRACKS = Object.keys(TRACKING).filter(isTimed);
+const SE_TIMED_SQL = `COALESCE(se.tracks, 'reps_weight') IN (${TIMED_TRACKS.map(t => `'${t}'`).join(', ')})`;
+// SQL: does set `st` hold something logged (reps, weight or a time)?
+const LOGGED_SQL = '(st.reps > 0 OR st.weight > 0 OR st.duration_sec > 0)';
 
 // Server-made ids (same style as the client's uid(): '_' + random text).
 const newId = () => '_' + crypto.randomBytes(12).toString('base64url');
@@ -20,10 +27,11 @@ const EDIT_STATE_SQL = (n) =>
    (s.finished_at IS NOT NULL AND s.finished_at < NOW() - make_interval(days => $${n})) AS closed`;
 
 // Exercise `exId` in session `sessionId` owned by `userId`, with the session's
-// edit state: { finished, closed }, or null if the chain doesn't match.
+// edit state and what it logs: { finished, closed, tracks }, or null if the
+// chain doesn't match.
 async function ownsSessionExercise(sessionId, exId, userId) {
   const r = await pool.query(
-    `SELECT ${EDIT_STATE_SQL(4)}
+    `SELECT ${EDIT_STATE_SQL(4)}, se.tracks
        FROM session_exercises se
        JOIN sessions s ON s.id = se.session_id
       WHERE se.id = $1 AND se.session_id = $2 AND s.user_id = $3`,
@@ -124,6 +132,8 @@ async function hydrateSession(sess) {
     return {
       id: ex.id,
       name: ex.name,
+      // What it logs (validation/tracking.js), as copied when it was added.
+      tracks: tracksOf(ex.tracks),
       // Exercises sharing a supersetId are one superset (db/supersets.js);
       // only present when linked.
       ...(ex.superset_id ? { supersetId: ex.superset_id } : {}),
@@ -136,6 +146,8 @@ async function hydrateSession(sess) {
         savedAt: s.saved_at,
         targetReps: s.target_reps ?? null,
         targetWeight: toWeight(s.target_weight),
+        duration: s.duration_sec ?? null,          // timed sets: seconds
+        targetDuration: s.target_duration ?? null,
       })),
     };
   }));
@@ -285,15 +297,17 @@ router.post('/', async (req, res) => {
 // In the same transaction, before anything is checked:
 //  1. a planned row (from POST /api/plans/:id/start) that is not saved and has
 //     exactly one of reps/weight typed gets the other from its target (weight:
-//     target or 0) — what tapping "save" would have stored;
-//  2. every unsaved set that is still 0/empty x 0/empty is deleted (an
+//     target or 0) — what tapping "save" would have stored. A timed planned row
+//     the same with time/weight (its weight: the target, or left empty);
+//  2. every unsaved set that is still 0/empty x 0/empty is deleted — for a
+//     timed exercise, every unsaved row with no time, whatever its weight (an
 //     untouched planned row is a target, not a set; a typed 0/0 is not a set
 //     either), and so is an exercise left with no sets by that. Such rows must
 //     never count in history, set counts, PRs, volume, the share card or the
 //     leaderboard;
 //  3. the one-off plan this workout was started from is deleted for good.
-// A workout with nothing logged (after that prune, no set with reps > 0 or
-// weight > 0) is not finished: 409 { code: 'empty_workout' } and the whole
+// A workout with nothing logged (after that prune, no set with reps > 0,
+// weight > 0 or a time > 0) is not finished: 409 { code: 'empty_workout' } and the whole
 // transaction is rolled back, so the planned rows are still there. The client
 // offers to discard it (DELETE /api/sessions/:id) or go back and log a set.
 router.patch('/:id/finish', async (req, res) => {
@@ -321,11 +335,21 @@ router.patch('/:id/finish', async (req, res) => {
           AND ((st.reps IS NULL) <> (st.weight IS NULL))`,
       [req.params.id]
     );
+    await client.query(
+      `UPDATE sets st SET duration_sec = COALESCE(st.duration_sec, st.target_duration),
+                          weight = COALESCE(st.weight, st.target_weight)
+         FROM session_exercises se
+        WHERE st.session_exercise_id = se.id AND se.session_id = $1
+          AND st.target_duration IS NOT NULL AND st.saved_at IS NULL
+          AND ((st.duration_sec IS NULL) <> (st.weight IS NULL))`,
+      [req.params.id]
+    );
     const pruned = await client.query(
       `DELETE FROM sets st USING session_exercises se
         WHERE st.session_exercise_id = se.id AND se.session_id = $1
           AND st.saved_at IS NULL
-          AND COALESCE(st.reps, 0) = 0 AND COALESCE(st.weight, 0) = 0
+          AND COALESCE(st.reps, 0) = 0 AND COALESCE(st.duration_sec, 0) = 0
+          AND (COALESCE(st.weight, 0) = 0 OR ${SE_TIMED_SQL})
         RETURNING st.session_exercise_id`,
       [req.params.id]
     );
@@ -342,7 +366,7 @@ router.patch('/:id/finish', async (req, res) => {
     }
     const logged = await client.query(
       `SELECT 1 FROM sets st JOIN session_exercises se ON se.id = st.session_exercise_id
-        WHERE se.session_id = $1 AND (st.reps > 0 OR st.weight > 0) LIMIT 1`,
+        WHERE se.session_id = $1 AND ${LOGGED_SQL} LIMIT 1`,
       [req.params.id]
     );
     if (!logged.rows.length) {
@@ -368,7 +392,7 @@ router.patch('/:id/finish', async (req, res) => {
 // ?discard=1     — throw away a LIVE workout: 409 { code: 'already_finished' }
 //                  if it was finished meanwhile (e.g. on another device).
 // ?discard=empty — same, and only if nothing is logged in it (no set with
-//                  reps > 0 or weight > 0): else 409 { code: 'has_sets' }.
+//                  reps > 0, weight > 0 or a time > 0): else 409 { code: 'has_sets' }.
 // Either way a one-off plan it was started from comes back (plans FK ON
 // DELETE SET NULL); the response says so with planRestored.
 router.delete('/:id', async (req, res) => {
@@ -406,7 +430,7 @@ async function discardSession(req, res) {
     if (mode === 'empty') {
       const logged = await client.query(
         `SELECT 1 FROM sets st JOIN session_exercises se ON se.id = st.session_exercise_id
-          WHERE se.session_id = $1 AND (st.reps > 0 OR st.weight > 0) LIMIT 1`,
+          WHERE se.session_id = $1 AND ${LOGGED_SQL} LIMIT 1`,
         [req.params.id]
       );
       if (logged.rows.length) return fail(409, { error: 'this workout has logged sets', code: 'has_sets' });
@@ -429,8 +453,12 @@ async function discardSession(req, res) {
 }
 
 // POST /api/sessions/:id/exercises — add an exercise to this user's session
-// body: { id: string, name: string (trimmed, Title Cased; 1–60 chars) }
-// 200 { ok, id, name } — `name` is the name as stored, so the client can show it.
+// body: { id: string, name: string (trimmed, Title Cased; 1–60 chars),
+//         tracks?: 'reps_weight' | 'time' | 'time_weight' }
+// 200 { ok, id, name, tracks } — `name` is the name as stored, so the client can show it.
+// `tracks` (what its sets log) is copied onto this workout's exercise: the one
+// sent, else the library's for that name, else reps + lb. It stays as it is
+// for this workout even if the library changes later.
 // `position` is assigned here as (highest in the session) + 1, so removing an
 // exercise never frees a slot that a later add would reuse. A client-sent
 // `position` is ignored (older clients sent their local count, which repeated).
@@ -458,6 +486,8 @@ router.post('/:id/exercises', async (req, res) => {
   if (anchorId !== undefined && anchorId !== null && (typeof anchorId !== 'string' || !anchorId)) {
     return res.status(400).json({ error: 'supersetWith must be an exercise id' });
   }
+  const { tracks: wantTracks, error: tErr } = parseTracks(req.body.tracks);
+  if (tErr) return res.status(400).json({ error: tErr });
   const wantGid = req.body.supersetId;
   if (wantGid !== undefined && wantGid !== null && (typeof wantGid !== 'string' || !GROUP_ID_RE.test(wantGid))) {
     return res.status(400).json({ error: 'bad superset group id' });
@@ -493,9 +523,10 @@ router.post('/:id/exercises', async (req, res) => {
       const same = dup.rows.find(r => r.id === id);
       if (same && same.session_id === req.params.id && same.name.toLowerCase() === name.toLowerCase()) {
         // replay of an add that already succeeded
-        const g = await pool.query('SELECT superset_id FROM session_exercises WHERE id = $1', [id]);
+        const g = await pool.query('SELECT superset_id, tracks FROM session_exercises WHERE id = $1', [id]);
         const gid = g.rows.length ? g.rows[0].superset_id : null;
-        return res.json({ ok: true, id, name: same.name, ...(gid ? { supersetId: gid } : {}) });
+        return res.json({ ok: true, id, name: same.name, tracks: tracksOf(g.rows.length ? g.rows[0].tracks : null),
+          ...(gid ? { supersetId: gid } : {}) });
       }
       if (same) return res.status(409).json({ error: 'exercise id already in use' });
       return res.status(409).json({
@@ -503,6 +534,11 @@ router.post('/:id/exercises', async (req, res) => {
         id: dup.rows[0].id,
         name: dup.rows[0].name,
       });
+    }
+    let tracks = wantTracks;
+    if (!tracks) {
+      const lib = await client.query('SELECT tracks FROM exercises WHERE lower(name) = lower($1) LIMIT 1', [name]);
+      tracks = tracksOf(lib.rows.length ? lib.rows[0].tracks : null);
     }
     let supersetId = null;
     if (anchorId) {
@@ -530,8 +566,8 @@ router.post('/:id/exercises', async (req, res) => {
       );
       await client.query('UPDATE session_exercises SET superset_id = $1 WHERE id = $2', [supersetId, anchorId]);
       await client.query(
-        'INSERT INTO session_exercises (id, session_id, name, position, superset_id) VALUES ($1, $2, $3, $4, $5)',
-        [id, req.params.id, name, end + 1, supersetId]
+        'INSERT INTO session_exercises (id, session_id, name, position, superset_id, tracks) VALUES ($1, $2, $3, $4, $5, $6)',
+        [id, req.params.id, name, end + 1, supersetId, tracks]
       );
       await normalizeSupersets(client, req.params.id);
       // What is stored now (normalizing may have changed it), never a stale id.
@@ -539,17 +575,17 @@ router.post('/:id/exercises', async (req, res) => {
     } else {
       // Session row is locked, so MAX is stable for this insert.
       await client.query(
-        `INSERT INTO session_exercises (id, session_id, name, position)
-         SELECT $1, $2, $3, COALESCE(MAX(position) + 1, 0)
+        `INSERT INTO session_exercises (id, session_id, name, position, tracks)
+         SELECT $1, $2, $3, COALESCE(MAX(position) + 1, 0), $4
            FROM session_exercises WHERE session_id = $2`,
-        [id, req.params.id, name]
+        [id, req.params.id, name, tracks]
       );
     }
     if (own.rows[0].finished) {
       await client.query('UPDATE sessions SET edited_at = NOW() WHERE id = $1', [req.params.id]);
     }
     await client.query('COMMIT');
-    res.json({ ok: true, id, name, ...(supersetId ? { supersetId } : {}) });
+    res.json({ ok: true, id, name, tracks, ...(supersetId ? { supersetId } : {}) });
   } catch (err) {
     if (client) {
       try { await client.query('ROLLBACK'); } catch (rbErr) { brokenErr = rbErr; }
@@ -657,12 +693,18 @@ router.put('/:id/exercises/order', async (req, res) => {
 //   - new name already in the workout (any casing) → 'merged': the unsaved rows
 //     are appended to that exercise; the old one keeps its saved sets, or is
 //     removed if it had none.
+// What the new exercise logs: body `tracks` if sent, else the library's (as
+// for an add). When the rows move between exercises that log different things
+// (reps ↔ time), their typed/target reps and times are cleared too: 8 reps
+// mean nothing as a plank. Saved sets are never touched.
 // 200 { ok, mode, exerciseId (where the rows went), session (as GET /active) }.
 // 400 bad name / same exercise, 404 not the caller's, 409 already_finished.
 // A retry after success is harmless: nothing unsaved is left to move.
 router.post('/:id/exercises/:exId/swap', async (req, res) => {
   const { name, error } = parseExerciseName(req.body && req.body.name);
   if (error) return res.status(400).json({ error });
+  const { tracks: wantTracks, error: tErr } = parseTracks(req.body.tracks);
+  if (tErr) return res.status(400).json({ error: tErr });
   let client;
   let brokenErr;
   try {
@@ -678,7 +720,7 @@ router.post('/:id/exercises/:exId/swap', async (req, res) => {
     // client must hear "finished", not "gone".
     if (sess.rows[0].finished_at) return fail(409, ALREADY_FINISHED);
     const src = await client.query(
-      'SELECT id, name, position, superset_id, round_offset FROM session_exercises WHERE id = $1 AND session_id = $2 FOR UPDATE',
+      'SELECT id, name, position, superset_id, round_offset, tracks FROM session_exercises WHERE id = $1 AND session_id = $2 FOR UPDATE',
       [req.params.exId, req.params.id]
     );
     if (!src.rows.length) return fail(404, { error: 'Not found' });
@@ -692,13 +734,21 @@ router.post('/:id/exercises/:exId/swap', async (req, res) => {
     );
     const savedCount = sets.rows.filter(r => r.saved_at).length;
     const dup = await client.query(
-      'SELECT id FROM session_exercises WHERE session_id = $1 AND id <> $2 AND lower(name) = lower($3) FOR UPDATE',
+      'SELECT id, tracks FROM session_exercises WHERE session_id = $1 AND id <> $2 AND lower(name) = lower($3) FOR UPDATE',
       [req.params.id, from.id, name]
     );
+    let toTracks = wantTracks;
+    if (!toTracks) {
+      const lib = await client.query('SELECT tracks FROM exercises WHERE lower(name) = lower($1) LIMIT 1', [name]);
+      toTracks = tracksOf(lib.rows.length ? lib.rows[0].tracks : null);
+    }
+    // reps ↔ time: the moved rows' reps / times mean nothing on the new one.
+    const kindChanges = (t) => isTimed(from.tracks) !== isTimed(t);
+    const CLEAR_KIND = ', reps = NULL, target_reps = NULL, duration_sec = NULL, target_duration = NULL';
 
     // Move every unsaved row of `from` to exercise `to`, after its rows.
-    const moveUnsaved = (to) => client.query(
-      `UPDATE sets SET session_exercise_id = $2, weight = NULL, target_weight = NULL,
+    const moveUnsaved = (to, toT) => client.query(
+      `UPDATE sets SET session_exercise_id = $2, weight = NULL, target_weight = NULL${kindChanges(toT) ? CLEAR_KIND : ''},
               position = position + (SELECT COALESCE(MAX(position) + 1, 0) FROM sets WHERE session_exercise_id = $2)
         WHERE session_exercise_id = $1 AND saved_at IS NULL`,
       [from.id, to]
@@ -708,14 +758,15 @@ router.post('/:id/exercises/:exId/swap', async (req, res) => {
     if (dup.rows.length) {
       mode = 'merged';
       exerciseId = dup.rows[0].id;
-      await moveUnsaved(exerciseId);
+      await moveUnsaved(exerciseId, dup.rows[0].tracks);
       if (!savedCount) await client.query('DELETE FROM session_exercises WHERE id = $1', [from.id]);
     } else if (!savedCount) {
       mode = 'renamed';
       exerciseId = from.id;
-      await client.query('UPDATE session_exercises SET name = $1 WHERE id = $2', [name, from.id]);
+      await client.query('UPDATE session_exercises SET name = $1, tracks = $3 WHERE id = $2', [name, from.id, toTracks]);
       await client.query(
-        'UPDATE sets SET weight = NULL, target_weight = NULL WHERE session_exercise_id = $1 AND saved_at IS NULL',
+        `UPDATE sets SET weight = NULL, target_weight = NULL${kindChanges(toTracks) ? CLEAR_KIND : ''}
+          WHERE session_exercise_id = $1 AND saved_at IS NULL`,
         [from.id]
       );
     } else {
@@ -726,10 +777,10 @@ router.post('/:id/exercises/:exId/swap', async (req, res) => {
         [req.params.id, from.position]
       );
       await client.query(
-        'INSERT INTO session_exercises (id, session_id, name, position) VALUES ($1, $2, $3, $4)',
-        [exerciseId, req.params.id, name, from.position + 1]
+        'INSERT INTO session_exercises (id, session_id, name, position, tracks) VALUES ($1, $2, $3, $4, $5)',
+        [exerciseId, req.params.id, name, from.position + 1, toTracks]
       );
-      await moveUnsaved(exerciseId);
+      await moveUnsaved(exerciseId, toTracks);
       // Mid-superset (some rounds done): the old exercise keeps its saved
       // sets and LEAVES the superset, as a normal card right above it; the
       // replacement takes its place in the group and continues at the next
@@ -800,30 +851,41 @@ router.delete('/:id/exercises/:exId', async (req, res) => {
 // Optional targetReps (1–100) / targetWeight (0–9999.99): a planned row, as
 // starting a plan makes (placeholders; "save" fills blanks from them). Used
 // when a typed line ("Dips 3x10 + Push-Up 3x10") is added to a live workout.
+// A timed exercise's planned row has targetDuration (seconds, 1–35999)
+// instead of targetReps ("Plank 3x0:30 @ 10").
 router.post('/:id/exercises/:exId/sets', async (req, res) => {
   const { id } = req.body;
   if (!id) return res.status(400).json({ error: 'id required' });
   const tReps = req.body.targetReps ?? null, tWeight = req.body.targetWeight ?? null;
+  const tDur = req.body.targetDuration ?? null;
   // Planned rows only in a live workout: the edit-a-finished-workout flow never makes them.
-  if ((tReps !== null || tWeight !== null) && !isLive(req)) {
-    return res.status(400).json({ error: 'targetReps/targetWeight are for a live workout (?live=1)' });
+  if ((tReps !== null || tWeight !== null || tDur !== null) && !isLive(req)) {
+    return res.status(400).json({ error: 'targetReps/targetDuration/targetWeight are for a live workout (?live=1)' });
+  }
+  if (tReps !== null && tDur !== null) {
+    return res.status(400).json({ error: 'a planned row has targetReps or targetDuration, not both' });
   }
   if (tReps !== null && !(Number.isInteger(tReps) && tReps >= 1 && tReps <= 100)) {
     return res.status(400).json({ error: 'targetReps must be a whole number from 1 to 100' });
   }
-  if (tWeight !== null && (tReps === null || typeof tWeight !== 'number' || !(tWeight >= 0 && tWeight <= 9999.99))) {
-    return res.status(400).json({ error: 'targetWeight must be 0–9999.99, with targetReps' });
+  if (tDur !== null && !(Number.isInteger(tDur) && tDur >= 1 && tDur <= MAX_DURATION)) {
+    return res.status(400).json({ error: `targetDuration must be a whole number of seconds from 1 to ${MAX_DURATION}` });
+  }
+  if (tWeight !== null && ((tReps === null && tDur === null) || typeof tWeight !== 'number' || !(tWeight >= 0 && tWeight <= 9999.99))) {
+    return res.status(400).json({ error: 'targetWeight must be 0–9999.99, with targetReps or targetDuration' });
   }
   try {
     if (await liveWriteToFinished(req, res)) return;
     const st = await editGate(res, req.params.id, req.params.exId, req.userId);
     if (!st) return;
+    if (tReps !== null && isTimed(st.tracks)) return res.status(400).json({ error: 'this exercise logs time: use targetDuration' });
+    if (tDur !== null && !isTimed(st.tracks)) return res.status(400).json({ error: "this exercise doesn't log time: use targetReps" });
     const ins = await pool.query(
-      `INSERT INTO sets (id, session_exercise_id, position, target_reps, target_weight)
-       SELECT $1, $2, COALESCE(MAX(position) + 1, 0), $5::integer, $6::numeric
+      `INSERT INTO sets (id, session_exercise_id, position, target_reps, target_weight, target_duration)
+       SELECT $1, $2, COALESCE(MAX(position) + 1, 0), $5::integer, $6::numeric, $7::integer
          FROM sets WHERE session_exercise_id = $2
        HAVING ${LIVE_SQL(3, 4)}`,
-      [id, req.params.exId, isLive(req), req.params.id, tReps, tReps === null ? null : tWeight]
+      [id, req.params.exId, isLive(req), req.params.id, tReps, tReps === null && tDur === null ? null : tWeight, tDur]
     );
     if (!ins.rowCount) {
       if (await liveZeroRows(req, res)) return;
@@ -838,7 +900,11 @@ router.post('/:id/exercises/:exId/sets', async (req, res) => {
 });
 
 // PATCH /api/sessions/:id/exercises/:exId/sets/:setId — update set fields
-// body: { reps?: number|null, weight?: number|null, savedAt?: string }
+// body: { reps?: number|null, weight?: number|null, duration?: number|null, savedAt?: string }
+// duration: seconds (0–35999), for an exercise that logs time. A value for a
+// field the exercise doesn't log (reps on a plank, a time on bench press,
+// weight on a time-only exercise) is a 400; null for it is allowed (a no-op
+// clear).
 // Only fields present in the body change: an omitted field keeps its value,
 // an explicit null (or '') clears it. reps: whole number 0–9999; weight:
 // 0–9999.99 (NUMERIC(6,2)); numeric strings are accepted. savedAt can be set
@@ -857,23 +923,34 @@ router.patch('/:id/exercises/:exId/sets/:setId', async (req, res) => {
     // A FINISHED workout's stored values are never cleared by an edit (only a
     // live workout clears a field with null while you type): fix the value or
     // delete the set instead. Keeps a stray null from wiping a logged lift.
-    if (st.finished && ((has('reps') && fields.reps === null) || (has('weight') && fields.weight === null))) {
+    if (st.finished && ALL_FIELDS.some(f => has(f) && fields[f] === null)) {
       return res.status(400).json({ error: "a finished workout's set can't be cleared — enter a value or delete the set" });
     }
+    // Only the fields this exercise logs (validation/tracking.js).
+    const allowed = fieldsOf(st.tracks);
+    const stray = ALL_FIELDS.find(f => has(f) && fields[f] !== null && !allowed.includes(f));
+    if (stray) {
+      return res.status(400).json({
+        error: `${stray === 'duration' ? 'a time' : stray} isn't logged for this exercise (it tracks ${TRACKING[tracksOf(st.tracks)].label})`,
+        code: 'wrong_field',
+      });
+    }
     // Saving (savedAt sent) a set that would end up with neither reps nor
-    // weight (both empty or 0) is refused: a 0 × 0 set is not a set. Only the
+    // weight (both empty or 0) is refused: a 0 × 0 set is not a set. A timed
+    // set needs a time > 0 (10 lb held for no time is not a set). Only the
     // "save" tap sends savedAt; typing and the finished-workout edit flow
     // don't, so neither is affected.
     if (has('savedAt')) {
-      const cur = await pool.query('SELECT reps, weight FROM sets WHERE id = $1 AND session_exercise_id = $2',
+      const cur = await pool.query('SELECT reps, weight, duration_sec FROM sets WHERE id = $1 AND session_exercise_id = $2',
         [req.params.setId, req.params.exId]);
       if (!cur.rows.length) return setMovedOr404(res, req.params.id, req.params.setId, req.userId);
-      {
-        const reps = has('reps') ? fields.reps : cur.rows[0].reps;
-        const weight = has('weight') ? fields.weight : cur.rows[0].weight;
-        if (!(Number(reps) > 0) && !(Number(weight) > 0)) {
-          return res.status(400).json({ error: 'enter reps or weight before saving the set', code: 'empty_set' });
+      const val = (f, col) => (has(f) ? fields[f] : cur.rows[0][col]);
+      if (isTimed(st.tracks)) {
+        if (!(Number(val('duration', 'duration_sec')) > 0)) {
+          return res.status(400).json({ error: 'enter a time before saving the set', code: 'empty_set' });
         }
+      } else if (!(Number(val('reps', 'reps')) > 0) && !(Number(val('weight', 'weight')) > 0)) {
+        return res.status(400).json({ error: 'enter reps or weight before saving the set', code: 'empty_set' });
       }
     }
     // $1/$3 say whether reps/weight were sent; if so, $2/$4 (possibly null)
@@ -882,12 +959,14 @@ router.patch('/:id/exercises/:exId/sets/:setId', async (req, res) => {
       `UPDATE sets SET
          reps     = CASE WHEN $1::boolean THEN $2::integer ELSE reps END,
          weight   = CASE WHEN $3::boolean THEN $4::numeric ELSE weight END,
-         saved_at = COALESCE($5::timestamptz, saved_at)
+         saved_at = COALESCE($5::timestamptz, saved_at),
+         duration_sec = CASE WHEN $10::boolean THEN $11::integer ELSE duration_sec END
        WHERE id = $6 AND session_exercise_id = $7 AND ${LIVE_SQL(8, 9)}`,
       [has('reps'), has('reps') ? fields.reps : null,
        has('weight'), has('weight') ? fields.weight : null,
        has('savedAt') ? fields.savedAt : null,
-       req.params.setId, req.params.exId, isLive(req), req.params.id]
+       req.params.setId, req.params.exId, isLive(req), req.params.id,
+       has('duration'), has('duration') ? fields.duration : null]
     );
     // Nothing updated: the workout was finished meanwhile (live), or the row
     // isn't under this exercise (moved by a swap, or deleted). Never answer ok

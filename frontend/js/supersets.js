@@ -8,6 +8,10 @@
 // server (backend/src/db/supersets.js): a group is contiguous and has at
 // least 2 exercises, otherwise it isn't a group.
 import { setFieldNumber } from './setFields.js?v=dev';
+import { parseDuration, fmtTimedSet } from './timed.js?v=dev';
+
+// Does a row hold its main value: reps, or (timed) a time?
+const hasMain = (s) => setFieldNumber(s.reps) > 0 || parseDuration(s.duration) > 0;
 
 const keyOf = (e, field) => (e && e[field] != null && e[field] !== '' ? e[field] : null);
 
@@ -150,7 +154,7 @@ export function carryWeight(ex, i) {
   return w > 0 ? w : null;
 }
 
-// FINISH: superset rows with reps typed and the weight left blank get the
+// FINISH: superset rows with reps (or a time) typed and the weight left blank get the
 // weight their placeholder showed (the previous round's), as "save" would
 // store. All computed from the state BEFORE any is written, so a fill never
 // feeds the next round's (that placeholder was blank). -> [{ exId, setId, weight }]
@@ -160,7 +164,8 @@ export function carryFills(list) {
     if (!u.group) continue;
     for (const ex of u.exercises) {
       (ex.sets || []).forEach((s, k) => {
-        if (s.savedAt || !(setFieldNumber(s.reps) > 0) || setFieldNumber(s.weight) !== null) return;
+        if (s.savedAt || !hasMain(s) || setFieldNumber(s.weight) !== null) return;
+        if (ex.tracks === 'time') return;   // logs no weight
         const w = carryWeight(ex, k);
         if (w > 0) out.push({ exId: ex.id, setId: s.id, weight: w });
       });
@@ -169,9 +174,11 @@ export function carryFills(list) {
   return out;
 }
 
-// One history/share cell: "8 × 135", or "10" for bodyweight / no weight.
+// One history/share cell: "8 × 135", or "10" for bodyweight / no weight;
+// a timed set "0:35 × 10" / "0:35".
 export function roundCell(set) {
   if (!set) return '—';
+  if (parseDuration(set.duration) > 0) return fmtTimedSet(set);
   const r = setFieldNumber(set.reps), w = setFieldNumber(set.weight);
   if (!(r > 0) && !(w > 0)) return '—';
   return w > 0 ? `${r > 0 ? r : 0} × ${Math.round(w * 100) / 100}` : String(r);

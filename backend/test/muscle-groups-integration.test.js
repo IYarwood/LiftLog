@@ -78,7 +78,7 @@ describe('muscle groups (integration, real test DB)', { skip }, () => {
   test('POST with a group, list with ?groups=1, 409 keeps the existing group', async () => {
     let res = await auth(request(app).post('/api/exercises')).send({ name: N('Seal Row'), group: 'back' });
     assert.strictEqual(res.status, 200);
-    assert.deepStrictEqual(res.body, { ok: true, name: N('Seal Row'), group: 'back' });
+    assert.deepStrictEqual(res.body, { ok: true, name: N('Seal Row'), group: 'back', tracks: 'reps_weight' });
     const stored = res.body.name;
 
     res = await auth(request(app).post('/api/exercises')).send({ name: N('plain') });
@@ -86,8 +86,8 @@ describe('muscle groups (integration, real test DB)', { skip }, () => {
 
     res = await auth(request(app).get('/api/exercises?groups=1'));
     const mine = res.body.filter(e => e.name.startsWith(`Zzmg_${tag}_`));
-    assert.deepStrictEqual(mine.find(e => e.name === stored), { name: stored, group: 'back' });
-    assert.deepStrictEqual(mine.find(e => e.name === N('plain')), { name: N('plain'), group: null });
+    assert.deepStrictEqual(mine.find(e => e.name === stored), { name: stored, group: 'back', tracks: 'reps_weight' });
+    assert.deepStrictEqual(mine.find(e => e.name === N('plain')), { name: N('plain'), group: null, tracks: 'reps_weight' });
 
     res = await auth(request(app).get('/api/exercises'));
     assert.ok(res.body.includes(stored) && typeof res.body[0] === 'string');
@@ -104,14 +104,14 @@ describe('muscle groups (integration, real test DB)', { skip }, () => {
     const groupOf = async (n) => (await pool.query('SELECT muscle_group FROM exercises WHERE name = $1', [n])).rows[0].muscle_group;
 
     let res = await patch(N('Edit'), { name: N('Edit'), group: 'shoulders' });   // group only
-    assert.deepStrictEqual(res.body, { ok: true, name: N('Edit'), group: 'shoulders' });
+    assert.deepStrictEqual(res.body, { ok: true, name: N('Edit'), group: 'shoulders', tracks: 'reps_weight' });
     assert.strictEqual(await groupOf(N('Edit')), 'shoulders');
 
     res = await patch(N('Edit'), { name: N('Edit2') });                          // rename only
-    assert.deepStrictEqual(res.body, { ok: true, name: N('Edit2'), group: 'shoulders' });
+    assert.deepStrictEqual(res.body, { ok: true, name: N('Edit2'), group: 'shoulders', tracks: 'reps_weight' });
 
     res = await patch(N('Edit2'), { name: N('Edit3'), group: 'core' });          // both
-    assert.deepStrictEqual(res.body, { ok: true, name: N('Edit3'), group: 'core' });
+    assert.deepStrictEqual(res.body, { ok: true, name: N('Edit3'), group: 'core', tracks: 'reps_weight' });
 
     res = await patch(N('Edit3'), { name: N('Edit3'), group: 'nope' });
     assert.strictEqual(res.status, 400);
@@ -120,7 +120,7 @@ describe('muscle groups (integration, real test DB)', { skip }, () => {
     // group only: a lower-case name stays exactly as stored (no Title Casing)
     await pool.query("INSERT INTO exercises (name) VALUES ($1)", [N('lower case')]);
     res = await patch(N('lower case'), { group: 'quads' });
-    assert.deepStrictEqual(res.body, { ok: true, name: N('lower case'), group: 'quads' });
+    assert.deepStrictEqual(res.body, { ok: true, name: N('lower case'), group: 'quads', tracks: 'reps_weight' });
     assert.strictEqual(await groupOf(N('lower case')), 'quads');
     res = await patch(N('missing'), { group: 'quads' });
     assert.strictEqual(res.status, 404);

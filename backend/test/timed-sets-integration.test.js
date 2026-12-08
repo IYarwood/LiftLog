@@ -247,15 +247,18 @@ describe('timed sets (integration, real test DB)', { skip }, () => {
     }
   });
 
-  test('a library type change reaches a live exercise with nothing logged yet', async () => {
+  test("my own library type change reaches my live exercise with nothing logged yet (another user's doesn't)", async () => {
     const sid = await newSession();
     try {
       await post('ann', `/api/sessions/${sid}/exercises?live=1`, { id: ID('cr'), name: L('crunch') });
       await post('ann', `/api/sessions/${sid}/exercises/${ID('cr')}/sets?live=1`, { id: ID('c1') });
       assert.strictEqual((await active()).exercises[0].tracks, 'reps_weight');
       await patch('ben', '/api/exercises/' + encodeURIComponent(L('Crunch')), { tracks: 'time' });
+      assert.strictEqual((await active()).exercises[0].tracks, 'reps_weight', "ben's change: not ann's workout");
+      await patch('ann', '/api/exercises/' + encodeURIComponent(L('Crunch')), { tracks: 'reps_weight' });
+      await patch('ann', '/api/exercises/' + encodeURIComponent(L('Crunch')), { tracks: 'time' });
       assert.strictEqual((await active()).exercises[0].tracks, 'time');
-      await patch('ben', '/api/exercises/' + encodeURIComponent(L('Crunch')), { tracks: null });
+      await patch('ann', '/api/exercises/' + encodeURIComponent(L('Crunch')), { tracks: null });
     } finally {
       await pool.query('DELETE FROM sessions WHERE id = $1', [sid]);
     }

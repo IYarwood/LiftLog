@@ -225,8 +225,10 @@ router.post('/:id/start', async (req, res) => {
         }
         // What the exercise logs follows the plan's target: a time → timed
         // (the library's timed type, but never one that would hide a planned
-        // weight), reps → reps + lb.
-        const timed = e.target_duration != null;
+        // weight), reps → reps + lb. A reps target on an exercise the library
+        // now times (an older plan: "Plank 3x1") starts timed too, with no
+        // target time (reps mean nothing there); its target weight is kept.
+        const timed = e.target_duration != null || isTimed(e.lib_tracks);
         const tracks = !timed ? 'reps_weight'
           : isTimed(e.lib_tracks) && !(e.lib_tracks === 'time' && e.target_weight != null) ? e.lib_tracks
           : 'time_weight';
@@ -238,7 +240,7 @@ router.post('/:id/start', async (req, res) => {
           await client.query(
             `INSERT INTO sets (id, session_exercise_id, position, target_reps, target_weight, target_duration)
              VALUES ($1, $2, $3, $4, $5, $6)`,
-            [newId(), exId, k, timed ? null : e.target_reps, e.target_weight, timed ? e.target_duration : null]
+            [newId(), exId, k, timed ? null : e.target_reps, tracks === 'time' ? null : e.target_weight, timed ? e.target_duration : null]
           );
         }
       }

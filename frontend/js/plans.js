@@ -34,10 +34,12 @@ export function setSaveValues(s, carry = null, tracks = 'reps_weight') {
   weight = Math.round((weight ?? 0) * 100) / 100;   // what NUMERIC(6,2) stores
   return reps > 0 || weight > 0 ? { reps, weight } : null;
 }
+// A timed planned row may have a target weight but no target time (an older
+// reps plan for an exercise that now tracks time): the weight still counts.
 function timedSaveValues(s, carry, tracks) {
-  const planned = s.targetDuration != null;
+  const planned = s.targetDuration != null || s.targetWeight != null;
   let d = parseDuration(s.duration);
-  if (planned) d = d ?? s.targetDuration;
+  if (s.targetDuration != null) d = d ?? s.targetDuration;
   if (!(d > 0)) return null;
   if (!hasWeight(tracks)) return { duration: d };
   let w = setFieldNumber(s.weight);
@@ -110,12 +112,16 @@ export function stepTarget(field, val, delta) {
   return Math.min(hi, Math.max(lo, base + delta));
 }
 
-// One exercise's target (reps, or a timed one's "0:30").
-const targetPart = (ex) => (ex.duration != null && ex.duration !== '' ? fmtSecs(parseDuration(ex.duration)) : ex.reps);
-// "4 × 8" plus " @ 225 lb" when a target weight is set; timed "3 × 0:30 @ 10 lb".
+// One exercise's target (reps, or a timed one's "0:30"); '—' when it has
+// neither (an older reps plan for an exercise that now tracks time).
+const noTarget = (ex) => (ex.duration == null || ex.duration === '') && (ex.reps == null || ex.reps === '');
+const targetPart = (ex) => (ex.duration != null && ex.duration !== '' ? fmtSecs(parseDuration(ex.duration))
+  : noTarget(ex) ? '—' : ex.reps);
+// "4 × 8" plus " @ 225 lb" when a target weight is set; timed "3 × 0:30 @ 10 lb";
+// no target: "3 sets".
 export function fmtTarget(ex) {
   const w = ex.weight != null && ex.weight !== '' ? ` @ ${Number(ex.weight)} lb` : '';
-  return `${ex.sets} × ${targetPart(ex)}${w}`;
+  return noTarget(ex) ? `${plural(Number(ex.sets), 'set')}${w}` : `${ex.sets} × ${targetPart(ex)}${w}`;
 }
 
 // Local calendar date as YYYY-MM-DD (plans are dated in the user's own day).

@@ -651,7 +651,13 @@
   .newgrp .grp-pick-lbl { margin-top: 6px; }
   .create-note { font-size: 10px; color: var(--text-m); margin: -2px 0 10px 2px; line-height: 1.5; overflow-wrap: anywhere; }
   /* plan editor: the time stepper's middle shows m:ss */
-  .step-input.time { width: 62px; font-variant-numeric: tabular-nums; }
+  .step-input.time { width: 52px; font-variant-numeric: tabular-nums; }
+  /* 320px: sets + time steppers on one row (122 + 8 + 134 inside the card) */
+  @media (max-width: 360px) {
+    .pe-card { padding-left: 6px; padding-right: 6px; }
+    .pe-steps { gap: 8px; }
+    .step-input.time { width: 44px; font-size: 20px; }
+  }
   .step-input.time::placeholder { color: var(--text-d); }
 </style>
 </head>
@@ -1859,6 +1865,7 @@ const setSaves = createSaveQueue(
         setMovedNotice();
         return;
       }
+      if (err.status === 400 && err.body && err.body.code === 'wrong_field') { typeChanged(); return; }
       if (err.status === 400) alert(`A set value was not saved: ${(err.body && err.body.error) || 'invalid value'}.`);
     },
   }
@@ -2023,6 +2030,7 @@ async function saveSet(exId, setId) {
       queueSetFields(setSaves, setId, target, Object.fromEntries(fieldsOf(tracks).map(f => [f, s[f]])));
     }
     if (err.status === 400 && err.body && err.body.code === 'empty_set') { showEmptySetHint(setId, timed); return; }
+    if (err.status === 400 && err.body && err.body.code === 'wrong_field') { setSaves.drop(setId); typeChanged(); return; }
     // FINISH waiting on this save says it once, for all of them (saveTapsFailed).
     if (finishAwaitingSaves && retryable) return;
     if (err.status === 400) alert(`Not saved: ${(err.body && err.body.error) || 'invalid value'}.`);
@@ -2083,6 +2091,18 @@ function setMovedNotice() {
     await reloadActive();
     movedNoticeTimer = null;
     if (active) alert('A set moved to another exercise before it saved — reloaded the workout. Check it and tap save again.');
+  }, 0);
+}
+// A save was refused because the exercise logs other fields than this screen
+// thinks (its type changed: e.g. it tracks time now). Reload so the rows show
+// the right boxes, and say so once.
+let typeNoticeTimer = null;
+function typeChanged() {
+  if (typeNoticeTimer) return;
+  typeNoticeTimer = setTimeout(async () => {
+    await reloadActive();
+    typeNoticeTimer = null;
+    if (active) alertCoalesced('What an exercise tracks changed (reps / time) — reloaded the workout. Check the set and save it again.');
   }, 0);
 }
 // The live workout was finished somewhere else (another device): drop it and
@@ -2287,6 +2307,8 @@ function timerRunHtml(f, si) {
       ${v.pct !== null ? `<div></div><div class="bar"><i id="timer-bar" style="width:${v.pct}%"></i></div>` : ''}
     </div>`;
 }
+// An unsaved row with no time yet: where "start timer" goes.
+const needsTime = (s) => !s.savedAt && !(parseDuration(s.duration) > 0);
 function timerBtnHtml(ex, s, si) {
   return `<button class="btn-ghost timer" onclick="startTimer(${jsArg(ex.id)},${jsArg(s.id)})"><span class="tri"></span>start timer · set ${si + 1}</button>`;
 }
@@ -2419,7 +2441,8 @@ function setRowHtml(ex, s, si, { flashSetId, next = false, carry = null } = {}) 
   const wVal = saved && !(setFieldNumber(s.weight) > 0) ? '' : s.weight;
   const flash = s.id === flashSetId ? 'set-flash' : '';
   const tgt = !saved && (timed ? s.targetDuration != null : s.targetReps != null);
-  const wSug = saved ? null : (carry ?? (tgt && s.targetWeight != null ? s.targetWeight : null));
+  // (A timed row may carry a target weight without a target time.)
+  const wSug = saved ? null : (carry ?? ((tgt || timed) && s.targetWeight != null ? s.targetWeight : null));
   const wPh = wSug != null ? esc(wSug) : '—';
   const wLong = wPh.length >= 6 ? 'ph-xs' : wPh.length === 5 ? 'ph-sm' : '';
   const filled = s.id === timerFilledId && !saved;
@@ -2481,7 +2504,7 @@ function timedStatsHtml(ex) {
   const st = timedStats(historySets(ex.name), w);
   if (!st) return '';
   const second = w > 0
-    ? `<div class="stat-tag"><span class="stat-label">at ${esc(w)} lb</span><span class="stat-val">${st.at != null ? esc(fmtSecs(st.at)) : '—'}</span></div>`
+    ? `<div class="stat-tag"><span class="stat-label">at ${esc(w)}+ lb</span><span class="stat-val">${st.at != null ? esc(fmtSecs(st.at)) : '—'}</span></div>`
     : `<div class="stat-tag"><span class="stat-label">avg</span><span class="stat-val">${esc(fmtSecs(st.avg))}</span></div>`;
   return `
     <div class="stat-row">
@@ -2499,12 +2522,14 @@ function exerciseCardHtml(ex, flashSetId) {
       <div class="stat-tag"><span class="stat-label">avg</span><span class="stat-val">${stats.avgWeight}lb</span></div>
     </div>`;
   // Rows started from a plan show the target as placeholder text.
-  const planned = ex.sets.find(s => (timed ? s.targetDuration : s.targetReps) != null);
+  const planned = ex.sets.find(s => (timed ? (s.targetDuration ?? s.targetWeight) : s.targetReps) != null);
   const lb = planned && planned.targetWeight != null ? ' @ ' + esc(planned.targetWeight) + ' lb' : '';
   const targetHtml = !planned ? ''
+    : timed && planned.targetDuration == null ? `<div class="ex-target">target ${esc(planned.targetWeight)} lb</div>`
     : `<div class="ex-target">target ${timed ? esc(fmtSecs(planned.targetDuration)) : esc(planned.targetReps) + ' reps'}${lb}</div>`;
-  // Timed: one "start timer" button, under the next set to do.
-  const timerAt = timed && !timer ? ex.sets.findIndex(x => !x.savedAt) : -1;
+  // Timed: one "start timer" button, under the next set with no time yet
+  // (never under a row the timer just filled: a stray tap would overwrite it).
+  const timerAt = timed && !timer ? ex.sets.findIndex(needsTime) : -1;
   return `
     <div class="ex-card" id="excard-${esc(ex.id)}">
       <div class="ex-header">
@@ -2584,7 +2609,7 @@ function supersetCardHtml(u, flashSetId) {
     const hdr = headersShown || mixed ? '' : setHeadersHtml(trk(exs[0]));
     headersShown = true;
     // "start timer" under a timed exercise's row of the round being done.
-    const timerHere = (c) => !timer && r.index === firstOpen && isTimed(trk(c.ex)) && !c.set.savedAt;
+    const timerHere = (c) => !timer && r.index === firstOpen && isTimed(trk(c.ex)) && needsTime(c.set);
     return `
       ${canFold ? `<button class="round-head" onclick="toggleRound(${jsArg(key)})">${head}</button>` : `<div class="round-head">${head}</div>`}
       ${hdr}
@@ -2787,7 +2812,7 @@ function detailTimedHtml(ex) {
   const allTimeHtml = all ? `
     <div class="stat-row" style="margin-bottom:12px;">
       <div class="stat-tag"><span class="stat-label">longest ever</span><span class="stat-val text-accent">${esc(fmtSecs(all.longest))}</span></div>
-      ${bestW > 0 && all.at != null ? `<div class="stat-tag"><span class="stat-label">longest at ${esc(bestW)} lb</span><span class="stat-val">${esc(fmtSecs(all.at))}</span></div>` : ''}
+      ${bestW > 0 && all.at != null ? `<div class="stat-tag"><span class="stat-label">longest at ${esc(bestW)}+ lb</span><span class="stat-val">${esc(fmtSecs(all.at))}</span></div>` : ''}
     </div>` : '';
   const rows = sets.map((st, si) => `
     <div class="detail-cell">${si + 1}</div>
@@ -4040,7 +4065,11 @@ function draftOf(p) {
     // A timed exercise has a target time ("0:30", typed like a set's TIME box)
     // instead of reps: timed: true, duration.
     exercises: (p.exercises || []).map(e => ({ name: e.name, sets: String(e.sets),
-      ...(e.duration != null ? { timed: true, reps: '', duration: fmtSecs(e.duration) } : { reps: String(e.reps) }),
+      // No target at all (an older reps plan for an exercise that now tracks
+      // time: the server sends reps null) opens timed, at the default time.
+      ...(e.duration != null ? { timed: true, reps: '', duration: fmtSecs(e.duration) }
+        : e.reps == null ? { timed: true, reps: '', duration: fmtSecs(DEFAULT_DURATION) }
+        : { reps: String(e.reps) }),
       weight: e.weight == null ? '' : String(e.weight),
       group: e.superset != null ? 'g' + e.superset : null })),   // neighbours with one group = a superset
   };
@@ -4162,7 +4191,7 @@ function renderPlanList() {
         ${arrows(ui, i)}
         <button class="ex-del" onclick="removePlanExercise(${i})" aria-label="remove">×</button>
       </div>
-      <div class="pe-steps ${e.timed ? 'wrap' : ''}">
+      <div class="pe-steps">
         ${stepperHtml(i, 'sets', e.sets, 'sets')}
         ${targetStepper(i, e)}
       </div>

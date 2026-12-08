@@ -284,3 +284,26 @@ test('share card: time is the big number, weight in the small line, "timed" tota
   assert.ok(!texts.includes('×0'), 'no reps line under a time');
   assert.ok(hasShareableSets({ exercises: [{ sets: [{ duration: 30 }] }] }));
 });
+
+test('review round 1: a plan row with no usable target reads "3 sets"; a timed row with only a target weight', async () => {
+  const { fmtTarget, fmtSupersetTarget, setSaveValues, finishedCopy } = await load('plans.js');
+  // an older reps plan row for an exercise that now tracks time (server sends reps null)
+  assert.strictEqual(fmtTarget({ sets: 3, reps: null, weight: null }), '3 sets');
+  assert.strictEqual(fmtTarget({ sets: 1, reps: null, weight: 10 }), '1 set @ 10 lb');
+  assert.strictEqual(fmtSupersetTarget([{ sets: 3, reps: null, weight: null }, { sets: 3, reps: 20, weight: null }]), '3 × — + 20');
+  // its live rows: no target time, the target weight still fills a blank weight
+  const row = { duration: '0:40', weight: '', targetReps: null, targetDuration: null, targetWeight: 10 };
+  assert.deepStrictEqual(setSaveValues(row, null, 'time_weight'), { duration: 40, weight: 10 });
+  assert.strictEqual(setSaveValues({ ...row, duration: '' }, null, 'time_weight'), null, 'no time typed, none planned: not a set');
+  // finish: such a row with a weight typed but no time is dropped (no time to fill it from)
+  const s = { exercises: [{ id: 'p', tracks: 'time_weight', sets: [{ id: 1, duration: '', weight: '25', savedAt: null, targetDuration: null, targetWeight: 10 }] }] };
+  assert.deepStrictEqual(finishedCopy(s).exercises, []);
+});
+
+test('review round 1: the share card PR for weight ignores timed sets of the same name', async () => {
+  const { priorMaxWeight } = await load('shareCard.js');
+  const session = { id: 'now', startedAt: '2026-12-08T10:00:00Z' };
+  const history = [{ id: 'a', startedAt: '2026-12-01T10:00:00Z', finishedAt: '2026-12-01T11:00:00Z',
+    exercises: [{ name: 'Plank', sets: [{ duration: 60, weight: 45 }, { reps: 10, weight: 25 }] }] }];
+  assert.strictEqual(priorMaxWeight('Plank', session, history), 25);
+});

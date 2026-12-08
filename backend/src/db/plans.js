@@ -1,6 +1,7 @@
 const pool = require('./pool');
 const { toWeight } = require('./hydrate');
 const { TIMEZONE } = require('../leaderboard/points');
+const { isTimed } = require('../validation/tracking');
 
 // A started one-off plan (started_session_id set) is "in progress" as a
 // workout: every plan query hides it (started_session_id IS NULL). See
@@ -20,15 +21,22 @@ const TODAY_SQL = (n) => `(NOW() AT TIME ZONE $${n})::date`;
 async function hydratePlans(rows) {
   if (!rows.length) return [];
   const ex = await pool.query(
-    `SELECT plan_id, name, target_sets, target_reps, target_weight, target_duration, superset_group
-       FROM plan_exercises WHERE plan_id = ANY($1) ORDER BY position ASC, id ASC`,
+    `SELECT pe.plan_id, pe.name, pe.target_sets, pe.target_reps, pe.target_weight, pe.target_duration, pe.superset_group,
+            (SELECT x.tracks FROM exercises x WHERE lower(x.name) = lower(pe.name) LIMIT 1) AS lib_tracks
+       FROM plan_exercises pe WHERE pe.plan_id = ANY($1) ORDER BY pe.position ASC, pe.id ASC`,
     [rows.map(r => r.id)]
   );
   const byPlan = new Map();
   for (const e of ex.rows) {
     if (!byPlan.has(e.plan_id)) byPlan.set(e.plan_id, []);
     byPlan.get(e.plan_id).push({
-      name: e.name, sets: e.target_sets, reps: e.target_reps, weight: toWeight(e.target_weight),
+      // A reps target on an exercise that tracks time now (a plan from
+      // before the library changed, e.g. "Plank 3x1") has no usable target:
+      // reps null and no duration ("3 sets"). Starting it gives timed rows
+      // without a target time (routes/plans.js start).
+      name: e.name, sets: e.target_sets,
+      reps: e.target_duration == null && isTimed(e.lib_tracks) ? null : e.target_reps,
+      weight: toWeight(e.target_weight),
       // A timed exercise: its target time in seconds (reps is null then).
       ...(e.target_duration != null ? { duration: e.target_duration } : {}),
       // Contiguous exercises with the same number are one superset; only

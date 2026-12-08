@@ -14,8 +14,11 @@ const { normalizeSupersets, renumberPositions, parseSupersetMap, newGroupId, GRO
 // SQL: is session exercise `se` timed? (validation/tracking.js; NULL = reps + lb)
 const TIMED_TRACKS = Object.keys(TRACKING).filter(isTimed);
 const SE_TIMED_SQL = `COALESCE(se.tracks, 'reps_weight') IN (${TIMED_TRACKS.map(t => `'${t}'`).join(', ')})`;
-// SQL: does set `st` hold something logged (reps, weight or a time)?
-const LOGGED_SQL = '(st.reps > 0 OR st.weight > 0 OR st.duration_sec > 0)';
+// SQL: does set `st` of exercise `se` hold something logged? Kind-specific: a
+// timed set needs a time (its weight alone isn't a set, reps never count); a
+// reps set needs reps or weight.
+const LOGGED_SQL = `(CASE WHEN ${SE_TIMED_SQL} THEN COALESCE(st.duration_sec, 0) > 0
+                     ELSE (COALESCE(st.reps, 0) > 0 OR COALESCE(st.weight, 0) > 0) END)`;
 
 // Server-made ids (same style as the client's uid(): '_' + random text).
 const newId = () => '_' + crypto.randomBytes(12).toString('base64url');
@@ -326,30 +329,44 @@ router.patch('/:id/finish', async (req, res) => {
       if (!exists.rows.length) return res.status(404).json({ error: 'Not found' });
       return res.json({ ok: true });
     }
+    // 0. Fields of the wrong kind on an unsaved row are dropped (a timed
+    //    exercise never stores reps, a reps one never a time) — whatever the
+    //    row's history (old planned targets, a type change).
+    await client.query(
+      `UPDATE sets st SET
+         reps = CASE WHEN ${SE_TIMED_SQL} THEN NULL ELSE st.reps END,
+         target_reps = CASE WHEN ${SE_TIMED_SQL} THEN NULL ELSE st.target_reps END,
+         duration_sec = CASE WHEN ${SE_TIMED_SQL} THEN st.duration_sec ELSE NULL END,
+         target_duration = CASE WHEN ${SE_TIMED_SQL} THEN st.target_duration ELSE NULL END
+         FROM session_exercises se
+        WHERE st.session_exercise_id = se.id AND se.session_id = $1 AND st.saved_at IS NULL`,
+      [req.params.id]
+    );
+    // 1a. reps exercises
     await client.query(
       `UPDATE sets st SET reps = COALESCE(st.reps, st.target_reps),
                           weight = COALESCE(st.weight, st.target_weight, 0)
          FROM session_exercises se
-        WHERE st.session_exercise_id = se.id AND se.session_id = $1
+        WHERE st.session_exercise_id = se.id AND se.session_id = $1 AND NOT ${SE_TIMED_SQL}
           AND st.target_reps IS NOT NULL AND st.saved_at IS NULL
           AND ((st.reps IS NULL) <> (st.weight IS NULL))`,
       [req.params.id]
     );
+    // 1b. timed exercises
     await client.query(
       `UPDATE sets st SET duration_sec = COALESCE(st.duration_sec, st.target_duration),
                           weight = COALESCE(st.weight, st.target_weight)
          FROM session_exercises se
-        WHERE st.session_exercise_id = se.id AND se.session_id = $1
+        WHERE st.session_exercise_id = se.id AND se.session_id = $1 AND ${SE_TIMED_SQL}
           AND st.target_duration IS NOT NULL AND st.saved_at IS NULL
           AND ((st.duration_sec IS NULL) <> (st.weight IS NULL))`,
       [req.params.id]
     );
+    // 2. prune unsaved rows holding nothing logged (kind-specific, LOGGED_SQL)
     const pruned = await client.query(
       `DELETE FROM sets st USING session_exercises se
         WHERE st.session_exercise_id = se.id AND se.session_id = $1
-          AND st.saved_at IS NULL
-          AND COALESCE(st.reps, 0) = 0 AND COALESCE(st.duration_sec, 0) = 0
-          AND (COALESCE(st.weight, 0) = 0 OR ${SE_TIMED_SQL})
+          AND st.saved_at IS NULL AND NOT ${LOGGED_SQL}
         RETURNING st.session_exercise_id`,
       [req.params.id]
     );
@@ -880,6 +897,9 @@ router.post('/:id/exercises/:exId/sets', async (req, res) => {
     if (!st) return;
     if (tReps !== null && isTimed(st.tracks)) return res.status(400).json({ error: 'this exercise logs time: use targetDuration' });
     if (tDur !== null && !isTimed(st.tracks)) return res.status(400).json({ error: "this exercise doesn't log time: use targetReps" });
+    if (tWeight !== null && !fieldsOf(st.tracks).includes('weight')) {
+      return res.status(400).json({ error: "this exercise doesn't log weight: no targetWeight", code: 'wrong_field' });
+    }
     const ins = await pool.query(
       `INSERT INTO sets (id, session_exercise_id, position, target_reps, target_weight, target_duration)
        SELECT $1, $2, COALESCE(MAX(position) + 1, 0), $5::integer, $6::numeric, $7::integer

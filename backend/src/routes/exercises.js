@@ -2,24 +2,39 @@ const router = require('express').Router();
 const pool = require('../db/pool');
 const { parseExerciseName } = require('../validation/exerciseName');
 const { parseMuscleGroup } = require('../validation/muscleGroup');
-const { parseTracks, tracksOf } = require('../validation/tracking');
+const { parseTracks, tracksOf, isTimed, fieldsOf } = require('../validation/tracking');
 
-// In-progress workouts follow a library type change for an exercise that has
-// nothing logged in them yet (no saved set, no reps or time typed), so you can
-// fix "Plank logs reps" mid-workout. Anything logged keeps the type it was
-// logged with: finished workouts are never changed.
-async function followTracks(client, name, tracks) {
+// The CALLER's own in-progress workout follows a library type change for an
+// exercise that has nothing logged in it yet (no saved set, no reps or time
+// typed), so you can fix "Plank logs reps" mid-workout. Never anyone else's
+// workout (the library is shared; their screen would silently change), and
+// never a finished one. Planned rows switch kind with it: reps → time drops
+// target_reps (no target time is invented), time → reps drops
+// target_duration, and time-only drops weights (it logs none). No row keeps a
+// target of the wrong kind.
+async function followTracks(client, name, tracks, userId) {
+  const t = tracksOf(tracks);
   await client.query(
-    `UPDATE session_exercises se SET tracks = $2
-       FROM sessions s
-      WHERE s.id = se.session_id AND s.finished_at IS NULL
-        AND lower(se.name) = lower($1)
-        AND COALESCE(se.tracks, 'reps_weight') <> $2
-        AND NOT EXISTS (SELECT 1 FROM sets st WHERE st.session_exercise_id = se.id
-                         AND (st.saved_at IS NOT NULL OR st.reps IS NOT NULL OR st.duration_sec IS NOT NULL))`,
-    [name, tracksOf(tracks)]
+    `WITH f AS (
+       UPDATE session_exercises se SET tracks = $2
+         FROM sessions s
+        WHERE s.id = se.session_id AND s.finished_at IS NULL AND s.user_id = $3
+          AND lower(se.name) = lower($1)
+          AND COALESCE(se.tracks, 'reps_weight') <> $2
+          AND NOT EXISTS (SELECT 1 FROM sets st WHERE st.session_exercise_id = se.id
+                           AND (st.saved_at IS NOT NULL OR st.reps IS NOT NULL OR st.duration_sec IS NOT NULL))
+       RETURNING se.id
+     )
+     UPDATE sets st SET
+       target_reps     = CASE WHEN $4::boolean THEN NULL ELSE st.target_reps END,
+       target_duration = CASE WHEN $4::boolean THEN st.target_duration ELSE NULL END,
+       target_weight   = CASE WHEN $5::boolean THEN st.target_weight ELSE NULL END,
+       weight          = CASE WHEN $5::boolean THEN st.weight ELSE NULL END
+      FROM f WHERE st.session_exercise_id = f.id`,
+    [name, t, userId, isTimed(t), hasWeightT(t)]
   );
 }
+const hasWeightT = (t) => fieldsOf(t).includes('weight');
 
 // GET /api/exercises — list all exercises
 // 200 ["Bench Press", ...] (names, A to Z) — the original shape, unchanged.
@@ -96,8 +111,8 @@ router.post('/', async (req, res) => {
 //   left as they are; null = cleared (misc / reps + lb). At least one field is
 //   required (400 otherwise). Anyone may do this, as with renaming.
 //   A tracks change never touches logged workouts (each keeps the type it
-//   was logged with); an in-progress one follows it only for an exercise with
-//   nothing logged yet (followTracks).
+//   was logged with); the caller's own in-progress one follows it only for an
+//   exercise with nothing logged yet (followTracks).
 // 200 { ok, name, group, tracks } with the stored spelling, group and type.
 // Changes the shared library row only. Logged workouts (session_exercises)
 // keep the name they were recorded with — history is never rewritten.
@@ -126,7 +141,7 @@ router.patch('/:name', async (req, res) => {
       const upd = await pool.query(
         `UPDATE exercises SET ${cols.join(', ')} WHERE name = $1 RETURNING name, muscle_group, tracks`, [req.params.name, ...params]);
       if (!upd.rowCount) return res.status(404).json({ error: 'exercise not found' });
-      if (tracks !== undefined) await followTracks(pool, upd.rows[0].name, tracks);
+      if (tracks !== undefined) await followTracks(pool, upd.rows[0].name, tracks, req.userId);
       return res.json(out(upd.rows[0], upd.rows[0].name));
     } catch (err) {
       console.error(err);
@@ -149,7 +164,7 @@ router.patch('/:name', async (req, res) => {
     const upd = await pool.query(
       `UPDATE exercises SET ${['name = $1', ...cols].join(', ')} WHERE id = $2 RETURNING muscle_group, tracks`, [name, id, ...params]);
     if (!upd.rowCount) return res.status(404).json({ error: 'exercise not found' });  // deleted meanwhile
-    if (tracks !== undefined) await followTracks(pool, oldName, tracks);   // live workouts hold the name they were added with
+    if (tracks !== undefined) await followTracks(pool, oldName, tracks, req.userId);   // live workouts hold the name they were added with
     res.json(out(upd.rows[0], name));
   } catch (err) {
     if (err.code === '23505') return res.status(409).json({ error: 'an exercise with that name already exists' });

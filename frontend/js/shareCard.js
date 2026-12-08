@@ -46,6 +46,7 @@ export function priorMaxWeight(exName, session, history) {
     for (const ex of s.exercises || []) {
       if (!sameName(ex.name, exName)) continue;
       for (const set of ex.sets || []) {
+        if (num(set.duration) > 0) continue;   // a timed set is not a lift
         const w = num(set.weight);
         if (w > 0 && (max === null || w > max)) max = w;
       }

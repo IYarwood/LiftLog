@@ -101,7 +101,7 @@ describe('session exercises (integration, real test DB)', { skip }, () => {
     assert.strictEqual((await addEx(sid, ID('d1'), 'Row')).status, 200);
     const again = await addEx(sid, ID('d1'), 'Row');
     assert.strictEqual(again.status, 200);
-    assert.deepStrictEqual(again.body, { ok: true, id: ID('d1'), name: 'Row' });
+    assert.deepStrictEqual(again.body, { ok: true, id: ID('d1'), name: 'Row', tracks: 'reps_weight' });
     assert.strictEqual((await getSession(sid)).exercises.length, 1);
   });
 
@@ -234,7 +234,7 @@ describe('session exercises (integration, real test DB)', { skip }, () => {
 
   test('savedAt: every format the validator accepts is accepted by Postgres; loose strings are a 400', async () => {
     const sid = await newSession();
-    await addEx(sid, ID('t1'), 'Plank');
+    await addEx(sid, ID('t1'), 'Leg Press');   // a reps exercise (Plank tracks time now)
     const base = `/api/sessions/${sid}/exercises/${ID('t1')}/sets`;
     await authed(request(app).post(base)).send({ id: ID('ts') });
     // reps sent too: saving a set with neither reps nor weight is refused (empty_set).

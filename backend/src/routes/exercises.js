@@ -2,17 +2,53 @@ const router = require('express').Router();
 const pool = require('../db/pool');
 const { parseExerciseName } = require('../validation/exerciseName');
 const { parseMuscleGroup } = require('../validation/muscleGroup');
+const { parseTracks, tracksOf, isTimed, fieldsOf } = require('../validation/tracking');
+
+// The CALLER's own in-progress workout follows a library type change for an
+// exercise that has nothing logged in it yet (no saved set, no reps or time
+// typed), so you can fix "Plank logs reps" mid-workout. Never anyone else's
+// workout (the library is shared; their screen would silently change), and
+// never a finished one. Planned rows switch kind with it: reps → time drops
+// target_reps (no target time is invented), time → reps drops
+// target_duration, and time-only drops weights (it logs none). No row keeps a
+// target of the wrong kind.
+async function followTracks(client, name, tracks, userId) {
+  const t = tracksOf(tracks);
+  await client.query(
+    `WITH f AS (
+       UPDATE session_exercises se SET tracks = $2
+         FROM sessions s
+        WHERE s.id = se.session_id AND s.finished_at IS NULL AND s.user_id = $3
+          AND lower(se.name) = lower($1)
+          AND COALESCE(se.tracks, 'reps_weight') <> $2
+          AND NOT EXISTS (SELECT 1 FROM sets st WHERE st.session_exercise_id = se.id
+                           AND (st.saved_at IS NOT NULL OR st.reps IS NOT NULL OR st.duration_sec IS NOT NULL))
+       RETURNING se.id
+     )
+     UPDATE sets st SET
+       target_reps     = CASE WHEN $4::boolean THEN NULL ELSE st.target_reps END,
+       target_duration = CASE WHEN $4::boolean THEN st.target_duration ELSE NULL END,
+       target_weight   = CASE WHEN $5::boolean THEN st.target_weight ELSE NULL END,
+       weight          = CASE WHEN $5::boolean THEN st.weight ELSE NULL END
+      FROM f WHERE st.session_exercise_id = f.id`,
+    [name, t, userId, isTimed(t), hasWeightT(t)]
+  );
+}
+const hasWeightT = (t) => fieldsOf(t).includes('weight');
 
 // GET /api/exercises — list all exercises
 // 200 ["Bench Press", ...] (names, A to Z) — the original shape, unchanged.
-// GET /api/exercises?groups=1 — 200 [{ name, group }, ...] in the same order;
+// GET /api/exercises?groups=1 — 200 [{ name, group, tracks }, ...] in the same order;
 // `group` is the muscle group (validation/muscleGroup.js) or null = no group
-// yet, which the app shows as misc.
+// yet, which the app shows as misc. `tracks` is what it logs
+// (validation/tracking.js): 'reps_weight' (also when never set), 'time', 'time_weight'.
 router.get('/', async (req, res) => {
   try {
-    const result = await pool.query('SELECT name, muscle_group FROM exercises ORDER BY name ASC');
+    const result = await pool.query('SELECT name, muscle_group, tracks FROM exercises ORDER BY name ASC');
     const g = String(req.query.groups ?? '').toLowerCase();
-    if (g && g !== '0' && g !== 'false') return res.json(result.rows.map(r => ({ name: r.name, group: r.muscle_group ?? null })));
+    if (g && g !== '0' && g !== 'false') {
+      return res.json(result.rows.map(r => ({ name: r.name, group: r.muscle_group ?? null, tracks: tracksOf(r.tracks) })));
+    }
     res.json(result.rows.map(r => r.name));
   } catch (err) {
     console.error(err);
@@ -21,11 +57,12 @@ router.get('/', async (req, res) => {
 });
 
 // POST /api/exercises — add a new exercise
-// body: { name: string, group?: string|null }
+// body: { name: string, group?: string|null, tracks?: string|null }
 //   name: trimmed, Title Cased; 1–60 chars, see validation/exerciseName.js
 //   group: a muscle group (validation/muscleGroup.js); absent/null = none (misc)
-// 200 { ok, name, group } when created; `name` is the stored (Title Cased) spelling.
-// 409 { error, name, group } when the library already has that name ignoring
+//   tracks: what it logs (validation/tracking.js); absent/null = reps + lb
+// 200 { ok, name, group, tracks } when created; `name` is the stored (Title Cased) spelling.
+// 409 { error, name, group, tracks } when the library already has that name ignoring
 // case (exact or case variant); `name`/`group` are the existing row's (its
 // group is NOT changed), or name null if that row vanished meanwhile. Uniqueness is guaranteed by the unique index on
 // lower(name) (migrations/2026-11-22-exercise-name-ci-unique.sql); the NOT
@@ -36,22 +73,29 @@ router.post('/', async (req, res) => {
   if (error) return res.status(400).json({ error });
   const { group, error: gErr } = parseMuscleGroup(req.body.group);
   if (gErr) return res.status(400).json({ error: gErr });
+  const { tracks, error: tErr } = parseTracks(req.body.tracks);
+  if (tErr) return res.status(400).json({ error: tErr });
   try {
     const ins = await pool.query(
-      `INSERT INTO exercises (name, muscle_group)
-       SELECT $1::text, $2::text WHERE NOT EXISTS (SELECT 1 FROM exercises WHERE lower(name) = lower($1::text))
+      `INSERT INTO exercises (name, muscle_group, tracks)
+       SELECT $1::text, $2::text, $3::text WHERE NOT EXISTS (SELECT 1 FROM exercises WHERE lower(name) = lower($1::text))
        ON CONFLICT DO NOTHING
-       RETURNING name, muscle_group`,
-      [name, group ?? null]
+       RETURNING name, muscle_group, tracks`,
+      [name, group ?? null, tracks ?? null]
     );
-    if (ins.rows.length) return res.json({ ok: true, name: ins.rows[0].name, group: ins.rows[0].muscle_group ?? null });
+    if (ins.rows.length) {
+      const r = ins.rows[0];
+      return res.json({ ok: true, name: r.name, group: r.muscle_group ?? null, tracks: tracksOf(r.tracks) });
+    }
     const existing = await pool.query(
-      'SELECT name, muscle_group FROM exercises WHERE lower(name) = lower($1) LIMIT 1', [name]
+      'SELECT name, muscle_group, tracks FROM exercises WHERE lower(name) = lower($1) LIMIT 1', [name]
     );
+    const ex = existing.rows[0];
     res.status(409).json({
       error: 'an exercise with that name already exists',
-      name: existing.rows.length ? existing.rows[0].name : null,
-      group: existing.rows.length ? existing.rows[0].muscle_group ?? null : null,
+      name: ex ? ex.name : null,
+      group: ex ? ex.muscle_group ?? null : null,
+      tracks: ex ? tracksOf(ex.tracks) : null,
     });
   } catch (err) {
     console.error(err);
@@ -60,12 +104,16 @@ router.post('/', async (req, res) => {
 });
 
 // PATCH /api/exercises/:name — rename a library exercise and/or set its group
-// body: { name?: string, group?: string|null }  (same validation as POST)
+// and/or what it tracks
+// body: { name?: string, group?: string|null, tracks?: string|null }  (same validation as POST)
 //   name absent = keep the stored name exactly as it is (no re-casing): send
-//   only { group } to change just the group. group absent = left as it is;
-//   null = cleared (misc). At least one of them is required (400 otherwise).
-//   Anyone may do this, as with renaming.
-// 200 { ok, name, group } with the stored spelling and group.
+//   only { group } / { tracks } to change just those. group/tracks absent =
+//   left as they are; null = cleared (misc / reps + lb). At least one field is
+//   required (400 otherwise). Anyone may do this, as with renaming.
+//   A tracks change never touches logged workouts (each keeps the type it
+//   was logged with); the caller's own in-progress one follows it only for an
+//   exercise with nothing logged yet (followTracks).
+// 200 { ok, name, group, tracks } with the stored spelling, group and type.
 // Changes the shared library row only. Logged workouts (session_exercises)
 // keep the name they were recorded with — history is never rewritten.
 // 404 if :name doesn't exist; 409 if another exercise already has the new name
@@ -75,19 +123,31 @@ router.post('/', async (req, res) => {
 router.patch('/:name', async (req, res) => {
   const body = req.body || {};
   const { group, error: gErr } = parseMuscleGroup(body.group);
-  if (body.name === undefined && group !== undefined && !gErr) {
-    // Group only: the name is left exactly as stored.
+  const { tracks, error: tErr } = parseTracks(body.tracks);
+  if (gErr) return res.status(400).json({ error: gErr });
+  if (tErr) return res.status(400).json({ error: tErr });
+  // Only the columns whose field was sent: [cols, params], placeholders from $start.
+  const setCols = (start) => {
+    const cols = [], params = [];
+    if (group !== undefined) { params.push(group); cols.push(`muscle_group = $${start + params.length - 1}`); }
+    if (tracks !== undefined) { params.push(tracks); cols.push(`tracks = $${start + params.length - 1}`); }
+    return [cols, params];
+  };
+  const out = (r, name) => ({ ok: true, name, group: r.muscle_group ?? null, tracks: tracksOf(r.tracks) });
+  if (body.name === undefined && (group !== undefined || tracks !== undefined)) {
+    // Group / tracks only: the name is left exactly as stored.
     try {
+      const [cols, params] = setCols(2);
       const upd = await pool.query(
-        'UPDATE exercises SET muscle_group = $2 WHERE name = $1 RETURNING name, muscle_group', [req.params.name, group]);
+        `UPDATE exercises SET ${cols.join(', ')} WHERE name = $1 RETURNING name, muscle_group, tracks`, [req.params.name, ...params]);
       if (!upd.rowCount) return res.status(404).json({ error: 'exercise not found' });
-      return res.json({ ok: true, name: upd.rows[0].name, group: upd.rows[0].muscle_group ?? null });
+      if (tracks !== undefined) await followTracks(pool, upd.rows[0].name, tracks, req.userId);
+      return res.json(out(upd.rows[0], upd.rows[0].name));
     } catch (err) {
       console.error(err);
       return res.status(500).json({ error: 'Failed to update exercise' });
     }
   }
-  if (gErr) return res.status(400).json({ error: gErr });
   const { name, error } = parseExerciseName(body.name);
   if (error) return res.status(400).json({ error });
   const oldName = req.params.name;
@@ -100,11 +160,12 @@ router.patch('/:name', async (req, res) => {
       [name, id]
     );
     if (clash.rows.length) return res.status(409).json({ error: 'an exercise with that name already exists' });
-    const upd = group === undefined
-      ? await pool.query('UPDATE exercises SET name = $1 WHERE id = $2 RETURNING muscle_group', [name, id])
-      : await pool.query('UPDATE exercises SET name = $1, muscle_group = $3 WHERE id = $2 RETURNING muscle_group', [name, id, group]);
+    const [cols, params] = setCols(3);
+    const upd = await pool.query(
+      `UPDATE exercises SET ${['name = $1', ...cols].join(', ')} WHERE id = $2 RETURNING muscle_group, tracks`, [name, id, ...params]);
     if (!upd.rowCount) return res.status(404).json({ error: 'exercise not found' });  // deleted meanwhile
-    res.json({ ok: true, name, group: upd.rows[0].muscle_group ?? null });
+    if (tracks !== undefined) await followTracks(pool, oldName, tracks, req.userId);   // live workouts hold the name they were added with
+    res.json(out(upd.rows[0], name));
   } catch (err) {
     if (err.code === '23505') return res.status(409).json({ error: 'an exercise with that name already exists' });
     console.error(err);

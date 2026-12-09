@@ -12,6 +12,8 @@
 // SETS_PER_LINE sets wraps onto a second line and the image grows taller. Ported from the designer's mockup
 // (liftlog-share-mockups/src/workout.js + card.css, drawn there at 360x450 x3).
 
+import { isTimed, fmtSecs, timedPrIndex } from './timed.js?v=dev';
+
 // ─── Pure logic ──────────────────────────────────────────────────────────────
 const sameName = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
 const num = (v) => (v === null || v === undefined || v === '' ? 0 : Number(v) || 0);
@@ -44,6 +46,7 @@ export function priorMaxWeight(exName, session, history) {
     for (const ex of s.exercises || []) {
       if (!sameName(ex.name, exName)) continue;
       for (const set of ex.sets || []) {
+        if (num(set.duration) > 0) continue;   // a timed set is not a lift
         const w = num(set.weight);
         if (w > 0 && (max === null || w > max)) max = w;
       }
@@ -64,6 +67,29 @@ export function prSetIndex(sets, priorMax) {
     if (idx === -1 || s.weight > sets[idx].weight || (s.weight === sets[idx].weight && s.reps > sets[idx].reps)) idx = i;
   });
   return idx;
+}
+
+// Every earlier TIMED set of this exercise ({ duration, weight }), for the
+// timed PR rule (js/timed.js timedPrIndex). Same "earlier workout" rule as
+// priorMaxWeight.
+export function priorTimedSets(exName, session, history) {
+  const t = new Date(session.startedAt).getTime();
+  const out = [];
+  for (const s of history || []) {
+    if (!s || s.id === session.id || !s.finishedAt) continue;
+    if (!(new Date(s.startedAt).getTime() < t)) continue;
+    for (const ex of s.exercises || []) {
+      if (!sameName(ex.name, exName)) continue;
+      for (const set of ex.sets || []) if (num(set.duration) > 0) out.push({ duration: num(set.duration), weight: num(set.weight) });
+    }
+  }
+  return out;
+}
+// Index of the longest set (first on a tie), -1 if none.
+export function longestSetIndex(sets) {
+  let best = -1;
+  sets.forEach((s, i) => { if (s.duration > 0 && (best === -1 || s.duration > sets[best].duration)) best = i; });
+  return best;
 }
 
 export function fmtWeight(w) {
@@ -88,18 +114,29 @@ export function fmtDuration(startIso, endIso) {
 
 // Everything the card and the caption need. Sets with neither reps nor weight
 // are left out (an empty "+ add set" row), and so are exercises left empty.
+// A timed exercise (`timed: true`) keeps sets with a time; its best set is the
+// longest and its PR follows the timed rule (js/timed.js timedPrIndex).
 // Supersets: neighbours sharing a supersetId (2+ of them still on the card)
 // get `group` (1, 2, ...); the card draws them as one block with a rail.
 export function buildShareModel(session, history, username, now = new Date()) {
   const exercises = [];
   const gids = [];
   for (const ex of session.exercises || []) {
-    const sets = (ex.sets || [])
-      .map(s => ({ weight: num(s.weight), reps: num(s.reps) }))
-      .filter(s => s.weight > 0 || s.reps > 0);
-    if (!sets.length) continue;
-    const pr = prSetIndex(sets, priorMaxWeight(ex.name, session, history));
-    exercises.push({ name: String(ex.name).trim(), sets, best: bestSetIndex(sets), pr });
+    if (isTimed(ex.tracks)) {
+      const sets = (ex.sets || [])
+        .map(s => ({ weight: num(s.weight), duration: num(s.duration) }))
+        .filter(s => s.duration > 0);
+      if (!sets.length) continue;
+      const pr = timedPrIndex(sets, priorTimedSets(ex.name, session, history));
+      exercises.push({ name: String(ex.name).trim(), timed: true, sets, best: longestSetIndex(sets), pr });
+    } else {
+      const sets = (ex.sets || [])
+        .map(s => ({ weight: num(s.weight), reps: num(s.reps) }))
+        .filter(s => s.weight > 0 || s.reps > 0);
+      if (!sets.length) continue;
+      const pr = prSetIndex(sets, priorMaxWeight(ex.name, session, history));
+      exercises.push({ name: String(ex.name).trim(), sets, best: bestSetIndex(sets), pr });
+    }
     gids.push(ex.supersetId || null);
     if (ex.supersetId && ex.roundOffset > 0) exercises[exercises.length - 1].offset = ex.roundOffset;
   }
@@ -112,7 +149,8 @@ export function buildShareModel(session, history, username, now = new Date()) {
     i = j + 1;
   }
   const setCount = exercises.reduce((a, e) => a + e.sets.length, 0);
-  const volume = exercises.reduce((a, e) => a + e.sets.reduce((b, s) => b + s.weight * s.reps, 0), 0);
+  const volume = exercises.reduce((a, e) => a + (e.timed ? 0 : e.sets.reduce((b, s) => b + s.weight * s.reps, 0)), 0);
+  const timedTotal = exercises.reduce((a, e) => a + (e.timed ? e.sets.reduce((b, s) => b + s.duration, 0) : 0), 0);
   return {
     username: username || '',
     dateLong: fmtDay(session.startedAt, DAY, now),
@@ -120,13 +158,15 @@ export function buildShareModel(session, history, username, now = new Date()) {
     duration: fmtDuration(session.startedAt, session.finishedAt),
     setCount,
     volume: Math.round(volume),
+    // Seconds of timed sets (the subtitle's "4:36 timed"); 0 = none.
+    ...(timedTotal > 0 ? { timed: timedTotal } : {}),
     exercises,
   };
 }
 
 // Is there anything to put on a card? (at least one set with reps or weight)
 export function hasShareableSets(session) {
-  return (session.exercises || []).some(ex => (ex.sets || []).some(s => num(s.reps) > 0 || num(s.weight) > 0));
+  return (session.exercises || []).some(ex => (ex.sets || []).some(s => num(s.reps) > 0 || num(s.weight) > 0 || num(s.duration) > 0));
 }
 
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -137,7 +177,9 @@ export function shareCaption(model) {
   const prs = model.exercises.filter(e => e.pr >= 0);
   if (prs.length === 1) {
     const s = prs[0].sets[prs[0].pr];
-    parts.push(`new ${prs[0].name} PR ${fmtWeight(s.weight)}×${s.reps}`);
+    parts.push(prs[0].timed
+      ? `new ${prs[0].name} PR ${fmtSecs(s.duration)}${s.weight > 0 ? ` @ ${fmtWeight(s.weight)} lb` : ''}`
+      : `new ${prs[0].name} PR ${fmtWeight(s.weight)}×${s.reps}`);
   } else if (prs.length > 1) {
     parts.push(`${prs.length} new PRs`);
   }
@@ -257,6 +299,7 @@ export function layoutCard(model, measure) {
   y += sizeOf(dateFont);
   const subParts = [model.duration, plural(model.setCount, 'set')];
   if (model.volume > 0) subParts.push(`${model.volume.toLocaleString('en-US')} lb lifted`);
+  if (model.timed > 0) subParts.push(`${fmtSecs(model.timed)} timed`);
   const sub = subParts.filter(Boolean).join(', ');
   const subFont = fitFont(sub, FONTS.sub, CONTENT_W, measure);
   y += 21;
@@ -285,9 +328,14 @@ export function layoutCard(model, measure) {
   });
   // Each row is as tall as its content; the card is as tall as its rows.
   rows.forEach(r => { r.h = r.natural; });
-  // One weight size for the whole card, so columns read as one grid.
-  const weightFont = model.exercises.flatMap(ex => ex.sets.map(st => fmtWeight(st.weight)))
+  // One weight size for the whole card, so columns read as one grid. Times
+  // ("1:05") are the big number of a timed row: one size for all of them,
+  // shrunk to fit the column.
+  const bigText = (ex, st) => (ex.timed ? fmtSecs(st.duration) : fmtWeight(st.weight));
+  const weightFont = model.exercises.filter(ex => !ex.timed).flatMap(ex => ex.sets.map(st => fmtWeight(st.weight)))
     .reduce((f, t) => fitFont(t, f, COL_W - 26, measure), FONTS.weight);
+  const timeFont = model.exercises.filter(ex => ex.timed).flatMap(ex => ex.sets.map(st => fmtSecs(st.duration)))
+    .reduce((f, t) => fitFont(t, f, COL_W - 12, measure), FONTS.weight);
 
   const colX = (col) => W - PAD_X - SETS_W + col * COL_W + COL_W / 2;
   items.push({ kind: 'line', x1: PAD_X, x2: W - PAD_X, y: rowsTop, color: COLORS.border });
@@ -312,11 +360,15 @@ export function layoutCard(model, measure) {
       const cx = colX(col);
       const ly = sy + line * SET_LINE_H;
       const isPr = i === r.ex.pr, isTop = !isPr && r.ex.sets.length > 1 && i === r.ex.best;
-      const wt = fmtWeight(s.weight);
-      text(wt, cx, ly + 10 + 48, weightFont, isPr ? COLORS.warn : isTop ? COLORS.accent : COLORS.text, 'center');
-      const rp = `×${s.reps}`;
-      const rFont = fitFont(rp, FONTS.reps, COL_W - 6, measure);
-      text(rp, cx, ly + 10 + 48 + 9 + 28, rFont, (isPr || isTop) ? COLORS.text : COLORS.text2, 'center');
+      const wt = bigText(r.ex, s);
+      text(wt, cx, ly + 10 + 48, r.ex.timed ? timeFont : weightFont, isPr ? COLORS.warn : isTop ? COLORS.accent : COLORS.text, 'center');
+      // The small line: "×8" under a weight; under a time its weight spelled
+      // out ("10 lb", so it isn't read as reps), or nothing.
+      const rp = r.ex.timed ? (s.weight > 0 ? `${fmtWeight(s.weight)} lb` : '') : `×${s.reps}`;
+      if (rp) {
+        const rFont = fitFont(rp, FONTS.reps, COL_W - 6, measure);
+        text(rp, cx, ly + 10 + 48 + 9 + 28, rFont, (isPr || isTop) ? COLORS.text : COLORS.text2, 'center');
+      }
     });
     y = top + r.h;
   };

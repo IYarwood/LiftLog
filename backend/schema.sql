@@ -143,6 +143,32 @@ CREATE INDEX IF NOT EXISTS idx_plans_started_session ON plans(started_session_id
 ALTER TABLE sets ADD COLUMN IF NOT EXISTS target_reps INTEGER;
 ALTER TABLE sets ADD COLUMN IF NOT EXISTS target_weight NUMERIC(6,2);
 
+-- Timed sets (migrations/2026-12-08-timed-sets.sql): what an exercise tracks
+-- (NULL = reps + lb), a set's duration in seconds, planned durations. A timed
+-- plan row has target_duration instead of target_reps.
+ALTER TABLE exercises ADD COLUMN IF NOT EXISTS tracks TEXT
+  CHECK (tracks IN ('reps_weight', 'time', 'time_weight'));
+ALTER TABLE session_exercises ADD COLUMN IF NOT EXISTS tracks TEXT
+  CHECK (tracks IN ('reps_weight', 'time', 'time_weight'));
+ALTER TABLE sets ADD COLUMN IF NOT EXISTS duration_sec INTEGER
+  CHECK (duration_sec BETWEEN 0 AND 35999);
+ALTER TABLE sets ADD COLUMN IF NOT EXISTS target_duration INTEGER
+  CHECK (target_duration BETWEEN 1 AND 35999);
+ALTER TABLE plan_exercises ADD COLUMN IF NOT EXISTS target_duration INTEGER
+  CHECK (target_duration BETWEEN 1 AND 35999);
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_attribute
+              WHERE attrelid = 'plan_exercises'::regclass AND attname = 'target_reps' AND attnotnull) THEN
+    ALTER TABLE plan_exercises ALTER COLUMN target_reps DROP NOT NULL;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                  WHERE conrelid = 'plan_exercises'::regclass AND conname = 'plan_exercises_target_check') THEN
+    ALTER TABLE plan_exercises ADD CONSTRAINT plan_exercises_target_check
+      CHECK (target_reps IS NOT NULL OR target_duration IS NOT NULL);
+  END IF;
+END $$;
+
 -- Seed default exercises
 INSERT INTO exercises (name) VALUES
   ('Bench Press'),('Squat'),('Deadlift'),('Overhead Press'),('Barbell Row'),
@@ -250,3 +276,27 @@ UPDATE exercises e SET muscle_group = m.g
     ('woodchop', 'core'), ('cable woodchop', 'core'), ('l-sit', 'core')
   ) AS m(n, g)
   WHERE e.muscle_group IS NULL AND lower(btrim(e.name)) = m.n;
+
+-- Give obvious timed exercises their type. Only fills a NULL, so a type
+-- someone chose is never overwritten.
+UPDATE exercises e SET tracks = m.t
+  FROM (VALUES
+    -- time + lb: a weight is usual (a plate on the back, the carry's load)
+    ('plank', 'time_weight'), ('planks', 'time_weight'),
+    ('weighted plank', 'time_weight'), ('weighted planks', 'time_weight'),
+    ('farmer''s carry', 'time_weight'), ('farmers carry', 'time_weight'), ('farmer carry', 'time_weight'),
+    ('farmer''s carries', 'time_weight'), ('farmers carries', 'time_weight'),
+    ('farmer''s walk', 'time_weight'), ('farmers walk', 'time_weight'), ('farmer walk', 'time_weight'),
+    ('suitcase carry', 'time_weight'), ('suitcase carries', 'time_weight'),
+    ('overhead carry', 'time_weight'), ('front rack carry', 'time_weight'),
+    ('weighted wall sit', 'time_weight'), ('weighted dead hang', 'time_weight'),
+    -- time only
+    ('side plank', 'time'), ('side planks', 'time'), ('forearm plank', 'time'), ('high plank', 'time'),
+    ('reverse plank', 'time'), ('copenhagen plank', 'time'), ('plank hold', 'time'),
+    ('wall sit', 'time'), ('wall sits', 'time'),
+    ('dead hang', 'time'), ('dead hangs', 'time'), ('bar hang', 'time'), ('active hang', 'time'),
+    ('hollow hold', 'time'), ('hollow body hold', 'time'),
+    ('l-sit', 'time'), ('l sit', 'time'), ('l-sits', 'time'),
+    ('bird dog hold', 'time'), ('superman hold', 'time'), ('glute bridge hold', 'time'), ('boat hold', 'time')
+  ) AS m(n, t)
+  WHERE e.tracks IS NULL AND lower(btrim(e.name)) = m.n;

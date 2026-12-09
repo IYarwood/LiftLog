@@ -5,9 +5,12 @@
 
 const { parseExerciseName } = require('./exerciseName');
 const { MAX_WEIGHT } = require('./setFields');
+const { MAX_DURATION } = require('./tracking');
 
 const MIN_SETS = 1, MAX_SETS = 20;
 const MIN_REPS = 1, MAX_REPS = 100;
+// A timed exercise's target time, in seconds (0:01 .. 9:59:59).
+const MIN_PLAN_DURATION = 1, MAX_PLAN_DURATION = MAX_DURATION;
 const MAX_PLAN_EXERCISES = 30;
 const MAX_PLAN_NAME_LENGTH = 60;
 const KINDS = ['plan', 'routine'];
@@ -67,7 +70,8 @@ function numberGroups(keys) {
   return out;
 }
 
-// body: { kind, name?, plannedFor?, exercises: [{ name, sets, reps, weight?, superset? }] }
+// body: { kind, name?, plannedFor?, exercises: [{ name, sets, reps | duration, weight?, superset? }] }
+// Each exercise has a target of reps OR (timed) a duration in seconds, never both.
 // `kind` is taken from `fixedKind` when given (PUT can't change it).
 // Returns { plan: { kind, name, plannedFor, exercises } } or { error }.
 function parsePlan(body, fixedKind) {
@@ -107,14 +111,24 @@ function parsePlan(body, fixedKind) {
     seen.add(key);
     const sets = readInt(e.sets, MIN_SETS, MAX_SETS);
     if (sets === null) return { error: `sets must be a whole number from ${MIN_SETS} to ${MAX_SETS}` };
-    const reps = readInt(e.reps, MIN_REPS, MAX_REPS);
-    if (reps === null) return { error: `reps must be a whole number from ${MIN_REPS} to ${MAX_REPS}` };
+    const given = (v) => v !== undefined && v !== null && v !== '';
+    if (given(e.reps) && given(e.duration)) return { error: `${exName}: give reps or a time, not both` };
+    let reps = null, duration = null;
+    if (given(e.duration)) {
+      duration = readInt(e.duration, MIN_PLAN_DURATION, MAX_PLAN_DURATION);
+      if (duration === null) return { error: `duration must be a whole number of seconds from ${MIN_PLAN_DURATION} to ${MAX_PLAN_DURATION}` };
+    } else {
+      reps = readInt(e.reps, MIN_REPS, MAX_REPS);
+      if (reps === null) return { error: `reps must be a whole number from ${MIN_REPS} to ${MAX_REPS}` };
+    }
     const w = readWeight(e.weight);
     if (w.bad) return { error: `weight must be a number from 0 to ${MAX_WEIGHT}` };
     const g = readGroupKey(e.superset);
     if (g.bad) return { error: 'superset must be a number or short text' };
     keys.push(g.key);
-    exercises.push({ name: exName, sets, reps, weight: w.value });
+    exercises.push(duration !== null
+      ? { name: exName, sets, reps: null, duration, weight: w.value }
+      : { name: exName, sets, reps, weight: w.value });
   }
   // Linked exercises carry `superset` (1, 2, ...); others have none.
   numberGroups(keys).forEach((g, i) => { if (g !== null) exercises[i].superset = g; });
@@ -123,5 +137,5 @@ function parsePlan(body, fixedKind) {
 
 module.exports = {
   parsePlan, isPlanDate, numberGroups,
-  MIN_SETS, MAX_SETS, MIN_REPS, MAX_REPS, MAX_PLAN_EXERCISES, MAX_PLAN_NAME_LENGTH,
+  MIN_SETS, MAX_SETS, MIN_REPS, MAX_REPS, MIN_PLAN_DURATION, MAX_PLAN_DURATION, MAX_PLAN_EXERCISES, MAX_PLAN_NAME_LENGTH,
 };

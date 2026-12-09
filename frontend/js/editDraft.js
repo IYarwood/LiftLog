@@ -6,11 +6,12 @@
 // workout's values are real logged lifts, so a half-typed value (100 on the
 // way to 10000) must never reach the server. Leaving without "done" discards
 // the draft.
-import { setFieldError, setFieldNumber } from './setFields.js?v=dev';
+import { setFieldError, fieldNumber } from './setFields.js?v=dev';
+import { fieldsOf } from './timed.js?v=dev';
 
-const FIELDS = ['reps', 'weight'];
-const isBlank = (v) => setFieldNumber(v) === null;
-const norm = setFieldNumber;
+// Only the fields the exercise logs (reps + lb, time, time + lb: js/timed.js).
+const isBlank = (f, v) => fieldNumber(f, v) === null;
+const norm = fieldNumber;
 
 // A deep-enough copy of a workout for editing (the draft).
 export function makeDraft(session) {
@@ -38,15 +39,15 @@ export function draftChanges(original, draft) {
   const patches = [], invalid = [];
   for (const ex of draft.exercises || []) {
     for (const s of ex.sets || []) {
-      const o = orig.get(s.id) || { reps: null, weight: null };
+      const o = orig.get(s.id) || { reps: null, weight: null, duration: null };
       const fields = {};
       const errors = [];
-      for (const f of FIELDS) {
+      for (const f of fieldsOf(ex.tracks)) {
         const err = setFieldError(f, s[f]);
         if (err) { errors.push(err); continue; }
-        if (norm(s[f]) === norm(o[f])) continue;
-        if (isBlank(s[f])) { errors.push('Enter a value or delete the set.'); continue; }
-        fields[f] = norm(s[f]);
+        if (norm(f, s[f]) === norm(f, o[f])) continue;
+        if (isBlank(f, s[f])) { errors.push('Enter a value or delete the set.'); continue; }
+        fields[f] = norm(f, s[f]);
       }
       if (errors.length) invalid.push({ exId: ex.id, setId: s.id, message: errors.join(' ') });
       else if (Object.keys(fields).length) patches.push({ exId: ex.id, setId: s.id, fields });

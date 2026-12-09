@@ -5,6 +5,7 @@ const { hydrateSessions } = require('../db/hydrate');
 const { PLAN_COLS, TODAY_SQL, hydratePlans, planOwnerName } = require('../db/plans');
 const { TIMEZONE } = require('../leaderboard/points');
 const { parsePlan } = require('../validation/plan');
+const { isTimed } = require('../validation/tracking');
 
 // Planned workouts ("plans", one-off, for a date) and routines (reusable
 // templates). Mounted behind requireAuth: every query is scoped to req.userId,
@@ -32,9 +33,9 @@ async function insertExercises(client, id, exercises) {
   for (let i = 0; i < exercises.length; i++) {
     const e = exercises[i];
     await client.query(
-      `INSERT INTO plan_exercises (plan_id, position, name, target_sets, target_reps, target_weight, superset_group)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [id, i, e.name, e.sets, e.reps, e.weight, e.superset ?? null]
+      `INSERT INTO plan_exercises (plan_id, position, name, target_sets, target_reps, target_weight, superset_group, target_duration)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [id, i, e.name, e.sets, e.reps, e.weight, e.superset ?? null, e.duration ?? null]
     );
   }
 }
@@ -86,7 +87,8 @@ router.get('/:id', async (req, res) => {
   }
 });
 
-// POST /api/plans — body { kind: 'plan'|'routine', name?, plannedFor?, exercises: [{ name, sets, reps, weight?, superset? }] }
+// POST /api/plans — body { kind: 'plan'|'routine', name?, plannedFor?, exercises: [{ name, sets, reps | duration, weight?, superset? }] }
+// (duration: a timed exercise's target time in seconds, instead of reps)
 // (superset: see validation/plan.js — neighbours with the same value are linked)
 // "Save as routine" is just a POST with kind 'routine' and the plan's exercises.
 router.post('/', async (req, res) => {
@@ -201,7 +203,9 @@ router.post('/:id/start', async (req, res) => {
       if (act.rows.length) return { status: 409, activeId: act.rows[0].id };
 
       const ex = await client.query(
-        'SELECT name, target_sets, target_reps, target_weight, superset_group FROM plan_exercises WHERE plan_id = $1 ORDER BY position ASC, id ASC',
+        `SELECT pe.name, pe.target_sets, pe.target_reps, pe.target_weight, pe.target_duration, pe.superset_group,
+                (SELECT x.tracks FROM exercises x WHERE lower(x.name) = lower(pe.name) LIMIT 1) AS lib_tracks
+           FROM plan_exercises pe WHERE pe.plan_id = $1 ORDER BY pe.position ASC, pe.id ASC`,
         [id]
       );
       const sessionId = newId();
@@ -219,15 +223,24 @@ router.post('/:id/start', async (req, res) => {
           if (!groupIds.has(e.superset_group)) groupIds.set(e.superset_group, newId());
           gid = groupIds.get(e.superset_group);
         }
+        // What the exercise logs follows the plan's target: a time → timed
+        // (the library's timed type, but never one that would hide a planned
+        // weight), reps → reps + lb. A reps target on an exercise the library
+        // now times (an older plan: "Plank 3x1") starts timed too, with no
+        // target time (reps mean nothing there); its target weight is kept.
+        const timed = e.target_duration != null || isTimed(e.lib_tracks);
+        const tracks = !timed ? 'reps_weight'
+          : isTimed(e.lib_tracks) && !(e.lib_tracks === 'time' && e.target_weight != null) ? e.lib_tracks
+          : 'time_weight';
         await client.query(
-          'INSERT INTO session_exercises (id, session_id, name, position, superset_id) VALUES ($1, $2, $3, $4, $5)',
-          [exId, sessionId, e.name, i, gid]
+          'INSERT INTO session_exercises (id, session_id, name, position, superset_id, tracks) VALUES ($1, $2, $3, $4, $5, $6)',
+          [exId, sessionId, e.name, i, gid, tracks]
         );
         for (let k = 0; k < e.target_sets; k++) {
           await client.query(
-            `INSERT INTO sets (id, session_exercise_id, position, target_reps, target_weight)
-             VALUES ($1, $2, $3, $4, $5)`,
-            [newId(), exId, k, e.target_reps, e.target_weight]
+            `INSERT INTO sets (id, session_exercise_id, position, target_reps, target_weight, target_duration)
+             VALUES ($1, $2, $3, $4, $5, $6)`,
+            [newId(), exId, k, timed ? null : e.target_reps, tracks === 'time' ? null : e.target_weight, timed ? e.target_duration : null]
           );
         }
       }

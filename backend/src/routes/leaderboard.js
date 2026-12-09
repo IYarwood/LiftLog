@@ -76,6 +76,7 @@ async function pointsBoard(viewerId, period, { offset = 0, now = new Date(), tz 
           AND s.finished_at >= $4 AND s.finished_at < $3
           AND st.reps BETWEEN $5 AND $6
           AND st.weight > 0
+          AND st.duration_sec IS NULL   -- a timed set is never a rep/weight lift
      )
      SELECT l.user_id, l.key,
             COALESCE(ex.name, (array_agg(l.name ORDER BY l.finished_at DESC))[1]) AS name,
@@ -88,7 +89,7 @@ async function pointsBoard(viewerId, period, { offset = 0, now = new Date(), tz 
                 JOIN sets st2 ON st2.session_exercise_id = se2.id
                WHERE s2.user_id = l.user_id AND lower(se2.name) = l.key
                  AND s2.finished_at IS NOT NULL AND s2.finished_at < $4
-                 AND st2.reps BETWEEN $5 AND $6 AND st2.weight > 0
+                 AND st2.reps BETWEEN $5 AND $6 AND st2.weight > 0 AND st2.duration_sec IS NULL
             ) AS done_before
        FROM lifts l
        LEFT JOIN exercises ex ON lower(ex.name) = l.key
@@ -98,7 +99,8 @@ async function pointsBoard(viewerId, period, { offset = 0, now = new Date(), tz 
   );
 
   // Distinct local calendar days with a finished workout that logged at least
-  // one set with reps (an empty "start → finish" doesn't count).
+  // one set with reps or a time (an empty "start → finish" doesn't count; a
+  // planks-only workout does — it is a day of training, not a lift).
   const daysRes = await pool.query(
     `WITH ${BOARD_CTE}
      SELECT s.user_id, count(DISTINCT (s.finished_at AT TIME ZONE $4)::date)::int AS days
@@ -107,7 +109,7 @@ async function pointsBoard(viewerId, period, { offset = 0, now = new Date(), tz 
         AND s.finished_at IS NOT NULL
         AND s.finished_at >= $2 AND s.finished_at < $3
         AND EXISTS (SELECT 1 FROM session_exercises se JOIN sets st ON st.session_exercise_id = se.id
-                     WHERE se.session_id = s.id AND st.reps >= 1)
+                     WHERE se.session_id = s.id AND (st.reps >= 1 OR st.duration_sec >= 1))
       GROUP BY s.user_id`,
     [viewerId, bounds.start, bounds.end, tz]
   );
@@ -169,7 +171,7 @@ async function strengthRows(viewerId, key) {
          JOIN sets st ON st.session_exercise_id = se.id
         WHERE s.user_id IN (SELECT id FROM board)
           AND s.finished_at IS NOT NULL
-          AND st.weight > 0 AND st.reps >= 1 ${keySql}
+          AND st.weight > 0 AND st.reps >= 1 AND st.duration_sec IS NULL ${keySql}
         ORDER BY lower(se.name), s.id, st.weight DESC, st.reps DESC, st.id ASC
      )
      SELECT p.key, COALESCE(ex.name, p.name) AS name, u.id AS user_id, u.username,

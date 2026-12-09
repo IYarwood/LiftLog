@@ -57,7 +57,7 @@ test('POST /api/exercises trims the name before inserting', async () => {
   mock.method(pool, 'query', async (sql, params) => { captured = { sql, params }; return { rows: [{ name: params[0] }] }; });
   const res = await auth(request(app).post('/api/exercises')).send({ name: '  Front Squat \n' });
   assert.strictEqual(res.status, 200);
-  assert.deepStrictEqual(captured.params, ['Front Squat', null]);   // no group sent = NULL (misc)
+  assert.deepStrictEqual(captured.params, ['Front Squat', null, null]);   // no group / tracks sent = NULL (misc / reps + lb)
 });
 
 for (const [label, body] of [
@@ -83,7 +83,7 @@ test('POST /api/exercises accepts exactly 60 chars (padding trimmed first)', asy
   const name = 'B'.repeat(60);
   const res = await auth(request(app).post('/api/exercises')).send({ name: `   ${name}   ` });
   assert.strictEqual(res.status, 200);
-  assert.deepStrictEqual(captured, [name, null]);
+  assert.deepStrictEqual(captured, [name, null, null]);
 });
 
 test('POST /api/exercises stores HTML-ish names unescaped (escaping is the renderer\'s job)', async () => {
@@ -92,7 +92,7 @@ test('POST /api/exercises stores HTML-ish names unescaped (escaping is the rende
   const name = `<img Src=x Onerror=alert(1)>`;   // already Title Cased, so stored as sent
   const res = await auth(request(app).post('/api/exercises')).send({ name });
   assert.strictEqual(res.status, 200);
-  assert.deepStrictEqual(captured, [name, null]);
+  assert.deepStrictEqual(captured, [name, null, null]);
 });
 
 test('POST /api/exercises Title Cases the name and returns the stored spelling', async () => {
@@ -100,8 +100,8 @@ test('POST /api/exercises Title Cases the name and returns the stored spelling',
   mock.method(pool, 'query', async (sql, params) => { captured = params; return { rows: [{ name: params[0] }] }; });  // INSERT ... RETURNING name
   const res = await auth(request(app).post('/api/exercises')).send({ name: '  single-leg  RDL ' });
   assert.strictEqual(res.status, 200);
-  assert.deepStrictEqual(captured, ['Single-Leg RDL', null]);
-  assert.deepStrictEqual(res.body, { ok: true, name: 'Single-Leg RDL', group: null });
+  assert.deepStrictEqual(captured, ['Single-Leg RDL', null, null]);
+  assert.deepStrictEqual(res.body, { ok: true, name: 'Single-Leg RDL', group: null, tracks: 'reps_weight' });
 });
 
 // ─── Validation on rename (same rules as create) ──────────────────────────────
@@ -130,7 +130,7 @@ test('PATCH /api/exercises/:name trims the new name and updates only the library
   });
   const res = await auth(request(app).patch('/api/exercises/Leg%20Press')).send({ name: '  Hack Squat ' });
   assert.strictEqual(res.status, 200);
-  assert.deepStrictEqual(res.body, { ok: true, name: 'Hack Squat', group: 'quads' });   // group sent = unchanged
+  assert.deepStrictEqual(res.body, { ok: true, name: 'Hack Squat', group: 'quads', tracks: 'reps_weight' });   // group/tracks not sent = unchanged
   assert.deepStrictEqual(calls[0].params, ['Leg Press']);
   const upd = calls.find(c => /UPDATE/.test(c.sql));
   assert.match(upd.sql, /UPDATE exercises SET name/);

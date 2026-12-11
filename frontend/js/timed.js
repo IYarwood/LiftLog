@@ -6,7 +6,10 @@
 //   reps_weight  reps + lb   (the default)
 //   time         time
 //   time_weight  time + lb   (the weight is optional)
-// A later type (cardio: time, pace, incline) is a new entry here and there.
+//   cardio       time + distance + incline (time required, the others
+//                optional). Pace is never typed: it is time / distance. The
+//                distance unit is per exercise (UNITS: mi, km, or m with pace
+//                per 500 m for the rower).
 //
 // Times travel as whole SECONDS (a number). In the app's state a set's
 // `duration` is either a number of seconds (from the server / a save) or the
@@ -17,6 +20,7 @@ export const TRACKING = {
   reps_weight: { fields: ['reps', 'weight'], label: 'reps + lb', tag: '' },
   time:        { fields: ['duration'], label: 'time', tag: 'time' },
   time_weight: { fields: ['duration', 'weight'], label: 'time + lb', tag: 'time + lb' },
+  cardio:      { fields: ['duration', 'distance', 'incline'], label: 'cardio', tag: 'cardio' },
 };
 export const TRACKS = Object.keys(TRACKING);
 export const DEFAULT_TRACKS = 'reps_weight';
@@ -24,6 +28,7 @@ export const tracksOf = (t) => (TRACKING[t] ? t : DEFAULT_TRACKS);
 export const fieldsOf = (t) => TRACKING[tracksOf(t)].fields;
 export const isTimed = (t) => fieldsOf(t).includes('duration');
 export const hasWeight = (t) => fieldsOf(t).includes('weight');
+export const isCardio = (t) => tracksOf(t) === 'cardio';
 
 // 0 .. 9:59:59, whole seconds (sets.duration_sec). Five digits in the box.
 export const MAX_DURATION = 35999;
@@ -124,14 +129,154 @@ export function targetDurationError(val) {
 // Names with plank / hold / hang / wall sit / carry (or a farmer's walk) start
 // as "time" when created; you can change it on the exercises page. Whole
 // words only: "Hanging Leg Raise" is not a hang, "Plank Jacks" is (change it).
+// Machines and runs (treadmill, elliptical, bike, rower, stairs, run, ...)
+// start as cardio, in the cardio group; a rower / erg / swim in metres.
 const GUESS = /\b(planks?|holds?|hangs?|wall[ -]?sits?|carry|carries|farmer'?s? walks?)\b/i;
+const CARDIO_GUESS = /\b(treadmill|elliptical|cross ?trainer|bike|cycling|cycle|spin|rower|rowing|erg|ski ?erg|stair ?(?:master|climber|mill)s?|stairs|step ?mill|run|running|jog|jogging|sprints?|swim|swimming|hike|hiking|airdyne|cardio)\b/i;
+const METRE_GUESS = /\b(rower|rowing|erg|ski ?erg|swim|swimming)\b/i;
 export function guessTracks(name) {
-  return GUESS.test(String(name || '')) ? 'time' : DEFAULT_TRACKS;
+  const n = String(name || '');
+  if (GUESS.test(n)) return 'time';
+  return CARDIO_GUESS.test(n) ? 'cardio' : DEFAULT_TRACKS;
 }
-// The word that made it a time ("hold"), for the note under the button.
+// The word that made it a time ("hold") or cardio ("treadmill"), for the note under the button.
 export function guessWord(name) {
-  const m = GUESS.exec(String(name || ''));
+  const n = String(name || '');
+  const m = GUESS.exec(n) || CARDIO_GUESS.exec(n);
   return m ? m[1].toLowerCase() : '';
+}
+// A new cardio exercise's distance unit from its name: metres for a rower.
+export function guessUnit(name) {
+  return METRE_GUESS.test(String(name || '')) ? 'm' : DEFAULT_UNIT;
+}
+
+// ─── Cardio: units, distance, pace ───────────────────────────────────────────
+// Distance is stored in the exercise's own unit. Pace (time / distance) is
+// shown per mile, per km, or per 500 m; "best pace" only counts intervals of
+// at least a mile (minPace, in the unit; 500 m for metres).
+export const UNITS = {
+  mi: { label: 'mi', long: 'miles', pace: '/mi', per: 1, minPace: 1, toMi: 1, dp: 2 },
+  km: { label: 'km', long: 'km', pace: '/km', per: 1, minPace: 1.609344, toMi: 1 / 1.609344, dp: 2 },
+  m:  { label: 'm', long: 'metres', pace: '/500m', per: 500, minPace: 500, toMi: 1 / 1609.344, dp: 0 },
+};
+export const UNIT_KEYS = Object.keys(UNITS);
+export const DEFAULT_UNIT = 'mi';
+export const unitOf = (u) => (UNITS[u] ? u : DEFAULT_UNIT);
+export const MAX_DISTANCE = 99999.99;
+export const MAX_INCLINE = 40;
+
+// Library list from GET /api/exercises?groups=1 -> Map(lower name -> unit), cardio only.
+export function unitsFrom(list) {
+  const m = new Map();
+  for (const item of Array.isArray(list) ? list : []) {
+    if (item && typeof item === 'object' && typeof item.name === 'string' && isCardio(item.tracks)) {
+      m.set(item.name.trim().toLowerCase(), unitOf(item.unit));
+    }
+  }
+  return m;
+}
+
+const numOrNull = (v) => {
+  if (v === null || v === undefined || v === '') return null;
+  const n = typeof v === 'number' ? v : Number(String(v).trim().replace(',', '.'));
+  return Number.isFinite(n) ? n : null;
+};
+// 1.42 -> "1.42", 1.5 -> "1.5", 4000 (m) -> "4,000".
+export function fmtDistance(d, unit) {
+  const n = numOrNull(d);
+  if (n === null) return '';
+  const u = UNITS[unitOf(unit)];
+  const r = Math.round(n * 10 ** u.dp) / 10 ** u.dp;
+  return u.dp === 0 ? r.toLocaleString('en-US') : String(r);
+}
+// "1.42 mi", "4,000 m"
+export const fmtDistUnit = (d, unit) => (numOrNull(d) > 0 ? `${fmtDistance(d, unit)} ${UNITS[unitOf(unit)].label}` : '');
+// Pace in seconds per unit (per 500 m for metres), or null without a distance.
+export function paceSecs(duration, distance, unit) {
+  const d = parseDuration(duration), x = numOrNull(distance);
+  if (!(d > 0) || !(x > 0)) return null;
+  return (d / x) * UNITS[unitOf(unit)].per;
+}
+// "17:39/mi", "2:30/500m"; '' without a distance. `bare`: no unit ("17:39").
+export function fmtPace(secs, unit, bare = false) {
+  if (!(secs > 0) || !Number.isFinite(secs)) return '';
+  return fmtSecs(Math.round(secs)) + (bare ? '' : UNITS[unitOf(unit)].pace);
+}
+// "12%" / "8.5%"; '' when blank.
+export function fmtIncline(v) {
+  const n = numOrNull(v);
+  return n === null ? '' : `${Math.round(n * 10) / 10}%`;
+}
+// A distance in miles (weekly totals across units).
+export const toMiles = (d, unit) => (numOrNull(d) || 0) * UNITS[unitOf(unit)].toMi;
+
+// One logged interval: "20:00 · 1.17 mi · 8%" (parts that were logged).
+export function fmtCardioSet(set, unit) {
+  const d = parseDuration(set && set.duration);
+  if (!(d > 0)) return '—';
+  return [fmtSecs(d), fmtDistUnit(set.distance, unit), fmtIncline(set.incline)].filter(Boolean).join(' · ');
+}
+
+// Intervals with a time (the only ones that count): [{ d, x, inc }].
+const cardioRows = (sets) => (sets || []).map(s => ({ d: parseDuration(s && s.duration), x: numOrNull(s && s.distance), inc: numOrNull(s && s.incline) }))
+  .filter(s => s.d > 0);
+// Totals of one exercise's intervals: total time, total distance, average
+// pace (time / distance over the intervals that have a distance; null if
+// none), highest incline. null if nothing has a time.
+export function cardioTotals(sets, unit) {
+  const rows = cardioRows(sets);
+  if (!rows.length) return null;
+  const withX = rows.filter(r => r.x > 0);
+  const dist = withX.reduce((a, r) => a + r.x, 0);
+  const tWithX = withX.reduce((a, r) => a + r.d, 0);
+  const incs = rows.map(r => r.inc).filter(v => v !== null);
+  return {
+    time: rows.reduce((a, r) => a + r.d, 0),
+    distance: dist > 0 ? Math.round(dist * 100) / 100 : null,
+    pace: dist > 0 ? (tWithX / dist) * UNITS[unitOf(unit)].per : null,
+    incline: incs.length ? Math.max(...incs) : null,
+  };
+}
+// All-time stats (my history): longest time, farthest distance, best pace
+// (fastest interval of at least a mile / 500 m; null if none qualifies).
+// Sets of other kinds (no time) are ignored. null if nothing has a time.
+export function cardioStats(sets, unit) {
+  const rows = cardioRows(sets);
+  if (!rows.length) return null;
+  const u = UNITS[unitOf(unit)];
+  const paces = rows.filter(r => r.x >= u.minPace).map(r => (r.d / r.x) * u.per);
+  const xs = rows.map(r => r.x).filter(x => x > 0);
+  return {
+    longest: Math.max(...rows.map(r => r.d)),
+    farthest: xs.length ? Math.max(...xs) : null,
+    bestPace: paces.length ? Math.min(...paces) : null,
+  };
+}
+// PRs of this workout's intervals against EARLIER ones (same rule as lifts:
+// a first time has nothing to beat). Returns { longest, farthest, pace }:
+// the index of the interval that set each record, or -1. Pace only counts
+// intervals of at least a mile / 500 m, on both sides.
+export function cardioPrs(sets, prior, unit) {
+  const none = { longest: -1, farthest: -1, pace: -1 };
+  const earlier = cardioRows(prior);
+  if (!earlier.length) return none;
+  const u = UNITS[unitOf(unit)];
+  const best = cardioStats(prior, unit);
+  const rows = (sets || []).map(s => ({ d: parseDuration(s && s.duration), x: numOrNull(s && s.distance) }));
+  const out = { ...none };
+  rows.forEach((r, i) => {
+    if (!(r.d > 0)) return;
+    if (r.d > best.longest && (out.longest < 0 || r.d > rows[out.longest].d)) out.longest = i;
+    if (r.x > 0 && r.x > (best.farthest || 0) && (out.farthest < 0 || r.x > rows[out.farthest].x)) out.farthest = i;
+    if (r.x >= u.minPace) {
+      const p = (r.d / r.x) * u.per;
+      const cur = out.pace >= 0 ? (rows[out.pace].d / rows[out.pace].x) * u.per : Infinity;
+      if ((best.bestPace === null || p < best.bestPace) && p < cur) out.pace = i;
+    }
+  });
+  // A best pace with no earlier qualifying interval is a first, not a record.
+  if (best.bestPace === null) out.pace = -1;
+  return out;
 }
 
 // Library list from GET /api/exercises?groups=1 -> Map(lower name -> tracks).

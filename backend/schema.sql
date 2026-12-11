@@ -300,3 +300,55 @@ UPDATE exercises e SET tracks = m.t
     ('bird dog hold', 'time'), ('superman hold', 'time'), ('glute bridge hold', 'time'), ('boat hold', 'time')
   ) AS m(n, t)
   WHERE e.tracks IS NULL AND lower(btrim(e.name)) = m.n;
+
+-- Cardio (migrations/2026-12-11-cardio.sql): a 'cardio' muscle group and
+-- tracks type; per-exercise distance unit; a set's distance / incline and
+-- their targets; a cardio plan row's intervals. Elliptical becomes cardio.
+ALTER TABLE exercises ADD COLUMN IF NOT EXISTS distance_unit TEXT
+  CHECK (distance_unit IN ('mi', 'km', 'm'));
+ALTER TABLE session_exercises ADD COLUMN IF NOT EXISTS distance_unit TEXT
+  CHECK (distance_unit IN ('mi', 'km', 'm'));
+ALTER TABLE sets ADD COLUMN IF NOT EXISTS distance NUMERIC(7,2)
+  CHECK (distance >= 0);
+ALTER TABLE sets ADD COLUMN IF NOT EXISTS incline NUMERIC(4,1)
+  CHECK (incline BETWEEN 0 AND 40);
+ALTER TABLE sets ADD COLUMN IF NOT EXISTS target_distance NUMERIC(7,2)
+  CHECK (target_distance > 0);
+ALTER TABLE sets ADD COLUMN IF NOT EXISTS target_incline NUMERIC(4,1)
+  CHECK (target_incline BETWEEN 0 AND 40);
+ALTER TABLE plan_exercises ADD COLUMN IF NOT EXISTS target_intervals JSONB;
+-- Widen the three list CHECKs. Each is swapped only while it still lacks
+-- 'cardio', so a re-run does nothing. NOT VALID + VALIDATE: the new CHECK is
+-- added without scanning the table under the exclusive lock (every existing
+-- value is in the old, narrower list anyway).
+DO $$
+DECLARE
+  c RECORD;
+BEGIN
+  FOR c IN
+    SELECT * FROM (VALUES
+      ('exercises', 'muscle_group', 'exercises_muscle_group_check',
+       $l$('chest', 'back', 'shoulders', 'arms', 'quads', 'hams/glutes', 'core', 'cardio', 'misc')$l$),
+      ('exercises', 'tracks', 'exercises_tracks_check',
+       $l$('reps_weight', 'time', 'time_weight', 'cardio')$l$),
+      ('session_exercises', 'tracks', 'session_exercises_tracks_check',
+       $l$('reps_weight', 'time', 'time_weight', 'cardio')$l$)
+    ) AS v(tbl, col, con, list)
+  LOOP
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                    WHERE conrelid = c.tbl::regclass AND conname = c.con
+                      AND pg_get_constraintdef(oid) LIKE '%''cardio''%') THEN
+      EXECUTE format('ALTER TABLE %I DROP CONSTRAINT IF EXISTS %I', c.tbl, c.con);
+      EXECUTE format('ALTER TABLE %I ADD CONSTRAINT %I CHECK (%I IN %s) NOT VALID', c.tbl, c.con, c.col, c.list);
+      EXECUTE format('ALTER TABLE %I VALIDATE CONSTRAINT %I', c.tbl, c.con);
+    END IF;
+  END LOOP;
+END $$;
+-- Elliptical becomes cardio (group and type). Only while it isn't already, so
+-- a re-run changes nothing. Its unit is left NULL (= miles).
+DO $$
+BEGIN
+  UPDATE exercises SET muscle_group = 'cardio', tracks = 'cardio'
+   WHERE lower(btrim(name)) = 'elliptical'
+     AND (muscle_group IS DISTINCT FROM 'cardio' OR tracks IS DISTINCT FROM 'cardio');
+END $$;

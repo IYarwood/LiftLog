@@ -1,7 +1,7 @@
 const pool = require('./pool');
 const { toWeight } = require('./hydrate');
 const { TIMEZONE } = require('../leaderboard/points');
-const { isTimed } = require('../validation/tracking');
+const { isTimed, isCardio, unitOf } = require('../validation/tracking');
 
 // A started one-off plan (started_session_id set) is "in progress" as a
 // workout: every plan query hides it (started_session_id IS NULL). See
@@ -22,8 +22,10 @@ async function hydratePlans(rows) {
   if (!rows.length) return [];
   const ex = await pool.query(
     `SELECT pe.plan_id, pe.name, pe.target_sets, pe.target_reps, pe.target_weight, pe.target_duration, pe.superset_group,
-            (SELECT x.tracks FROM exercises x WHERE lower(x.name) = lower(pe.name) LIMIT 1) AS lib_tracks
-       FROM plan_exercises pe WHERE pe.plan_id = ANY($1) ORDER BY pe.position ASC, pe.id ASC`,
+            pe.target_intervals, x.tracks AS lib_tracks, x.distance_unit AS lib_unit
+       FROM plan_exercises pe
+       LEFT JOIN LATERAL (SELECT tracks, distance_unit FROM exercises x WHERE lower(x.name) = lower(pe.name) LIMIT 1) x ON true
+      WHERE pe.plan_id = ANY($1) ORDER BY pe.position ASC, pe.id ASC`,
     [rows.map(r => r.id)]
   );
   const byPlan = new Map();
@@ -39,6 +41,10 @@ async function hydratePlans(rows) {
       weight: toWeight(e.target_weight),
       // A timed exercise: its target time in seconds (reps is null then).
       ...(e.target_duration != null ? { duration: e.target_duration } : {}),
+      // Cardio: its intervals [{ duration, distance, incline }] (one planned
+      // set each) and the library's distance unit, for showing them.
+      ...(Array.isArray(e.target_intervals) ? { intervals: e.target_intervals } : {}),
+      ...(Array.isArray(e.target_intervals) || isCardio(e.lib_tracks) ? { unit: unitOf(e.lib_unit) } : {}),
       // Contiguous exercises with the same number are one superset; only
       // present when linked.
       ...(e.superset_group != null ? { superset: e.superset_group } : {}),

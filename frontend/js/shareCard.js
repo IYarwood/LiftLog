@@ -12,7 +12,7 @@
 // SETS_PER_LINE sets wraps onto a second line and the image grows taller. Ported from the designer's mockup
 // (liftlog-share-mockups/src/workout.js + card.css, drawn there at 360x450 x3).
 
-import { isTimed, fmtSecs, timedPrIndex } from './timed.js?v=dev';
+import { isTimed, isCardio, fmtSecs, timedPrIndex, unitOf, UNITS, cardioTotals, cardioPrs, fmtDistance, fmtPace, fmtIncline, toMiles } from './timed.js?v=dev';
 
 // ─── Pure logic ──────────────────────────────────────────────────────────────
 const sameName = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
@@ -85,6 +85,25 @@ export function priorTimedSets(exName, session, history) {
   }
   return out;
 }
+// Every earlier interval with a time of this exercise ({ duration, distance }),
+// for the cardio PR rule (js/timed.js cardioPrs). A distance only counts when
+// it was logged in the same unit (an old km entry is not compared with miles).
+export function priorCardioSets(exName, unit, session, history) {
+  const t = new Date(session.startedAt).getTime();
+  const out = [];
+  for (const s of history || []) {
+    if (!s || s.id === session.id || !s.finishedAt) continue;
+    if (!(new Date(s.startedAt).getTime() < t)) continue;
+    for (const ex of s.exercises || []) {
+      if (!sameName(ex.name, exName)) continue;
+      const sameUnit = isCardio(ex.tracks) && unitOf(ex.unit) === unitOf(unit);
+      for (const set of ex.sets || []) {
+        if (num(set.duration) > 0) out.push({ duration: num(set.duration), distance: sameUnit ? num(set.distance) : 0 });
+      }
+    }
+  }
+  return out;
+}
 // Index of the longest set (first on a tie), -1 if none.
 export function longestSetIndex(sets) {
   let best = -1;
@@ -122,7 +141,18 @@ export function buildShareModel(session, history, username, now = new Date()) {
   const exercises = [];
   const gids = [];
   for (const ex of session.exercises || []) {
-    if (isTimed(ex.tracks)) {
+    if (isCardio(ex.tracks)) {
+      // Cardio: four summary cells (time, distance, pace, incline) and the
+      // intervals on one line. PRs per record: longest / farthest / pace.
+      const unit = unitOf(ex.unit);
+      const sets = (ex.sets || [])
+        .map(s => ({ duration: num(s.duration), distance: num(s.distance) || null, incline: s.incline == null || s.incline === '' ? null : num(s.incline) }))
+        .filter(s => s.duration > 0);
+      if (!sets.length) continue;
+      const prs = cardioPrs(sets, priorCardioSets(ex.name, unit, session, history), unit);
+      const pr = [prs.pace, prs.farthest, prs.longest].find(i => i >= 0) ?? -1;
+      exercises.push({ name: String(ex.name).trim(), cardio: true, unit, sets, totals: cardioTotals(sets, unit), prs, best: -1, pr });
+    } else if (isTimed(ex.tracks)) {
       const sets = (ex.sets || [])
         .map(s => ({ weight: num(s.weight), duration: num(s.duration) }))
         .filter(s => s.duration > 0);
@@ -149,8 +179,10 @@ export function buildShareModel(session, history, username, now = new Date()) {
     i = j + 1;
   }
   const setCount = exercises.reduce((a, e) => a + e.sets.length, 0);
-  const volume = exercises.reduce((a, e) => a + (e.timed ? 0 : e.sets.reduce((b, s) => b + s.weight * s.reps, 0)), 0);
+  const volume = exercises.reduce((a, e) => a + (e.timed || e.cardio ? 0 : e.sets.reduce((b, s) => b + s.weight * s.reps, 0)), 0);
   const timedTotal = exercises.reduce((a, e) => a + (e.timed ? e.sets.reduce((b, s) => b + s.duration, 0) : 0), 0);
+  const cardioTime = exercises.reduce((a, e) => a + (e.cardio ? e.totals.time : 0), 0);
+  const cardioMiles = exercises.reduce((a, e) => a + (e.cardio && e.totals.distance ? toMiles(e.totals.distance, e.unit) : 0), 0);
   return {
     username: username || '',
     dateLong: fmtDay(session.startedAt, DAY, now),
@@ -160,6 +192,9 @@ export function buildShareModel(session, history, username, now = new Date()) {
     volume: Math.round(volume),
     // Seconds of timed sets (the subtitle's "4:36 timed"); 0 = none.
     ...(timedTotal > 0 ? { timed: timedTotal } : {}),
+    // Cardio time (s) and distance in miles (all units added up), for "45:00 cardio, 3.9 mi".
+    ...(cardioTime > 0 ? { cardio: cardioTime } : {}),
+    ...(cardioMiles > 0 ? { cardioMiles: Math.round(cardioMiles * 10) / 10 } : {}),
     exercises,
   };
 }
@@ -175,7 +210,12 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 export function shareCaption(model) {
   const parts = [model.dateShort, plural(model.setCount, 'set')];
   const prs = model.exercises.filter(e => e.pr >= 0);
-  if (prs.length === 1) {
+  if (prs.length === 1 && prs[0].cardio) {
+    const e = prs[0], s = e.sets[e.pr];
+    const what = e.prs.pace >= 0 ? fmtPace((s.duration / s.distance) * UNITS[e.unit].per, e.unit)
+      : e.prs.farthest >= 0 ? `${fmtDistance(s.distance, e.unit)} ${UNITS[e.unit].label}` : fmtSecs(s.duration);
+    parts.push(`new ${e.name} PR ${what}`);
+  } else if (prs.length === 1) {
     const s = prs[0].sets[prs[0].pr];
     parts.push(prs[0].timed
       ? `new ${prs[0].name} PR ${fmtSecs(s.duration)}${s.weight > 0 ? ` @ ${fmtWeight(s.weight)} lb` : ''}`
@@ -235,6 +275,7 @@ const ROW_PAD = 19;                      // space above/below a row's content
 const RAIL = 30;                         // indent of a superset's rows (8px rail + gap)
 const GROUP_ROW_PAD = 10;
 const GHEAD_H = 56;
+const IV_LINE_H = 46;                    // a cardio row's intervals line
 
 // fontSize from a CSS font shorthand ("600 57px 'X'") -> 57
 const sizeOf = (font) => Number(/([\d.]+)px/.exec(font)[1]);
@@ -300,6 +341,8 @@ export function layoutCard(model, measure) {
   const subParts = [model.duration, plural(model.setCount, 'set')];
   if (model.volume > 0) subParts.push(`${model.volume.toLocaleString('en-US')} lb lifted`);
   if (model.timed > 0) subParts.push(`${fmtSecs(model.timed)} timed`);
+  if (model.cardio > 0) subParts.push(`${fmtSecs(model.cardio)} cardio`);
+  if (model.cardioMiles > 0) subParts.push(`${model.cardioMiles} mi`);
   const sub = subParts.filter(Boolean).join(', ');
   const subFont = fitFont(sub, FONTS.sub, CONTENT_W, measure);
   y += 21;
@@ -321,8 +364,9 @@ export function layoutCard(model, measure) {
     }
     const nameH = (lines.length + (badgeOnOwnLine ? 1 : 0)) * NAME_LH;
     // A superset member that joined late (roundOffset) starts in a later column.
-    const setLines = Math.ceil((ex.sets.length + (ex.offset || 0)) / SETS_PER_LINE);
-    const setsH = setLines * SET_LINE_H;
+    // Cardio: one line of summary cells, plus the intervals line when there are 2+.
+    const setLines = ex.cardio ? 1 : Math.ceil((ex.sets.length + (ex.offset || 0)) / SETS_PER_LINE);
+    const setsH = setLines * SET_LINE_H + (ex.cardio && ex.sets.length > 1 ? IV_LINE_H : 0);
     return { ex, lines, badgeOnOwnLine, nameH, setsH,
       natural: Math.max(nameH, setsH) + 2 * (grouped ? GROUP_ROW_PAD : ROW_PAD) };
   });
@@ -332,7 +376,7 @@ export function layoutCard(model, measure) {
   // ("1:05") are the big number of a timed row: one size for all of them,
   // shrunk to fit the column.
   const bigText = (ex, st) => (ex.timed ? fmtSecs(st.duration) : fmtWeight(st.weight));
-  const weightFont = model.exercises.filter(ex => !ex.timed).flatMap(ex => ex.sets.map(st => fmtWeight(st.weight)))
+  const weightFont = model.exercises.filter(ex => !ex.timed && !ex.cardio).flatMap(ex => ex.sets.map(st => fmtWeight(st.weight)))
     .reduce((f, t) => fitFont(t, f, COL_W - 26, measure), FONTS.weight);
   const timeFont = model.exercises.filter(ex => ex.timed).flatMap(ex => ex.sets.map(st => fmtSecs(st.duration)))
     .reduce((f, t) => fitFont(t, f, COL_W - 12, measure), FONTS.weight);
@@ -354,6 +398,7 @@ export function layoutCard(model, measure) {
     });
     // sets, SETS_PER_LINE per line, vertically centred
     let sy = mid - r.setsH / 2;
+    if (r.ex.cardio) { drawCardio(r.ex, sy); y = top + r.h; return; }
     r.ex.sets.forEach((s, i) => {
       const at = i + (r.ex.offset || 0);
       const col = at % SETS_PER_LINE, line = Math.floor(at / SETS_PER_LINE);
@@ -372,6 +417,43 @@ export function layoutCard(model, measure) {
     });
     y = top + r.h;
   };
+  // A cardio row: up to four cells from the left of the sets area — time,
+  // distance (its unit under it), average pace, top incline — then the
+  // intervals ("5:00 · 0.25 → 20:00 · 1.17") on one line when there are 2+.
+  // A record (longest / farthest / best pace) is amber.
+  const CELL_W = SETS_W / 4;
+  const setsLeft = W - PAD_X - SETS_W;
+  function drawCardio(ex, sy) {
+    const u = UNITS[ex.unit], t = ex.totals;
+    // One interval: the cells ARE that interval, so a record shows on its cell.
+    // Several: the cells are totals / averages, so the record interval is
+    // amber in the intervals line instead.
+    const one = ex.sets.length === 1;
+    const cells = [
+      [fmtSecs(t.time), 'time', one && ex.prs.longest >= 0],
+      t.distance ? [fmtDistance(t.distance, ex.unit), u.label, one && ex.prs.farthest >= 0] : null,
+      t.pace ? [fmtPace(t.pace, ex.unit, true), u.pace.replace('/500m', '/500 m'), one && ex.prs.pace >= 0] : null,
+      t.incline != null ? [fmtIncline(t.incline), 'incline', false] : null,
+    ].filter(Boolean);
+    cells.forEach(([big, small, rec], k) => {
+      const cx = setsLeft + k * CELL_W + CELL_W / 2;
+      text(big, cx, sy + 10 + 48, fitFont(big, FONTS.weight, CELL_W - 14, measure), rec ? COLORS.warn : COLORS.text, 'center');
+      text(small, cx, sy + 10 + 48 + 9 + 28, fitFont(small, FONTS.reps, CELL_W - 6, measure), rec ? COLORS.text : COLORS.text2, 'center');
+    });
+    if (!one) {
+      const parts = ex.sets.map(s => [fmtSecs(s.duration), s.distance ? fmtDistance(s.distance, ex.unit) : '', s.incline != null ? fmtIncline(s.incline) : '']
+        .filter(Boolean).join(' · '));
+      const sep = ' → ';
+      const font = fitFont(parts.join(sep), FONTS.reps, SETS_W - 8, measure);
+      const recs = new Set([ex.prs.longest, ex.prs.farthest, ex.prs.pace].filter(i => i >= 0));
+      let x = setsLeft + 8;
+      parts.forEach((p, k) => {
+        if (k) { text(sep, x, sy + SET_LINE_H + 30, font, COLORS.text2); x += measure(sep, font); }
+        text(p, x, sy + SET_LINE_H + 30, font, recs.has(k) ? COLORS.warn : COLORS.text2);
+        x += measure(p, font);
+      });
+    }
+  }
   for (let i = 0; i < rows.length;) {
     const g = rows[i].ex.group;
     if (g == null) {
@@ -387,7 +469,9 @@ export function layoutCard(model, measure) {
     const rounds = Math.max(...rows.slice(i, j + 1).map(r => r.ex.sets.length + (r.ex.offset || 0)));
     const hb = y + 46;
     text(`superset · ${plural(rounds, 'round')}`, PAD_X + RAIL, hb, FONTS.key, COLORS.link);
-    for (let k = 0; k < Math.min(rounds, SETS_PER_LINE); k++) text(String(k + 1), colX(k), hb, FONTS.key, COLORS.dim, 'center');
+    // (Not over a group with cardio: its rows show totals, not one column per round.)
+    const anyCardio = rows.slice(i, j + 1).some(r => r.ex.cardio);
+    if (!anyCardio) for (let k = 0; k < Math.min(rounds, SETS_PER_LINE); k++) text(String(k + 1), colX(k), hb, FONTS.key, COLORS.dim, 'center');
     y += GHEAD_H;
     const railTop = y + 4;
     for (let k = i; k <= j; k++) {

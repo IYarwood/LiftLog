@@ -2,9 +2,9 @@
 // A fixed list, in display order. Exactly one per exercise; NULL means "not
 // given one yet" and shows as misc. The same list (and order) is in
 // frontend/js/muscleGroups.js and in the CHECK constraint added by
-// migrations/2026-12-07-muscle-groups.sql.
+// migrations/2026-12-07-muscle-groups.sql ('cardio' added by 2026-12-11-cardio.sql).
 
-const MUSCLE_GROUPS = ['chest', 'back', 'shoulders', 'arms', 'quads', 'hams/glutes', 'core', 'misc'];
+const MUSCLE_GROUPS = ['chest', 'back', 'shoulders', 'arms', 'quads', 'hams/glutes', 'core', 'cardio', 'misc'];
 
 // For a request body field that may be absent:
 //   undefined          -> { group: undefined }  (not sent: leave as is / NULL on create)

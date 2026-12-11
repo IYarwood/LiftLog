@@ -6,7 +6,7 @@
 // has the same list); null there means "no group yet" and shows as misc.
 // "all" is only a filter chip, never a group.
 
-export const MUSCLE_GROUPS = ['chest', 'back', 'shoulders', 'arms', 'quads', 'hams/glutes', 'core', 'misc'];
+export const MUSCLE_GROUPS = ['chest', 'back', 'shoulders', 'arms', 'quads', 'hams/glutes', 'core', 'cardio', 'misc'];
 export const CHIPS = ['all', ...MUSCLE_GROUPS];
 const key = (name) => String(name ?? '').trim().toLowerCase();
 

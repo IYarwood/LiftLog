@@ -659,6 +659,40 @@
     .step-input.time { width: 44px; font-size: 20px; }
   }
   .step-input.time::placeholder { color: var(--text-d); }
+
+  /* Cardio. An interval is two lines: # TIME SAVE ×, then distance / incline
+     boxes and the pace worked out from them (dashed: it is never typed). A
+     saved interval folds to one line; the card ends with its totals. */
+  .set-row.cv { margin-bottom: 2px; }
+  .cv-l2 { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding-left: 24px; margin: 2px 0 6px; }
+  .cv-solo .cv-l2 { margin-top: -2px; }
+  .cv-f { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .cv-k { font-size: 9px; color: var(--muted); letter-spacing: 1px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cv-pace {
+    min-height: 44px; display: flex; align-items: center; justify-content: center; border: 1px dashed var(--border); border-radius: 6px;
+    color: var(--text-m); font-size: 15px; font-variant-numeric: tabular-nums; white-space: nowrap;
+  }
+  .set-row.cv-done { margin-bottom: 0; }
+  .cv-done .cv-sum { font-size: 12px; color: var(--text); overflow-wrap: anywhere; padding: 8px 0; font-variant-numeric: tabular-nums; }
+  .cv-tot { border-top: 1px solid var(--border); margin-top: 4px; padding-top: 2px; }
+  .cv-tot:empty { display: none; }
+  .cvx { display: block; font-size: 10px; }
+  /* cardio pills: a cool slate next to the green lifting pills, with the headline number */
+  .pill.cv { background: #17222e; color: #a3b6c9; }
+  .pill.cv b { font-weight: 400; color: var(--text); }
+  .wk-strip { display: flex; flex-wrap: wrap; gap: 8px 22px; padding: 12px 16px; margin-bottom: 12px; }
+  .wk-strip .stat-tag { align-items: flex-start; }
+  .pr-tag { font-family: var(--mono); font-size: 9px; letter-spacing: 1px; color: var(--warn); border: 1px solid var(--warn); border-radius: 4px; padding: 1px 5px; vertical-align: middle; }
+  .pr-note { font-size: 10px; color: var(--text-d); margin-top: 10px; line-height: 1.5; }
+  .edit-set-row.cv3 { grid-template-columns: 20px minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr) 44px; }
+  .pe-iv { margin-top: 10px; }
+  .pe-iv-h { display: flex; justify-content: space-between; align-items: center; min-height: 24px; font-size: 9px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--text-d); margin-bottom: 2px; }
+  .pe-iv-h .link-btn { font-size: 10px; letter-spacing: 0; text-transform: none; }
+  .pe-ivs { margin-top: 12px; }
+  /* one interval on one row at 390px: time stepper + two short optional boxes */
+  .pe-iv .pe-steps { gap: 8px; margin-top: 2px; }
+  .pe-iv .w-input.col { width: 68px; }
+  .unit-row[hidden] { display: none; }
 </style>
 </head>
 <body>
@@ -857,10 +891,11 @@
 import { api, GET, POST, PUT, PATCH, DELETE, getToken, clearToken, LONG_TIMEOUT_MS } from './js/api.js?v=dev';
 import { createSaveQueue, saveNow } from './js/saveQueue.js?v=dev';
 import { SET_LIMITS_MSG, setFieldError, setErrorText, setFieldNumber, queueSetFields } from './js/setFields.js?v=dev';
+import { isCardio, UNITS, UNIT_KEYS, unitOf, unitsFrom, guessUnit, fmtDistance, fmtDistUnit, fmtPace, fmtIncline, paceSecs, cardioTotals, cardioStats, cardioPrs, toMiles } from './js/timed.js?v=dev';
 import { TRACKING, TRACKS, tracksOf, fieldsOf, isTimed, hasWeight, fmtSecs, parseDuration, timeInputText, normalizeTimeText, guessTracks, guessWord, tracksFrom, timedStats, fmtTimedSet, timerElapsed, timerView, loadTimer, saveTimer, clearTimer, stepDuration, targetDurationError, DEFAULT_DURATION } from './js/timed.js?v=dev';
 import { makeDraft, draftChanges, hasDraftChanges } from './js/editDraft.js?v=dev';
-import { buildShareModel, shareCaption, shareFileName, shareCacheKey, hasShareableSets, renderShareImage } from './js/shareCard.js?v=dev';
-import { PLAN_LIMITS, DEFAULT_TARGET, finishedCopy, setSaveValues, hasLoggedSet, plural, targetError, stepTarget, fmtTarget, localISODate, addDays, planDate, relativeDay, planLines, parsePlanLine, fmtSupersetTarget, supersetParts } from './js/plans.js?v=dev';
+import { buildShareModel, shareCaption, shareFileName, shareCacheKey, hasShareableSets, renderShareImage, priorCardioSets } from './js/shareCard.js?v=dev';
+import { PLAN_LIMITS, DEFAULT_TARGET, finishedCopy, setSaveValues, hasLoggedSet, plural, targetError, stepTarget, fmtTarget, localISODate, addDays, planDate, relativeDay, planLines, parsePlanLine, fmtSupersetTarget, supersetParts, fmtIntervals } from './js/plans.js?v=dev';
 import { MUSCLE_GROUPS, CHIPS, libraryFrom, groupFor, sheetView, chipCounts, manageSections, workoutGroups, loadChip, saveChip } from './js/muscleGroups.js?v=dev';
 import { supersetUnits, normalizeGroups, supersetTitle, linkWithNext, unlinkBefore, splitGroup, moveUnit, insertAfterUnit, supersetMap, supersetRounds, supersetRoundCount, roundDone, carryWeight, carryFills, setGroup } from './js/supersets.js?v=dev';
 
@@ -876,6 +911,9 @@ let exTracks = new Map();     // library: lower-cased name -> what it tracks ('r
 let manageNewTracks = null;   // exercises page: tracks picked for the "new exercise" box (null = from the name)
 let manageDraftTracks = null; // exercises page: tracks in the open edit block
 let sheetPickTracks = null;   // add sheet from "all": tracks picked for the new name (null = from the name)
+let exUnits = new Map();      // library: lower-cased name -> a cardio exercise's distance unit ('mi' | 'km' | 'm'); js/timed.js
+let manageNewUnit = null;     // exercises page: unit picked for a new cardio exercise (null = from the name)
+let manageDraftUnit = null;   // exercises page: unit in the open edit block
 // The optional start/stop timer of a timed set (one at a time). It stores
 // when it started (also in localStorage), so a locked phone, a reload or a
 // background tab still shows the real time: { sessionId, setId, startedAt }.
@@ -965,12 +1003,40 @@ function el(id) { return document.getElementById(id); }
 const trk = (ex) => tracksOf(ex && ex.tracks);
 // What a library exercise tracks, or undefined if it isn't in the library.
 const exTracksOf = (name) => exTracks.get(String(name ?? '').trim().toLowerCase());
+// A library cardio exercise's distance unit, or undefined.
+const exUnitOf = (name) => exUnits.get(String(name ?? '').trim().toLowerCase());
+// For the plan-line parser: the unit of a cardio library exercise.
+const unitForLine = (name) => (isCardio(exTracksOf(name)) ? exUnitOf(name) || 'mi' : undefined);
+// A workout exercise's unit (cardio; copied from the library when it was added).
+const exU = (ex) => unitOf(ex && ex.unit);
+// What to send with an add / swap of `name`: its library type and, for a
+// cardio one, its unit (the server falls back to the library too).
+function kindBody(name, tracks = exTracksOf(name)) {
+  if (!tracks) return {};
+  return { tracks, ...(isCardio(tracks) ? { unit: exUnitOf(name) || guessUnit(name) } : {}) };
+}
+// A cardio set's values as numbers (typed text or stored), for totals / pace.
+const cvNums = (s) => ({ duration: parseDuration(s.duration), distance: setFieldNumber(s.distance), incline: setFieldNumber(s.incline) });
+// Every interval of a cardio exercise in my finished workouts ({ duration,
+// distance }); a distance only when it was logged in the same unit.
+function cardioHistory(name, unit) {
+  return priorCardioSets(name, unit, { id: null, startedAt: '9999-12-31T00:00:00Z' }, sessions);
+}
 // A workout's exercises as pills: one superset-coloured pill per superset
 // ("Dips + Push-Up"), else one per exercise.
+// A cardio exercise's pill carries its headline number: distance if logged,
+// else time ("Treadmill 1.4 mi", "Elliptical 35:00"), in a cool slate.
 function exercisePills(s) {
-  return supersetUnits(s.exercises || []).map(u => u.group
-    ? `<span class="pill ss2">${esc(supersetTitle(u.exercises))}</span>`
-    : `<span class="pill">${esc(u.exercises[0].name)}</span>`).join('');
+  return supersetUnits(s.exercises || []).map(u => {
+    if (u.group) return `<span class="pill ss2">${esc(supersetTitle(u.exercises))}</span>`;
+    const ex = u.exercises[0];
+    if (isCardio(ex.tracks)) {
+      const t = cardioTotals((ex.sets || []).map(cvNums), exU(ex));
+      const head = !t ? '' : t.distance ? fmtDistUnit(t.distance, exU(ex)) : fmtSecs(t.time);
+      return `<span class="pill cv">${esc(ex.name)}${head ? ` <b>${esc(head)}</b>` : ''}</span>`;
+    }
+    return `<span class="pill">${esc(ex.name)}</span>`;
+  }).join('');
 }
 // Exercise names match ignoring case everywhere ("Squat" == "squat"): the
 // library, the add sheet, one-exercise-per-workout, and all-time stats. The
@@ -1226,7 +1292,8 @@ async function finishSession() {
       finishedAt: new Date().toISOString(),
       exercises: finishedCopy(sess).exercises.map(ex => ({
         ...ex,
-        sets: ex.sets.map(st => ({ ...st, reps: setFieldNumber(st.reps), weight: setFieldNumber(st.weight), duration: parseDuration(st.duration) })),
+        sets: ex.sets.map(st => ({ ...st, reps: setFieldNumber(st.reps), weight: setFieldNumber(st.weight), duration: parseDuration(st.duration),
+          ...(isCardio(ex.tracks) ? { distance: setFieldNumber(st.distance), incline: setFieldNumber(st.incline) } : {}) })),
       })),
     };
     sessions = [done, ...sessions];
@@ -1300,11 +1367,12 @@ async function addExerciseToSession(name) {
   const id = uid();
   const position = active.exercises.length;
   // What it logs: the library's type (the server falls back to it too).
-  let tracks = exTracksOf(name);
+  let tracks = exTracksOf(name), unit = null;
   try {
-    const res = await POST(`/sessions/${active.id}/exercises?live=1`, { id, name, position, ...(tracks ? { tracks } : {}) });
+    const res = await POST(`/sessions/${active.id}/exercises?live=1`, { id, name, position, ...kindBody(name, tracks) });
     if (res && res.name) name = res.name;   // stored spelling (Title Cased)
     if (res && res.tracks) tracks = res.tracks;
+    if (res && res.unit) unit = res.unit;
   } catch (err) {
     if (isFinishedErr(err)) { closeOverlay(); await workoutFinishedElsewhere(); return; }
     if (err.status === 404) { closeOverlay(); await reloadActive(); return; }
@@ -1321,7 +1389,7 @@ async function addExerciseToSession(name) {
     return;
   }
   if (!active || active.exercises.some(e => e.id === id)) { closeOverlay(); renderWorkout(); return; }
-  active.exercises.push({ id, name, tracks: tracksOf(tracks), sets: [] });
+  active.exercises.push({ id, name, tracks: tracksOf(tracks), ...(isCardio(tracks) ? { unit: unitOf(unit || exUnitOf(name)) } : {}), sets: [] });
   closeOverlay();
   renderWorkout();
 }
@@ -1414,7 +1482,7 @@ function adoptActive(fresh) {
       if (f) for (const [k, v] of Object.entries(f)) if (k !== 'savedAt') st[k] = v ?? '';
       const old = local.get(st.id);
       if (old && !st.savedAt) {
-        for (const k of ['reps', 'weight', 'duration']) if (setFieldError(k, old[k])) st[k] = old[k];
+        for (const k of ['reps', 'weight', 'duration', 'distance', 'incline']) if (setFieldError(k, old[k])) st[k] = old[k];
       }
     }
   }
@@ -1516,8 +1584,7 @@ async function swapExercise(name) {
     if (ask && !confirm(ask)) return;   // sheet stays open: pick another or close it
     let r;
     try {
-      const tracks = exTracksOf(name);
-      r = await POST(`/sessions/${active.id}/exercises/${encodeURIComponent(from.id)}/swap`, { name, ...(tracks ? { tracks } : {}) });
+      r = await POST(`/sessions/${active.id}/exercises/${encodeURIComponent(from.id)}/swap`, { name, ...kindBody(name) });
     } catch (err) {
       if (err.status === 409 && err.body && err.body.code === 'already_finished') {
         await workoutFinishedElsewhere();
@@ -1710,7 +1777,7 @@ async function supersetWith(name) {
     const tracks = exTracksOf(name);
     let res;
     try {
-      res = await POST(`/sessions/${sid}/exercises?live=1`, { id, name, supersetWith: anchor.id, supersetId: want, ...(tracks ? { tracks } : {}) });
+      res = await POST(`/sessions/${sid}/exercises?live=1`, { id, name, supersetWith: anchor.id, supersetId: want, ...kindBody(name, tracks) });
     } catch (err) {
       if (isFinishedErr(err)) { closeOverlay(); await workoutFinishedElsewhere(); return; }
       if (err.status === 404) { closeOverlay(); await reloadActive(); return; }
@@ -1731,7 +1798,9 @@ async function supersetWith(name) {
     const unit = supersetOf(anchor);
     for (const e of unit ? unit.exercises : [anchor]) setGroup(e, gid);
     const rows = Math.max(1, supersetRoundCount(unit ? unit.exercises : [anchor]));
-    insertAfterUnit(active.exercises, anchor.id, { id, name: (res && res.name) || name, tracks: tracksOf((res && res.tracks) || tracks), supersetId: gid, sets: [] });
+    const tk = tracksOf((res && res.tracks) || tracks);
+    insertAfterUnit(active.exercises, anchor.id, { id, name: (res && res.name) || name, tracks: tk,
+      ...(isCardio(tk) ? { unit: unitOf((res && res.unit) || exUnitOf(name)) } : {}), supersetId: gid, sets: [] });
     // Same number of rounds as the exercise(s) it was linked to.
     for (let k = 0; k < rows; k++) if (!(await postSet(id))) break;
     renderWorkout();
@@ -1762,8 +1831,9 @@ async function addParsedToWorkout(r) {
       // A timed line ("Plank 3x0:30 @ 10") says what it logs; else the library's type.
       const tracks = x.tracks || exTracksOf(x.name) || 'reps_weight';
       const timed = x.duration != null;
+      const cv = isCardio(tracks) ? { unit: x.unit || exUnitOf(x.name) || guessUnit(x.name) } : {};
       try {
-        res = await POST(`/sessions/${sid}/exercises?live=1`, { id, name: x.name, tracks, ...(prev ? { supersetWith: prev, supersetId: gid } : {}) });
+        res = await POST(`/sessions/${sid}/exercises?live=1`, { id, name: x.name, tracks, ...cv, ...(prev ? { supersetWith: prev, supersetId: gid } : {}) });
       } catch (err) {
         if (isFinishedErr(err)) { await workoutFinishedElsewhere(); return; }
         if (err.status === 400) alert(nameErrorMsg(err));
@@ -1776,12 +1846,17 @@ async function addParsedToWorkout(r) {
       const g = res && res.supersetId;
       if (prev && g) for (const e of active.exercises) if (e.supersetId === gid || e.id === prev) setGroup(e, g);
       const item = { id, name: (res && res.name) || x.name, tracks: tracksOf((res && res.tracks) || tracks), sets: [], ...(prev && g ? { supersetId: g } : {}) };
+      if (isCardio(item.tracks)) item.unit = unitOf((res && res.unit) || cv.unit);
       if (prev) insertAfterUnit(active.exercises, prev, item); else active.exercises.push(item);
       for (let k = 0; k < x.sets; k++) {
         const setId = uid();
         const tw = hasWeight(tracks) ? x.weight ?? null : null;
+        // Cardio: one planned row per interval, with its time, distance and incline.
+        const iv = isCardio(item.tracks) && x.intervals ? x.intervals[k] || x.intervals[x.intervals.length - 1] : null;
         try {
-          await POST(`/sessions/${sid}/exercises/${id}/sets?live=1`, timed
+          await POST(`/sessions/${sid}/exercises/${id}/sets?live=1`, iv
+            ? { id: setId, targetDuration: iv.duration, targetDistance: iv.distance, targetIncline: iv.incline }
+            : timed
             ? { id: setId, targetDuration: x.duration, targetWeight: tw }
             : { id: setId, targetReps: x.reps, targetWeight: x.weight ?? null });
         } catch (err) {
@@ -1789,7 +1864,10 @@ async function addParsedToWorkout(r) {
           await reloadActive();
           return;
         }
-        item.sets.push(timed
+        item.sets.push(iv
+          ? { id: setId, reps: '', weight: '', duration: '', distance: '', incline: '', savedAt: null, targetReps: null,
+              targetDuration: iv.duration, targetDistance: iv.distance, targetIncline: iv.incline, targetWeight: null }
+          : timed
           ? { id: setId, reps: '', weight: '', duration: '', savedAt: null, targetReps: null, targetDuration: x.duration, targetWeight: tw }
           : { id: setId, reps: '', weight: '', duration: '', savedAt: null, targetReps: x.reps, targetWeight: x.weight ?? null });
       }
@@ -1879,7 +1957,8 @@ function markSetSaved(target, fields) {
     const st = ex.sets.find(x => x.id === target.setId);
     if (!st) continue;
     if (st.savedAt) return;
-    Object.assign(st, { reps: fields.reps ?? st.reps, weight: fields.weight ?? st.weight, duration: fields.duration ?? st.duration, savedAt: fields.savedAt });
+    Object.assign(st, { reps: fields.reps ?? st.reps, weight: fields.weight ?? st.weight, duration: fields.duration ?? st.duration,
+      distance: fields.distance ?? st.distance, incline: fields.incline ?? st.incline, savedAt: fields.savedAt });
     markRowSaved(target.setId, st);
     return;
   }
@@ -1933,7 +2012,7 @@ function showSetErrors(setId, s) {
 function showEmptySetHint(setId, timed = false) {
   const msg = el('seterr-' + setId);
   if (!msg) return;
-  msg.textContent = timed ? 'enter a time first' : 'enter reps or weight first';
+  msg.textContent = timed ? 'enter a time first (distance and incline are optional)' : 'enter reps or weight first';
   msg.classList.remove('ok');
   msg.classList.add('hint');
 }
@@ -1959,6 +2038,7 @@ function updateSetField(exId, setId, field, val) {
   s[field] = val;
   showSetErrors(setId, s);
   queueSetFields(setSaves, setId, { sessionId: active.id, exId, setId }, { [field]: val });
+  if (isCardio(ex.tracks)) updateCardioLive(ex, s);
 }
 
 function setRowLocked(setId, locked) {
@@ -2276,6 +2356,12 @@ function timerWeight(f) {
   return carry ?? (f.s.targetWeight > 0 ? f.s.targetWeight : null);
 }
 function timerSubHtml(f, v) {
+  if (isCardio(f.ex.tracks)) {
+    const s = f.s, u = exU(f.ex);
+    const rest = [fmtDistUnit(setFieldNumber(s.distance) ?? s.targetDistance, u), fmtIncline(setFieldNumber(s.incline) ?? s.targetIncline)].filter(Boolean).join(' · ');
+    if (v.over) return `<b>+${esc(v.past)} past target</b>${rest ? ' · ' + esc(rest) : ''}`;
+    return `${s.targetDuration > 0 ? `target ${esc(fmtSecs(s.targetDuration))}` : `timing interval ${f.ex.sets.indexOf(s) + 1}`}${rest ? ' · ' + esc(rest) : ''}`;
+  }
   const w = timerWeight(f);
   const lb = w ? ` · ${esc(w)} lb` : '';
   if (v.over) return `<b>+${esc(v.past)} past target</b>${lb}`;
@@ -2310,7 +2396,7 @@ function timerRunHtml(f, si) {
 // An unsaved row with no time yet: where "start timer" goes.
 const needsTime = (s) => !s.savedAt && !(parseDuration(s.duration) > 0);
 function timerBtnHtml(ex, s, si) {
-  return `<button class="btn-ghost timer" onclick="startTimer(${jsArg(ex.id)},${jsArg(s.id)})"><span class="tri"></span>start timer · set ${si + 1}</button>`;
+  return `<button class="btn-ghost timer" onclick="startTimer(${jsArg(ex.id)},${jsArg(s.id)})"><span class="tri"></span>start timer · ${isCardio(ex.tracks) ? 'interval' : 'set'} ${si + 1}</button>`;
 }
 
 // ─── Render: Home ─────────────────────────────────────────────────────────────
@@ -2433,9 +2519,16 @@ function supersetOf(ex) {
 // What the row holds follows the exercise (js/timed.js): # REPS LB SAVE, or
 // # TIME LB SAVE (time + lb), or # TIME SAVE (time only: TIME gets the room).
 // The row a timer is running on shows the running count instead.
+// Cardio (an "interval"): line 1 is # TIME SAVE ×, line 2 the distance and
+// incline boxes plus the pace worked out from them (never typed); a saved
+// interval folds to one line. A running timer keeps line 2 under it.
 function setRowHtml(ex, s, si, { flashSetId, next = false, carry = null } = {}) {
-  const tracks = trk(ex), timed = isTimed(tracks);
-  if (timer && timer.setId === s.id && runningTimer()) return timerRunHtml({ ex, s }, si);
+  const tracks = trk(ex), timed = isTimed(tracks), cardio = isCardio(tracks);
+  if (cardio && s.savedAt) return cardioDoneHtml(ex, s, si, s.id === flashSetId);
+  if (timer && timer.setId === s.id && runningTimer()) {
+    return timerRunHtml({ ex, s }, si) + (cardio ? `<div class="cv-solo" id="setrow-${esc(s.id)}">${cardioLine2Html(ex, s, si)}</div>
+      <div class="set-err" id="seterr-${esc(s.id)}">${esc(setErrorText(s))}</div>` : '');
+  }
   const saved = !!s.savedAt;
   // A saved set without weight (bodyweight, 0) reads "—", like the history.
   const wVal = saved && !(setFieldNumber(s.weight) > 0) ? '' : s.weight;
@@ -2466,14 +2559,15 @@ function setRowHtml(ex, s, si, { flashSetId, next = false, carry = null } = {}) 
   const err = saved ? '' : setErrorText(s);
   const note = !err && filled ? 'filled from the timer · check it, then save' : err;
   return `
-    <div class="set-row ${tracks === 'time' ? 't1' : ''} ${flash} ${next ? 'next' : ''}" id="setrow-${esc(s.id)}">
+    <div class="set-row ${!hasWeight(tracks) ? 't1' : ''} ${cardio ? 'cv' : ''} ${flash} ${next ? 'next' : ''}" id="setrow-${esc(s.id)}">
       <div class="set-num ${saved ? 'saved' : ''}">${next ? '›' : si + 1}</div>
       ${main}${weight}
       ${saved
         ? `<div class="set-saved-check">✓</div>`
         : `<button class="set-save-btn" onclick="saveSet(${jsArg(ex.id)},${jsArg(s.id)})">save</button>`
       }
-      <button class="set-del-btn" onclick="removeSet(${jsArg(ex.id)},${jsArg(s.id)})" aria-label="delete set">×</button>
+      <button class="set-del-btn" onclick="removeSet(${jsArg(ex.id)},${jsArg(s.id)})" aria-label="delete ${cardio ? 'interval' : 'set'}">×</button>
+      ${cardio ? cardioLine2Html(ex, s, si) : ''}
     </div>
     <div class="set-err ${!err && filled ? 'hint ok' : ''}" id="seterr-${esc(s.id)}">${esc(note)}</div>`;
 }
@@ -2481,7 +2575,7 @@ function setRowHtml(ex, s, si, { flashSetId, next = false, carry = null } = {}) 
 function setHeadersHtml(tracks) {
   const t = tracksOf(tracks);
   return `
-  <div class="set-headers ${t === 'time' ? 't1' : ''}">
+  <div class="set-headers ${!hasWeight(t) ? 't1' : ''}">
     <div class="set-header-cell">#</div>
     <div class="set-header-cell">${isTimed(t) ? 'TIME' : 'REPS'}</div>
     ${hasWeight(t) ? '<div class="set-header-cell">LB</div>' : ''}
@@ -2513,7 +2607,108 @@ function timedStatsHtml(ex) {
     </div>`;
 }
 
+// ── Cardio on the live card ──
+// The pace a row shows: its time (typed, else planned) over its distance
+// (typed, else planned): "≈17:39", or "—".
+function cardioPaceText(ex, s) {
+  const d = parseDuration(s.duration) > 0 ? parseDuration(s.duration) : s.targetDuration;
+  const x = setFieldNumber(s.distance) > 0 ? setFieldNumber(s.distance) : s.targetDistance;
+  const p = paceSecs(d, x, exU(ex));
+  return p ? '≈' + fmtPace(p, exU(ex), true) : '—';
+}
+function cardioLine2Html(ex, s, si) {
+  const u = exU(ex), U = UNITS[u];
+  const tD = s.targetDistance, tI = s.targetIncline;
+  const box = (field, label, val, tgt, ph, aria) => `
+    <label class="cv-f"><span class="cv-k">${label}</span>
+      <input class="set-input ${tgt != null ? 'target' : ''} ${setFieldError(field, val) ? 'invalid' : ''}" data-field="${field}" type="text" inputmode="decimal" autocomplete="off"
+        placeholder="${esc(tgt != null ? ph : '—')}" value="${esc(val ?? '')}" aria-label="${esc(ex.name)} interval ${si + 1} ${aria} (optional)"
+        oninput="updateSetField(${jsArg(ex.id)},${jsArg(s.id)},'${field}',this.value)"></label>`;
+  return `
+    <div class="cv-l2">
+      ${box('distance', u === 'm' ? 'METERS' : U.label.toUpperCase(), s.distance, tD, fmtDistance(tD, u), `distance in ${U.long}`)}
+      ${box('incline', 'INCLINE %', s.incline, tI, fmtIncline(tI).replace('%', ''), 'incline in percent')}
+      <div class="cv-f"><span class="cv-k">${esc(U.pace.toUpperCase())}</span><div class="cv-pace" id="pace-${esc(s.id)}" aria-label="pace, worked out from time and distance">${esc(cardioPaceText(ex, s))}</div></div>
+    </div>`;
+}
+// A saved interval, folded to one line: "5:00 · 0.25 mi · 0% · 20:00/mi".
+function cardioDoneHtml(ex, s, si, flash) {
+  const u = exU(ex), n = cvNums(s);
+  const p = paceSecs(n.duration, n.distance, u);
+  const parts = [fmtSecs(n.duration || 0), fmtDistUnit(n.distance, u), fmtIncline(n.incline), p ? fmtPace(p, u) : ''].filter(Boolean);
+  return `
+    <div class="set-row t1 cv-done ${flash ? 'set-flash' : ''}" id="setrow-${esc(s.id)}">
+      <div class="set-num saved">${si + 1}</div>
+      <div class="cv-sum">${esc(parts.join(' · '))}</div>
+      <div class="set-saved-check">✓</div>
+      <button class="set-del-btn" onclick="removeSet(${jsArg(ex.id)},${jsArg(s.id)})" aria-label="delete interval">×</button>
+    </div>
+    <div class="set-err" id="seterr-${esc(s.id)}"></div>`;
+}
+// TOTAL / DISTANCE / AVG PACE of what is logged or typed so far.
+function cardioTotalsHtml(ex) {
+  const u = exU(ex);
+  const t = cardioTotals(ex.sets.map(cvNums), u);
+  if (!t) return '';
+  return `
+    <div class="stat-row">
+      <div class="stat-tag"><span class="stat-label">total</span><span class="stat-val">${esc(fmtSecs(t.time))}</span></div>
+      ${t.distance ? `<div class="stat-tag"><span class="stat-label">distance</span><span class="stat-val">${esc(fmtDistUnit(t.distance, u))}</span></div>` : ''}
+      ${t.pace ? `<div class="stat-tag"><span class="stat-label">avg pace</span><span class="stat-val">${esc(fmtPace(t.pace, u))}</span></div>` : ''}
+    </div>`;
+}
+// Typing a time or distance: redraw that row's pace and the card's totals in
+// place (no re-render: the input keeps focus and the keyboard stays up).
+function updateCardioLive(ex, s) {
+  const p = el('pace-' + s.id);
+  if (p) p.textContent = cardioPaceText(ex, s);
+  const tot = el('cvtot-' + ex.id);
+  if (tot) tot.innerHTML = cardioTotalsHtml(ex);
+}
+// All-time (my history): LONGEST, FARTHEST, BEST PACE (an interval of at
+// least a mile / 500 m).
+function cardioStatsHtml(ex) {
+  const u = exU(ex);
+  const st = cardioStats(cardioHistory(ex.name, u), u);
+  if (!st) return '';
+  return `
+    <div class="stat-row">
+      <div class="stat-tag"><span class="stat-label">longest</span><span class="stat-val text-accent">${esc(fmtSecs(st.longest))}</span></div>
+      ${st.farthest ? `<div class="stat-tag"><span class="stat-label">farthest</span><span class="stat-val">${esc(fmtDistUnit(st.farthest, u))}</span></div>` : ''}
+      ${st.bestPace ? `<div class="stat-tag"><span class="stat-label">best pace</span><span class="stat-val">${esc(fmtPace(st.bestPace, u))}</span></div>` : ''}
+    </div>`;
+}
+// Planned intervals ("target 5:00 · 0.25 mi → 20:00 · 8%").
+function cardioTargetHtml(ex) {
+  const planned = ex.sets.filter(s => s.targetDuration != null);
+  if (!planned.length) return '';
+  const ivs = planned.map(s => ({ duration: s.targetDuration, distance: s.targetDistance, incline: s.targetIncline }));
+  return `<div class="ex-target">target ${esc(fmtIntervals(ivs, exU(ex)))}</div>`;
+}
+function cardioCardHtml(ex, flashSetId) {
+  const timerAt = !timer ? ex.sets.findIndex(needsTime) : -1;
+  return `
+    <div class="ex-card" id="excard-${esc(ex.id)}">
+      <div class="ex-header">
+        <div class="flex-fill"><div class="disp-md">${esc(ex.name)}</div></div>
+        <div class="ex-actions">
+          <button class="mini-btn ex-swap" onclick="startSwap(${jsArg(ex.id)})" aria-label="swap ${esc(ex.name)} for another exercise">⇄<span class="l">&nbsp;swap</span></button>
+          <button class="ex-del" onclick="removeExercise(${jsArg(ex.id)})" aria-label="remove ${esc(ex.name)}">×</button>
+        </div>
+      </div>
+      <div class="ex-meta">${cardioTargetHtml(ex)}${cardioStatsHtml(ex)}</div>
+      ${ex.sets.some(s => !s.savedAt) ? setHeadersHtml('cardio') : ''}
+      ${ex.sets.map((s, si) => setRowHtml(ex, s, si, { flashSetId }) + (si === timerAt ? timerBtnHtml(ex, s, si) : '')).join('')}
+      <div class="cv-tot" id="cvtot-${esc(ex.id)}">${cardioTotalsHtml(ex)}</div>
+      <div class="ex-foot">
+        <button class="btn-ghost" onclick="addSet(${jsArg(ex.id)})">+ add interval</button>
+        <button class="btn-ghost ss-add" onclick="startSuperset(${jsArg(ex.id)})" aria-label="superset ${esc(ex.name)} with another exercise">+ superset</button>
+      </div>
+    </div>`;
+}
+
 function exerciseCardHtml(ex, flashSetId) {
+  if (isCardio(trk(ex))) return cardioCardHtml(ex, flashSetId);
   const timed = isTimed(trk(ex));
   const stats = timed ? null : exerciseStats(ex.name);
   const statsHtml = timed ? timedStatsHtml(ex) : !stats ? '' : `
@@ -2565,7 +2760,8 @@ function supersetCardHtml(u, flashSetId) {
   // Planned: "target 4 rounds · 8 @ 135 + 8" (same parts as the plan line)
   const planned = exs.map(e => e.sets.find(s => s.targetReps != null || s.targetDuration != null));
   const targetHtml = planned.some(Boolean)
-    ? `<div class="ex-target">target ${plural(rounds.length, 'round')} · ${esc(supersetParts(planned.map(p => p && { reps: p.targetReps, duration: p.targetDuration, weight: p.targetWeight })))}</div>` : '';
+    ? `<div class="ex-target">target ${plural(rounds.length, 'round')} · ${esc(supersetParts(planned.map((p, k) => p && { reps: p.targetReps, duration: p.targetDuration, weight: p.targetWeight,
+        ...(isCardio(exs[k].tracks) ? { distance: p.targetDistance, incline: p.targetIncline, unit: exU(exs[k]) } : {}) })))}</div>` : '';
   // Exercises logging different things (plank TIME, crunch REPS) each get
   // their own column headers; otherwise one header row for the card.
   const mixed = exs.some(e => trk(e) !== trk(exs[0]));
@@ -2586,7 +2782,9 @@ function supersetCardHtml(u, flashSetId) {
         if (!c) return `<span class="c">—</span>`;
         const w = setFieldNumber(c.set.weight);
         const main = isTimed(trk(c.ex)) ? fmtSecs(parseDuration(c.set.duration) || 0) : (c.set.reps ?? 0);
-        return `<span class="c"><b>${esc(main)}</b>${w > 0 ? `<span class="nowrap"> × ${esc(w)}</span>` : ''} ${esc(short(exs[k]))}</span>`;
+        // cardio: "20:00 · 1.5 mi rower"
+        const dist = isCardio(trk(c.ex)) ? fmtDistUnit(c.set.distance, exU(c.ex)) : '';
+        return `<span class="c"><b>${esc(main)}</b>${dist ? `<span class="nowrap"> · ${esc(dist)}</span>` : w > 0 ? `<span class="nowrap"> × ${esc(w)}</span>` : ''} ${esc(short(exs[k]))}</span>`;
       }).join('');
       return `<button class="round-done" style="${cols}" onclick="toggleRound(${jsArg(key)})" aria-label="round ${r.index + 1}, done — show its sets"><span class="n">${r.index + 1}</span>${cells}<span class="ck">✓</span></button>`;
     }
@@ -2647,13 +2845,38 @@ function musclesLine(s) {
   const g = workoutGroups(s.exercises, exGroups);
   return g.length ? `<div class="musc">${esc(g.join(' · '))}</div>` : '';
 }
+// "This week" (Monday on, local time): workouts, and the cardio time and
+// distance (every unit added up in miles) when there was any cardio.
+// History only — the leaderboard never shows cardio totals.
+function weekStripHtml() {
+  const now = new Date();
+  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7));
+  const week = sessions.filter(s => s.finishedAt && new Date(s.startedAt) >= monday);
+  if (!week.length) return '';
+  let time = 0, miles = 0;
+  for (const s of week) {
+    for (const ex of s.exercises || []) {
+      if (!isCardio(ex.tracks)) continue;
+      const t = cardioTotals((ex.sets || []).map(cvNums), exU(ex));
+      if (!t) continue;
+      time += t.time;
+      if (t.distance) miles += toMiles(t.distance, exU(ex));
+    }
+  }
+  return `
+    <div class="card wk-strip">
+      <div class="stat-tag"><span class="stat-label">this week</span><span class="stat-val">${esc(plural(week.length, 'workout'))}</span></div>
+      ${time > 0 ? `<div class="stat-tag"><span class="stat-label">cardio</span><span class="stat-val">${esc(fmtSecs(time))}</span></div>` : ''}
+      ${miles > 0 ? `<div class="stat-tag"><span class="stat-label">distance</span><span class="stat-val">${esc(fmtDistance(miles, 'mi'))} mi</span></div>` : ''}
+    </div>`;
+}
 function renderHistory() {
   const list = el('history-list');
   if (sessions.length === 0) {
     list.innerHTML = `<div style="text-align:center; padding:40px 0; color:var(--text-d); font-size:12px;">no completed sessions yet</div>`;
     return;
   }
-  list.innerHTML = sessions.map(s => `
+  list.innerHTML = weekStripHtml() + sessions.map(s => `
     <div class="card clickable" onclick="openDetail(${jsArg(s.id)})">
       <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
         <div class="flex-fill">
@@ -2720,6 +2943,12 @@ function detailSupersetHtml(exs) {
   const cell = (c) => {
     if (!c) return '<div class="detail-cell dim">—</div>';
     const r = setFieldNumber(c.set.reps), w = setFieldNumber(c.set.weight);
+    if (isCardio(trk(c.ex))) {   // "20:00" over "1.5 mi · 8%"
+      const n = cvNums(c.set);
+      if (!(n.duration > 0)) return '<div class="detail-cell dim">—</div>';
+      const sub = [fmtDistUnit(n.distance, exU(c.ex)), fmtIncline(n.incline)].filter(Boolean).join(' · ');
+      return `<div class="detail-cell wc">${esc(fmtSecs(n.duration))}${sub ? ` <span class="x cvx">${esc(sub)}</span>` : ''}</div>`;
+    }
     if (isTimed(trk(c.ex))) {   // "0:35 × 10" / "0:35"
       const d = parseDuration(c.set.duration);
       if (!(d > 0)) return '<div class="detail-cell dim">—</div>';
@@ -2735,6 +2964,12 @@ function detailSupersetHtml(exs) {
   const stats = exs.map(ex => {
     const ws = ex.sets.map(st => Number(st.weight) || 0);
     const label = ex.name.toLowerCase();
+    if (isCardio(trk(ex))) {
+      const t = cardioTotals(ex.sets.map(cvNums), exU(ex));
+      if (!t) return '';
+      return `<div class="stat-tag"><span class="stat-label">${esc(label)} ${t.distance ? 'distance' : 'time'}</span><span class="stat-val">${esc(t.distance ? fmtDistUnit(t.distance, exU(ex)) : fmtSecs(t.time))}</span></div>` +
+        (t.pace ? `<div class="stat-tag"><span class="stat-label">${esc(label)} pace</span><span class="stat-val">${esc(fmtPace(t.pace, exU(ex)))}</span></div>` : '');
+    }
     if (isTimed(trk(ex))) {
       const ds = ex.sets.map(st => parseDuration(st.duration) || 0);
       return `<div class="stat-tag"><span class="stat-label">${esc(label)} longest</span><span class="stat-val" style="color:var(--warn)">${esc(fmtSecs(Math.max(0, ...ds)))}</span></div>`;
@@ -2761,6 +2996,7 @@ function detailSupersetHtml(exs) {
 }
 
 function detailExerciseHtml(ex) {
+  if (isCardio(trk(ex))) return detailCardioHtml(ex);
   if (isTimed(trk(ex))) return detailTimedHtml(ex);
   {
     // All-time stats come from MY history, so only show them on my own sessions
@@ -2799,6 +3035,57 @@ function detailExerciseHtml(ex) {
         ${sessionStatsHtml}
       </div>`;
   }
+}
+// A cardio exercise: INT / TIME / distance / INCL / pace — a column only when
+// some interval has it; no AT column (a 25-minute block already shows its
+// time). Distance is in the accent colour, as weight is. All-time (my own
+// only): LONGEST / FARTHEST / BEST PACE, and a PR tag (amber cells) when an
+// interval beat an earlier record. Then TOTAL / DISTANCE / AVG PACE.
+function detailCardioHtml(ex) {
+  const u = exU(ex), U = UNITS[u];
+  const sets = (ex.sets || []).map(cvNums);
+  const all = detailOwner ? null : cardioStats(cardioHistory(ex.name, u), u);
+  const prs = detailOwner ? { longest: -1, farthest: -1, pace: -1 }
+    : cardioPrs(sets, priorCardioSets(ex.name, u, detailSession, sessions), u);
+  const anyPr = prs.longest >= 0 || prs.farthest >= 0 || prs.pace >= 0;
+  const hasX = sets.some(s => s.distance > 0), hasI = sets.some(s => s.incline !== null);
+  const cols = 2 + (hasX ? 2 : 0) + (hasI ? 1 : 0);
+  const allTimeHtml = all ? `
+    <div class="stat-row" style="margin-bottom:12px;">
+      <div class="stat-tag"><span class="stat-label">longest</span><span class="stat-val text-accent">${esc(fmtSecs(all.longest))}</span></div>
+      ${all.farthest ? `<div class="stat-tag"><span class="stat-label">farthest</span><span class="stat-val">${esc(fmtDistUnit(all.farthest, u))}</span></div>` : ''}
+      ${all.bestPace ? `<div class="stat-tag"><span class="stat-label">best pace</span><span class="stat-val">${esc(fmtPace(all.bestPace, u))}</span></div>` : ''}
+    </div>` : '';
+  const pr = (on) => (on ? ' style="color:var(--warn)"' : '');
+  const rows = sets.map((s, i) => {
+    const p = paceSecs(s.duration, s.distance, u);
+    return `<div class="detail-cell">${i + 1}</div>
+      <div class="detail-cell"${pr(prs.longest === i)}>${s.duration > 0 ? esc(fmtSecs(s.duration)) : '—'}</div>
+      ${hasX ? `<div class="detail-cell accent"${pr(prs.farthest === i)}>${s.distance > 0 ? esc(fmtDistance(s.distance, u)) : '—'}</div>` : ''}
+      ${hasI ? `<div class="detail-cell">${s.incline !== null ? esc(fmtIncline(s.incline)) : '—'}</div>` : ''}
+      ${hasX ? `<div class="detail-cell"${pr(prs.pace === i)}>${p ? esc(fmtPace(p, u, true)) : '—'}</div>` : ''}`;
+  }).join('');
+  const t = cardioTotals(sets, u);
+  const note = !anyPr ? '' : prs.pace >= 0 ? `interval ${prs.pace + 1} set a new best pace for ${u === 'm' ? '500 m' : '1 mi'} or more`
+    : prs.farthest >= 0 ? `interval ${prs.farthest + 1} went farther than ever` : `interval ${prs.longest + 1} was your longest yet`;
+  return `
+    <div class="card" style="margin-bottom:14px;">
+      <div class="disp-md" style="margin-bottom:10px;">${esc(ex.name)}${anyPr ? ' <span class="pr-tag">PR</span>' : ''}</div>
+      ${allTimeHtml}
+      <div class="detail-grid" style="grid-template-columns: 30px repeat(${cols - 1}, minmax(0, 1fr));">
+        <div class="detail-head">INT</div><div class="detail-head">TIME</div>
+        ${hasX ? `<div class="detail-head">${u === 'm' ? 'M' : esc(U.label.toUpperCase())}</div>` : ''}
+        ${hasI ? '<div class="detail-head">INCL</div>' : ''}
+        ${hasX ? `<div class="detail-head">${esc(U.pace.toUpperCase())}</div>` : ''}
+        ${rows}
+      </div>
+      ${t ? `<div class="stat-row" style="margin-top:12px; padding-top:10px; border-top:1px solid var(--border);">
+        <div class="stat-tag"><span class="stat-label">total</span><span class="stat-val">${esc(fmtSecs(t.time))}</span></div>
+        ${t.distance ? `<div class="stat-tag"><span class="stat-label">distance</span><span class="stat-val">${esc(fmtDistUnit(t.distance, u))}</span></div>` : ''}
+        ${t.pace ? `<div class="stat-tag"><span class="stat-label">avg pace</span><span class="stat-val">${esc(fmtPace(t.pace, u))}</span></div>` : ''}
+      </div>` : ''}
+      ${note ? `<div class="pr-note">${esc(note)}</div>` : ''}
+    </div>`;
 }
 // A timed exercise: SET / TIME / LB / AT ("—" for no weight, as bodyweight
 // reads today). All-time (my own only): longest ever + longest at this
@@ -3077,7 +3364,11 @@ async function doneEditing() {
 function renderDetailEdit() {
   const sess = editDraft;
   el('detail-exercises').innerHTML = (sess.exercises || []).map(ex => {
-    const t = trk(ex), timed = isTimed(t);
+    const t = trk(ex), timed = isTimed(t), cardio = isCardio(t);
+    // Cardio: # TIME distance INCL × (distance and incline may be left blank).
+    const rowCls = cardio ? 'cv3' : t === 'time' ? 't1' : '';
+    const cvBox = (st, f, aria) => `<input class="set-input ${setFieldError(f, st[f]) ? 'invalid' : ''}" data-field="${f}" type="text" inputmode="decimal" autocomplete="off" placeholder="—"
+            value="${esc(st[f] ?? '')}" aria-label="${aria} (optional)" oninput="editSetField(${jsArg(ex.id)},${jsArg(st.id)},'${f}',this.value)">`;
     return `
     <div class="ex-card ${ex.supersetId ? 'ss2' : ''}" id="edcard-${esc(ex.id)}">
       <div class="ex-header">
@@ -3085,11 +3376,12 @@ function renderDetailEdit() {
         <button class="ex-del" aria-label="remove exercise" onclick="editRemoveExercise(${jsArg(ex.id)})">×</button>
       </div>
       ${ex.sets.length ? `
-      <div class="edit-set-row ${t === 'time' ? 't1' : ''}">
-        <div class="set-header-cell">#</div><div class="set-header-cell">${timed ? 'TIME' : 'REPS'}</div>${hasWeight(t) ? '<div class="set-header-cell">LB</div>' : ''}<div></div>
+      <div class="edit-set-row ${rowCls}">
+        <div class="set-header-cell">#</div><div class="set-header-cell">${timed ? 'TIME' : 'REPS'}</div>${hasWeight(t) ? '<div class="set-header-cell">LB</div>' : ''}${cardio
+          ? `<div class="set-header-cell">${esc(exU(ex) === 'm' ? 'M' : UNITS[exU(ex)].label.toUpperCase())}</div><div class="set-header-cell">INCL %</div>` : ''}<div></div>
       </div>` : ''}
       ${ex.sets.map((st, si) => `
-        <div class="edit-set-row ${t === 'time' ? 't1' : ''}" id="setrow-${esc(st.id)}">
+        <div class="edit-set-row ${rowCls}" id="setrow-${esc(st.id)}">
           <div class="set-num saved">${si + 1}</div>
           ${timed ? `<input class="set-input time ${setFieldError('duration', st.duration) ? 'invalid' : ''}" data-field="duration" type="text" inputmode="numeric" autocomplete="off" placeholder="0:00"
             value="${esc(typeof st.duration === 'number' ? fmtSecs(st.duration) : st.duration ?? '')}" aria-label="time, digits fill from the right"
@@ -3098,10 +3390,11 @@ function renderDetailEdit() {
             value="${esc(st.reps ?? '')}" oninput="editSetField(${jsArg(ex.id)},${jsArg(st.id)},'reps',this.value)">`}
           ${hasWeight(t) ? `<input class="set-input ${setFieldError('weight', st.weight) ? 'invalid' : ''}" data-field="weight" type="text" inputmode="decimal" autocomplete="off" placeholder="—"
             value="${esc(st.weight ?? '')}" oninput="editSetField(${jsArg(ex.id)},${jsArg(st.id)},'weight',this.value)">` : ''}
+          ${cardio ? cvBox(st, 'distance', `distance in ${UNITS[exU(ex)].long}`) + cvBox(st, 'incline', 'incline in percent') : ''}
           <button class="set-del-btn" aria-label="delete set" onclick="editRemoveSet(${jsArg(ex.id)},${jsArg(st.id)})">×</button>
         </div>
         <div class="set-err" id="seterr-${esc(st.id)}">${esc(setErrorText(st))}</div>`).join('')}
-      <button class="btn-ghost" onclick="editAddSet(${jsArg(ex.id)})">+ add set</button>
+      <button class="btn-ghost" onclick="editAddSet(${jsArg(ex.id)})">+ add ${cardio ? 'interval' : 'set'}</button>
     </div>`; }).join('') || `<div class="empty">no exercises left in this workout</div>`;
 }
 
@@ -3130,7 +3423,7 @@ async function editAddSet(exId) {
     inBoth(w => {
       const ex = (w.exercises || []).find(e => e.id === exId);
       const blank = w === detailSession ? null : '';
-      if (ex) ex.sets.push({ id, reps: blank, weight: blank, duration: blank, savedAt: null });
+      if (ex) ex.sets.push({ id, reps: blank, weight: blank, duration: blank, distance: blank, incline: blank, savedAt: null });
     });
     if (detailEditing) renderDetail();
   }
@@ -3701,21 +3994,25 @@ function setLibrary(list) {
   if (!Array.isArray(list)) return false;
   const lib = libraryFrom(list);
   const tr = tracksFrom(list);
+  const un = unitsFrom(list);
   const changed = JSON.stringify(lib.names) !== JSON.stringify(exercises) ||
     lib.groups.size !== exGroups.size || [...lib.groups].some(([k, g]) => exGroups.get(k) !== g) ||
-    [...tr].some(([k, t]) => exTracks.get(k) !== t);
+    [...tr].some(([k, t]) => exTracks.get(k) !== t) || [...un].some(([k, u]) => exUnits.get(k) !== u);
   exercises = lib.names;
   exGroups = lib.groups;
   exTracks = tr;
+  exUnits = un;
   return changed;
 }
 // A library name added here (or found to exist by a 409). `group` / `tracks`
 // undefined = unknown: keep what we have.
-function libAdd(name, group, tracks) {
+function libAdd(name, group, tracks, unit) {
   if (!exercises.includes(name)) { exercises.push(name); sortExercises(); }
   const k = name.trim().toLowerCase();
   if (group !== undefined || !exGroups.has(k)) exGroups.set(k, group ?? null);
   if (tracks !== undefined || !exTracks.has(k)) exTracks.set(k, tracksOf(tracks));
+  if (isCardio(exTracks.get(k))) { if (unit !== undefined || !exUnits.has(k)) exUnits.set(k, unitOf(unit)); }
+  else exUnits.delete(k);
 }
 const exGroupOf = (name) => groupFor(exGroups, name);   // group | 'misc' | undefined (not in library)
 // Chip buttons for `list`. With `counts` ({ group: n }), an empty group is drawn
@@ -3730,6 +4027,17 @@ function chipsHtml(list, selected, counts = null, showNums = false) {
 // "tracks" chips: reps + lb / time / time + lb (data-t = the type).
 function tracksChipsHtml(selected) {
   return TRACKS.map(t => `<button type="button" class="chip${t === selected ? ' on' : ''}" data-t="${esc(t)}" aria-pressed="${t === selected}"><span>${esc(TRACKING[t].label)}</span></button>`).join('');
+}
+// "distance in" chips for a cardio exercise: mi / km / m (data-u = the unit).
+// The row is always drawn and only shown while cardio is picked, so picking a
+// type never re-renders (the name box keeps focus).
+function unitRowHtml(cls, selected, show) {
+  return `<div class="unit-row ${cls}" ${show ? '' : 'hidden'}><div class="grp-pick-lbl">distance in</div>
+    <div class="chips wrap">${UNIT_KEYS.map(u => `<button type="button" class="chip${u === selected ? ' on' : ''}" data-u="${u}" aria-pressed="${u === selected}"><span>${u}</span></button>`).join('')}</div></div>`;
+}
+function showUnitRow(box, show) {
+  const r = box && box.querySelector('.unit-row');
+  if (r) r.hidden = !show;
 }
 // Small tag in lists for a type other than the default ("time", "time + lb").
 function tracksTagHtml(name) {
@@ -3798,6 +4106,7 @@ function renderManage() {
       <div class="chips wrap edit-groups">${chipsHtml(MUSCLE_GROUPS, manageDraftGroup)}</div>
       <div class="grp-pick-lbl">tracks</div>
       <div class="chips wrap edit-tracks">${tracksChipsHtml(manageDraftTracks)}</div>
+      ${unitRowHtml('edit-units', manageDraftUnit, isCardio(manageDraftTracks))}
       <div class="acts">
         <button class="mini-btn ex-cancel-btn" data-name="${esc(name)}">cancel</button>
         <button class="mini-btn accent ex-save-btn" data-name="${esc(name)}">save</button>
@@ -3811,24 +4120,36 @@ function renderManage() {
 }
 // Group chips under the "new exercise" box, once something is typed. They
 // start on the chip being viewed, or misc.
-function manageNewDefault() { return manageChip !== 'all' ? manageChip : 'misc'; }
+function manageNewDefault() {
+  if (manageChip !== 'all') return manageChip;
+  return isCardio(manageNewTracksNow()) ? 'cardio' : 'misc';   // "Treadmill" starts in cardio
+}
 // The type starts from the name (js/timed.js guessTracks: "plank", "hold",
 // ... start as time) until a tracks chip is tapped.
 const manageNewTracksNow = () => manageNewTracks || guessTracks(el('manage-new').value);
+const manageNewUnitNow = () => manageNewUnit || guessUnit(el('manage-new').value);
 function renderManageNewGroup() {
   const box = el('manage-new-group');
-  if (!el('manage-new').value.trim()) { manageNewGroup = null; manageNewTracks = null; box.innerHTML = ''; return; }
+  if (!el('manage-new').value.trim()) { manageNewGroup = null; manageNewTracks = null; manageNewUnit = null; box.innerHTML = ''; return; }
   const g = manageNewGroup || manageNewDefault();
   box.innerHTML = `<div class="grp-pick-lbl">group</div><div class="chips wrap new-groups">${chipsHtml(MUSCLE_GROUPS, g)}</div>
-    <div class="grp-pick-lbl">tracks</div><div class="chips wrap new-tracks">${tracksChipsHtml(manageNewTracksNow())}</div>`;
+    <div class="grp-pick-lbl">tracks</div><div class="chips wrap new-tracks">${tracksChipsHtml(manageNewTracksNow())}</div>
+    ${unitRowHtml('new-units', manageNewUnitNow(), isCardio(manageNewTracksNow()))}`;
 }
 function manageNewInput() {
   const typed = !!el('manage-new').value.trim();
   // Only redraw when the chips appear / disappear (not on every letter).
   if (typed !== !!el('manage-new-group').innerHTML) renderManageNewGroup();
-  else if (typed && !manageNewTracks) {
-    const row = el('manage-new-group').querySelector('.new-tracks');
-    if (row) markChip(row, manageNewTracksNow(), 't');
+  else if (typed) {
+    // Until a chip is tapped, the type / group / unit follow the name.
+    const box = el('manage-new-group');
+    if (!manageNewTracks) {
+      const row = box.querySelector('.new-tracks');
+      if (row) markChip(row, manageNewTracksNow(), 't');
+      showUnitRow(box, isCardio(manageNewTracksNow()));
+    }
+    if (!manageNewGroup) { const row = box.querySelector('.new-groups'); if (row) markChip(row, manageNewDefault()); }
+    if (!manageNewUnit) { const row = box.querySelector('.new-units .chips'); if (row) markChip(row, manageNewUnitNow(), 'u'); }
   }
 }
 function setManageChip(g) {
@@ -3861,17 +4182,19 @@ async function doAddLibraryExercise() {
   if (dup) { manageMsg(`"${dup}" is already in the list`, true); return; }
   const group = manageNewGroup || manageNewDefault();
   const tracks = manageNewTracksNow();
-  let saved = name, savedGroup = group, savedTracks = tracks;
+  const unit = isCardio(tracks) ? manageNewUnitNow() : undefined;
+  let saved = name, savedGroup = group, savedTracks = tracks, savedUnit = unit;
   try {
-    const res = await POST('/exercises', { name, group, tracks });
+    const res = await POST('/exercises', { name, group, tracks, ...(unit ? { unit } : {}) });
     if (res && res.name) saved = res.name;   // stored spelling (Title Cased)
     if (res && 'group' in res) savedGroup = res.group;
     if (res && res.tracks) savedTracks = res.tracks;
+    if (res && res.unit) savedUnit = res.unit;
   } catch (err) {
     if (err.status === 409) {
       // Someone else added it (in some casing) since this list was loaded.
       const existing = (err.body && err.body.name) || name;
-      libAdd(existing, err.body && 'group' in err.body ? err.body.group : undefined, err.body ? err.body.tracks || undefined : undefined);
+      libAdd(existing, err.body && 'group' in err.body ? err.body.group : undefined, err.body ? err.body.tracks || undefined : undefined, err.body ? err.body.unit : undefined);
       manageMsg(`"${existing}" is already in the list`, true);
       renderManage();
       return;
@@ -3879,11 +4202,12 @@ async function doAddLibraryExercise() {
     manageMsg(err.status === 400 ? nameErrorMsg(err) : 'Could not add exercise — try again.', true);
     return;
   }
-  libAdd(saved, savedGroup, savedTracks);
+  libAdd(saved, savedGroup, savedTracks, savedUnit);
   input.value = '';
   manageNewGroup = null;
   manageNewTracks = null;
-  manageMsg(`added "${saved}" to ${savedGroup || 'misc'}${isTimed(savedTracks) ? ` · tracks ${TRACKING[savedTracks].label}` : ''}`);
+  manageNewUnit = null;
+  manageMsg(`added "${saved}" to ${savedGroup || 'misc'}${isTimed(savedTracks) ? ` · tracks ${TRACKING[savedTracks].label}${isCardio(savedTracks) ? ` (${unitOf(savedUnit)})` : ''}` : ''}`);
   renderManage();
 }
 
@@ -3892,6 +4216,7 @@ function startRename(name) {
   manageDraft = name;
   manageDraftGroup = exGroupOf(name) || 'misc';
   manageDraftTracks = exTracksOf(name) || 'reps_weight';
+  manageDraftUnit = exUnitOf(name) || guessUnit(name);
   manageMsg('');
   renderManage();
   const input = el('manage-list').querySelector('.ex-edit-input');
@@ -3910,7 +4235,11 @@ async function doSaveRename(oldName) {
   const group = manageDraftGroup || oldGroup;
   const oldTracks = exTracksOf(oldName) || 'reps_weight';
   const tracks = manageDraftTracks || oldTracks;
-  if (name === oldName && group === oldGroup && tracks === oldTracks) { cancelRename(); return; }
+  // A cardio exercise's unit; sent when it changes or the exercise becomes cardio.
+  const oldUnit = exUnitOf(oldName) || null;
+  const unit = isCardio(tracks) ? manageDraftUnit || oldUnit || 'mi' : oldUnit;
+  const unitChanged = isCardio(tracks) && unit !== oldUnit;
+  if (name === oldName && group === oldGroup && tracks === oldTracks && !unitChanged) { cancelRename(); return; }
   let res;
   try {
     // Name, group and tracks together; only what changed is sent. An
@@ -3921,6 +4250,7 @@ async function doSaveRename(oldName) {
       ...(name !== oldName ? { name } : {}),
       ...(group !== oldGroup ? { group } : {}),
       ...(tracks !== oldTracks ? { tracks } : {}),
+      ...(unitChanged ? { unit } : {}),
     });
   } catch (err) {
     if (err.status === 409) { showRowMsg(oldName, 'another exercise already has that name', true); return; }
@@ -3943,9 +4273,11 @@ async function doSaveRename(oldName) {
   exGroups.set(res.name.trim().toLowerCase(), newGroup);
   exTracks.delete(oldKey);
   exTracks.set(res.name.trim().toLowerCase(), newTracks);
-  // The live workout follows a new type for an exercise with nothing logged
-  // yet (the server did that): pick it up.
-  if (newTracks !== oldTracks && active) reloadActive();
+  exUnits.delete(oldKey);
+  if (isCardio(newTracks)) exUnits.set(res.name.trim().toLowerCase(), unitOf(res.unit || unit));
+  // The live workout follows a new type (or unit) for an exercise with
+  // nothing logged yet (the server did that): pick it up.
+  if ((newTracks !== oldTracks || unitChanged) && active) reloadActive();
   exercises = exercises.map(e => e === oldName ? res.name : e);
   sortExercises();
   manageEditing = null;
@@ -3954,6 +4286,7 @@ async function doSaveRename(oldName) {
   if (renamed) parts.push(`renamed to "${res.name}"`);
   if (moved) parts.push(`moved to ${newGroup || 'misc'}`);
   if (newTracks !== oldTracks) parts.push(`tracks ${TRACKING[newTracks].label}`);
+  if (unitChanged) parts.push(`distance in ${unitOf(res.unit || unit)}`);
   const text = parts.join(', ');
   manageRowMsg = { name: res.name, text, isErr: false };
   renderManage();
@@ -3974,6 +4307,7 @@ async function doRemoveExercise(name) {
   exercises = exercises.filter(e => e !== name);
   exGroups.delete(name.trim().toLowerCase());
   exTracks.delete(name.trim().toLowerCase());
+  exUnits.delete(name.trim().toLowerCase());
   manageMsg(`removed "${name}"`);
   renderManage();
 }
@@ -4065,9 +4399,13 @@ function draftOf(p) {
     // A timed exercise has a target time ("0:30", typed like a set's TIME box)
     // instead of reps: timed: true, duration.
     exercises: (p.exercises || []).map(e => ({ name: e.name, sets: String(e.sets),
+      // Cardio: its intervals (time, optional distance + incline as typed
+      // text). An older time-only plan for an exercise that is cardio now
+      // opens as that many intervals of its time.
+      ...(e.intervals || e.unit ? cardioDraft(e)
       // No target at all (an older reps plan for an exercise that now tracks
       // time: the server sends reps null) opens timed, at the default time.
-      ...(e.duration != null ? { timed: true, reps: '', duration: fmtSecs(e.duration) }
+        : e.duration != null ? { timed: true, reps: '', duration: fmtSecs(e.duration) }
         : e.reps == null ? { timed: true, reps: '', duration: fmtSecs(DEFAULT_DURATION) }
         : { reps: String(e.reps) }),
       weight: e.weight == null ? '' : String(e.weight),
@@ -4078,9 +4416,109 @@ function draftOf(p) {
   for (const u of supersetUnits(d.exercises, 'group')) {
     if (!u.group) continue;
     const n = String(Math.max(...u.exercises.map(e => Number(e.sets) || 0)));
-    for (const e of u.exercises) e.sets = n;
+    for (const e of u.exercises) { e.sets = n; fitIntervals(e); }
   }
   return d;
+}
+// ── Cardio in plans: intervals ──
+const ivDraft = (iv) => ({ duration: fmtSecs(iv.duration), distance: iv.distance == null ? '' : String(iv.distance), incline: iv.incline == null ? '' : String(iv.incline) });
+function cardioDraft(e) {
+  const ivs = e.intervals || Array.from({ length: e.sets || 1 }, () => ({ duration: e.duration ?? 20 * 60 }));
+  return { cardio: true, unit: unitOf(e.unit || exUnitOf(e.name)), reps: '', intervals: ivs.map(ivDraft), sets: String(ivs.length) };
+}
+// A cardio draft's interval list follows its sets (a superset's rounds):
+// extra intervals copy the last one, fewer drop from the end.
+function fitIntervals(e) {
+  if (!e.cardio) return;
+  const n = Math.max(1, Number(e.sets) || 1);
+  while (e.intervals.length < n) e.intervals.push({ ...e.intervals[e.intervals.length - 1] });
+  e.intervals.length = n;
+}
+// The interval time stepper: ±0:30 up to 5:00, then ±1:00, snapping to that grid.
+function stepCardioTime(val, dir) {
+  const v = parseDuration(val);
+  const base = Number.isFinite(v) && v !== null ? Math.round(v) : 20 * 60;
+  const step = (dir > 0 ? base >= 300 : base > 300) ? 60 : 30;
+  const n = dir > 0 ? Math.floor(base / step) * step + step : Math.ceil(base / step) * step - step;
+  return Math.min(35999, Math.max(30, n));
+}
+function ivErr(iv) {
+  return [targetDurationError(iv.duration), setFieldError('distance', iv.distance),
+    setFieldNumber(iv.distance) === 0 ? 'Distance must be more than 0 (or blank).' : '', setFieldError('incline', iv.incline)].filter(Boolean).join(' ');
+}
+// One cardio exercise's intervals: a time stepper, then distance and incline
+// (both optional) per interval. In a superset there is one per round and the
+// rounds stepper sets how many.
+function cardioPlanHtml(i, e, inSuperset) {
+  const u = unitOf(e.unit), U = UNITS[u];
+  return e.intervals.map((iv, k) => `
+    <div class="pe-iv">
+      <div class="pe-iv-h"><span>${inSuperset ? 'round' : 'interval'} ${k + 1}</span>${!inSuperset && e.intervals.length > 1
+        ? `<button class="link-btn" onclick="planIvRemove(${i},${k})" aria-label="remove interval ${k + 1}">remove</button>` : ''}</div>
+      <div class="pe-steps wrap">
+        <div class="st">
+          <span class="st-k">time</span>
+          <div class="js-step">
+            <button class="step-btn" onclick="planIvStep(${i},${k},-1)" aria-label="shorter interval ${k + 1}">−</button>
+            <input class="step-input time ${targetDurationError(iv.duration) ? 'invalid' : ''}" id="pe-ivt-${i}-${k}" type="text" inputmode="numeric" autocomplete="off"
+              aria-label="interval ${k + 1} time" value="${esc(iv.duration)}" placeholder="0:00" oninput="planIvTime(this,${i},${k})" onblur="planIvTime(this,${i},${k},true)">
+            <button class="step-btn" onclick="planIvStep(${i},${k},1)" aria-label="longer interval ${k + 1}">+</button>
+          </div>
+        </div>
+        <div class="st"><span class="st-k">${esc(U.label)}</span>
+          <input class="w-input col ${setFieldError('distance', iv.distance) ? 'invalid' : ''}" id="pe-ivd-${i}-${k}" type="text" inputmode="decimal" autocomplete="off"
+            placeholder="—" aria-label="interval ${k + 1} distance in ${esc(U.long)} (optional)" value="${esc(iv.distance)}" oninput="planIvField(${i},${k},'distance',this.value)"></div>
+        <div class="st"><span class="st-k">incline %</span>
+          <input class="w-input col ${setFieldError('incline', iv.incline) ? 'invalid' : ''}" id="pe-ivi-${i}-${k}" type="text" inputmode="decimal" autocomplete="off"
+            placeholder="—" aria-label="interval ${k + 1} incline in percent (optional)" value="${esc(iv.incline)}" oninput="planIvField(${i},${k},'incline',this.value)"></div>
+      </div>
+    </div>`).join('');
+}
+function planIvChanged(i) {
+  const e = planDraft && planDraft.exercises[i];
+  const m = el(`pe-err-${i}`);
+  if (e && m) m.textContent = planExErr(e);
+}
+function planIvField(i, k, field, val) {
+  const e = planDraft && planDraft.exercises[i];
+  if (!e || !e.intervals[k]) return;
+  e.intervals[k][field] = val;
+  const inp = el(`pe-iv${field === 'distance' ? 'd' : 'i'}-${i}-${k}`);
+  if (inp) inp.classList.toggle('invalid', !!(setFieldError(field, val) || (field === 'distance' && setFieldNumber(val) === 0)));
+  planIvChanged(i);
+}
+function planIvTime(inp, i, k, blur = false) {
+  const e = planDraft && planDraft.exercises[i];
+  if (!e || !e.intervals[k]) return;
+  const txt = blur ? normalizeTimeText(inp.value) : timeInputText(inp.value);
+  if (inp.value !== txt) inp.value = txt;
+  e.intervals[k].duration = txt;
+  inp.classList.toggle('invalid', !!targetDurationError(txt));
+  planIvChanged(i);
+}
+function planIvStep(i, k, dir) {
+  const e = planDraft && planDraft.exercises[i];
+  if (!e || !e.intervals[k]) return;
+  const v = fmtSecs(stepCardioTime(e.intervals[k].duration, dir));
+  e.intervals[k].duration = v;
+  const inp = el(`pe-ivt-${i}-${k}`);
+  if (inp) { inp.value = v; inp.classList.remove('invalid'); }
+  planIvChanged(i);
+}
+// "+ add interval" copies the last one (one exercise, not in a superset).
+function planIvAdd(i) {
+  const e = planDraft && planDraft.exercises[i];
+  if (!e || !e.cardio || e.intervals.length >= PLAN_LIMITS.sets[1]) return;
+  e.intervals.push({ ...e.intervals[e.intervals.length - 1] });
+  e.sets = String(e.intervals.length);
+  renderPlanList();
+}
+function planIvRemove(i, k) {
+  const e = planDraft && planDraft.exercises[i];
+  if (!e || !e.cardio || e.intervals.length < 2) return;
+  e.intervals.splice(k, 1);
+  e.sets = String(e.intervals.length);
+  renderPlanList();
 }
 function openPlanEditor(draft) {
   planDraft = draft;
@@ -4161,16 +4599,17 @@ function stepperHtml(i, field, val, label) {
     </div>`;
 }
 function planExErr(e) {
+  if (e.cardio) return [...new Set(e.intervals.map(ivErr).filter(Boolean))].join(' ');
   return [targetError('sets', e.sets), e.timed ? targetDurationError(e.duration) : targetError('reps', e.reps),
     setFieldError('weight', e.weight)].filter(Boolean).join(' ');
 }
 // A plan exercise's target stepper: reps, or a time for a timed one.
-const targetStepper = (i, e, label) => e.timed
+const targetStepper = (i, e, label) => e.cardio ? '' : e.timed
   ? stepperHtml(i, 'duration', e.duration, label ? `${label} time` : 'time')
   : stepperHtml(i, 'reps', e.reps, label ? `${label} reps` : 'reps');
 // A plan exercise shows an lb box unless it's a time-only exercise (and
 // has no weight to keep).
-const planHasLb = (e) => !e.timed || exTracksOf(e.name) !== 'time' || (e.weight != null && e.weight !== '');
+const planHasLb = (e) => !e.cardio && (!e.timed || exTracksOf(e.name) !== 'time' || (e.weight != null && e.weight !== ''));
 function renderPlanList() {
   const d = planDraft;
   const units = supersetUnits(d.exercises, 'group');
@@ -4182,6 +4621,24 @@ function renderPlanList() {
   el('pe-list').innerHTML = d.exercises.length ? units.map((u, ui) => {
     const i = i0;
     i0 += u.exercises.length;
+    if (!u.group && u.exercises[0].cardio) {
+      const e = u.exercises[0];
+      return `
+    <div class="pe-card" id="pe-card-${i}">
+      <div class="pe-head">
+        <div class="disp-sm flex-fill">${esc(e.name)}</div>
+        ${arrows(ui, i)}
+        <button class="ex-del" onclick="removePlanExercise(${i})" aria-label="remove">×</button>
+      </div>
+      ${cardioPlanHtml(i, e, false)}
+      <div class="pe-wrow">
+        <button class="link-btn" onclick="planIvAdd(${i})">+ add interval</button>
+        <span class="flex-fill"></span>
+        <button class="link-btn ss" onclick="startPlanSuperset(${i})">+ superset</button>
+      </div>
+      <div class="pe-err" id="pe-err-${i}">${esc(planExErr(e))}</div>
+    </div>`;
+    }
     if (!u.group) {
       const e = u.exercises[0];
       return `
@@ -4224,6 +4681,7 @@ function renderPlanList() {
             placeholder="optional" aria-label="${esc(e.name)} target weight in lb (optional)" value="${esc(e.weight)}" oninput="planField(${idx[k]},'weight',this.value)">
         </div>`).join('')}
       </div>
+      ${exs.map((e, k) => !e.cardio ? '' : `<div class="pe-ivs"><div class="st-k">${esc(e.name.toLowerCase())}</div>${cardioPlanHtml(idx[k], e, true)}</div>`).join('')}
       ${idx.map(j => `<div class="pe-err" id="pe-err-${j}">${esc(planExErr(d.exercises[j]))}</div>`).join('')}
       <div class="link-row" style="justify-content:flex-start; margin-top:4px">
         <button class="link-btn ss" onclick="splitPlanSuperset(${i})">split into ${exs.length === 2 ? 'two' : 'separate'} exercises</button>
@@ -4247,6 +4705,16 @@ function planField(i, field, val) {
   if (!e) return;
   const targets = field === 'rounds' ? planUnitAt(i) : [e];
   for (const t of targets) t[field === 'rounds' ? 'sets' : field] = val;
+  // A superset's cardio members get one interval per round: redraw them
+  // (keeping the rounds box focused) when the count is valid.
+  if (field === 'rounds' && !targetError('sets', val) && targets.some(t => t.cardio && t.intervals.length !== Number(val))) {
+    targets.forEach(fitIntervals);
+    const focused = document.activeElement && document.activeElement.id === `pe-rounds-${i}`;
+    renderPlanList();
+    const inp = el(`pe-rounds-${i}`);
+    if (focused && inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+    return;
+  }
   const inp = el(`pe-${field}-${i}`);
   if (inp) inp.classList.toggle('invalid', !!(field === 'weight' ? setFieldError('weight', val)
     : field === 'duration' ? targetDurationError(val) : targetError(field === 'rounds' ? 'sets' : field, val)));
@@ -4347,6 +4815,7 @@ function planSupersetWith(name) {
   if (item) item.group = gid;   // already in the plan: it moves next to the superset
   else item = { name, sets: anchor.sets, ...newPlanTarget(name, anchor), weight: '', group: gid };
   item.sets = anchor.sets;     // one rounds count for the superset
+  fitIntervals(item);
   list.forEach((e, k) => { e.id = k; });
   item.id = -1;
   const at = insertAfterUnit(list, members[members.length - 1].id, item, 'group');
@@ -4379,7 +4848,7 @@ function addParsedLine() {
   const at = planDraft.exercises.length;
   for (const x of r.exercises) {
     planDraft.exercises.push({ name: x.name, sets: String(x.sets),
-      ...(x.duration != null ? { timed: true, reps: '', duration: fmtSecs(x.duration) } : { reps: String(x.reps) }),
+      ...(x.intervals ? cardioDraft(x) : x.duration != null ? { timed: true, reps: '', duration: fmtSecs(x.duration) } : { reps: String(x.reps) }),
       weight: x.weight == null ? '' : String(x.weight), group: gid });
   }
   addParsedToLibrary(r);
@@ -4392,14 +4861,16 @@ function addParsedToLibrary(r, group = sheetChip !== 'all' ? sheetChip : null) {
   for (const x of r.exercises) {
     if (exercises.some(n => sameName(n, x.name))) continue;
     const tracks = x.tracks || 'reps_weight';   // a timed line ("Wall Sit 3x0:45") makes a timed exercise
-    POST('/exercises', { name: x.name, group, tracks }).then(res => {
-      if (res && res.name) libAdd(res.name, 'group' in res ? res.group : group, res.tracks || tracks);
+    const cv = isCardio(tracks) ? { unit: x.unit || guessUnit(x.name) } : {};
+    const g = group ?? (isCardio(tracks) ? 'cardio' : null);   // a new cardio exercise goes to cardio
+    POST('/exercises', { name: x.name, group: g, tracks, ...cv }).then(res => {
+      if (res && res.name) libAdd(res.name, 'group' in res ? res.group : g, res.tracks || tracks, res.unit || cv.unit);
     }).catch(err => {
       // Already in the library (someone added it meanwhile): list it here too,
       // with its own group and type.
       if (err && err.status === 409) {
         libAdd((err.body && err.body.name) || x.name, err.body && 'group' in err.body ? err.body.group : undefined,
-          err.body && err.body.tracks ? err.body.tracks : undefined);
+          err.body && err.body.tracks ? err.body.tracks : undefined, err.body ? err.body.unit : undefined);
       }
     });
   }
@@ -4428,6 +4899,10 @@ function addExerciseToPlan(name) {
 // The target of an exercise newly added to a plan: { reps } or (it tracks
 // time in the library) { timed, duration }, copied from `like` when it's the same kind.
 function newPlanTarget(name, like) {
+  if (isCardio(exTracksOf(name))) {
+    const iv = like && like.cardio ? like.intervals[like.intervals.length - 1] : { duration: '20:00', distance: '', incline: '' };
+    return { cardio: true, unit: exUnitOf(name) || 'mi', reps: '', intervals: [{ ...iv }], sets: '1' };
+  }
   if (isTimed(exTracksOf(name))) {
     return { timed: true, reps: '', duration: like && like.timed && !targetDurationError(like.duration) ? like.duration : fmtSecs(DEFAULT_DURATION) };
   }
@@ -4443,11 +4918,16 @@ function validatePlanDraft() {
   const bad = d.exercises.findIndex(e => planExErr(e));
   if (bad !== -1) {
     (el('pe-err-' + bad)?.closest('.pe-card'))?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (d.exercises[bad].cardio) return `Fix ${d.exercises[bad].name}: each interval needs a time (0:01–9:59:59); distance and incline are optional (incline 0–40 %).`;
     return `Fix ${d.exercises[bad].name}: sets ${PLAN_LIMITS.sets.join('–')}, ${d.exercises[bad].timed ? 'time 0:01–9:59:59' : `reps ${PLAN_LIMITS.reps.join('–')}`}, weight 0–9999.99 lb.`;
   }
   return '';
 }
-const planExercisesBody = () => planDraft.exercises.map(e => ({
+const planExercisesBody = () => planDraft.exercises.map(e => e.cardio ? {
+  name: e.name,
+  intervals: e.intervals.map(iv => ({ duration: parseDuration(iv.duration), distance: setFieldNumber(iv.distance), incline: setFieldNumber(iv.incline) })),
+  ...(e.group ? { superset: String(e.group) } : {}),
+} : ({
   name: e.name, sets: Number(e.sets),
   ...(e.timed ? { duration: parseDuration(e.duration) } : { reps: Number(e.reps) }),
   weight: planHasLb(e) ? setFieldNumber(e.weight) : null,
@@ -4676,7 +5156,7 @@ function renderOverlay() {
   // Plan editor: a typed line like "Dips + Push-Up 3 × 10 + 10" (or "Squat
   // 5x5", "Dips 3x10 + Pushups 3x10") adds it with its targets, linked.
   // The live workout too: "add superset …" adds them linked, with their rounds.
-  overlayParsed = (overlayMode === 'plan' || overlayMode === 'workout') && /\d/.test(filter) ? parsePlanLine(filter, exercises, exTracksOf) : null;
+  overlayParsed = (overlayMode === 'plan' || overlayMode === 'workout') && /\d/.test(filter) ? parsePlanLine(filter, exercises, exTracksOf, unitForLine) : null;
   // Text that looks like a plan line is never offered as a new library name.
   const lineLike = /\d\s*[x×*]\s*\d/i.test(filter) || filter.includes('+');
   if (sheetPickNew !== null && sheetPickNew !== filter) { sheetPickNew = null; sheetPickTracks = null; }   // typed on: back to the button
@@ -4685,11 +5165,14 @@ function renderOverlay() {
     const label = overlayParsed.superset ? `${supersetTitle(ex)} · ${fmtSupersetTarget(ex)}` : `${ex[0].name} · ${fmtTarget(ex[0])}`;
     createBtn.innerHTML = `<button class="ex-create-btn" onclick="addParsedLine()">＋ add ${overlayParsed.superset ? 'superset ' : ''}${esc(label)}</button>`;
   } else if (filter && !lineLike && !exercises.some(e => e.toLowerCase() === filter.toLowerCase())) {
-    // A name like "Hollow Hold" starts as a timed exercise (js/timed.js).
-    const guess = guessTracks(filter);
+    // A name like "Hollow Hold" starts as a timed exercise, "Treadmill" as
+    // cardio (js/timed.js); anything created in the cardio chip is cardio.
+    const guess = chip === 'cardio' && !isTimed(guessTracks(filter)) ? 'cardio' : guessTracks(filter);
     if (chip !== 'all') {
       // One tap: it goes into the chip that's on, and the button says so.
-      const note = isTimed(guess)
+      const note = isCardio(guess)
+        ? `<div class="create-note">"${esc(guessWord(filter))}" in the name, so it's cardio: time, distance${guessUnit(filter) === 'm' ? ' (m)' : ''} and incline. Change it on the exercises page.</div>`
+        : isTimed(guess)
         ? `<div class="create-note">"${esc(guessWord(filter))}" in the name, so it tracks time. Change it on the exercises page.</div>` : '';
       createBtn.innerHTML = `<button class="ex-create-btn" data-name="${esc(filter)}" data-g="${esc(chip)}" data-t="${esc(guess)}">＋ create "${esc(filter)}" in ${esc(chip)}${isTimed(guess) ? ` · ${esc(TRACKING[guess].label)}` : ''}</button>${note}`;
     } else if (sheetPickNew === filter) {
@@ -4733,29 +5216,32 @@ function renderOverlay() {
 // `group`: the muscle group it goes into (null = none yet, shows as misc).
 let creating = false;
 async function createAndAdd(name, group = null, tracks = guessTracks(name)) {
+  const unit = isCardio(tracks) ? guessUnit(name) : undefined;   // a rower in metres
   name = String(name || '').trim();
   if (!name || creating) return;
   if (overlayHas(name)) { pickExercise(name); return; }   // jumps to it
   const local = exercises.find(e => sameName(e, name));
   if (local) { pickExercise(local); return; }
-  let stored, storedTracks = tracks;
+  let stored, storedTracks = tracks, storedUnit = unit;
   creating = true;
   try {
-    const res = await POST('/exercises', { name, group, tracks });
+    const res = await POST('/exercises', { name, group, tracks, ...(unit ? { unit } : {}) });
     if (res && res.name) name = res.name;   // stored spelling (Title Cased)
     stored = res && 'group' in res ? res.group : group;
     if (res && res.tracks) storedTracks = res.tracks;
+    if (res && res.unit) storedUnit = res.unit;
   } catch (err) {
     if (err.status === 409) {
       name = (err.body && err.body.name) || name;
       stored = err.body && 'group' in err.body ? err.body.group : undefined;   // it keeps its own group
       storedTracks = err.body && err.body.tracks ? err.body.tracks : undefined;   // ...and its own type
+      storedUnit = err.body ? err.body.unit : undefined;
     } else {
       alert(err.status === 400 ? nameErrorMsg(err) : 'Could not create exercise — try again.');
       return;
     }
   } finally { creating = false; }
-  libAdd(name, stored, storedTracks);
+  libAdd(name, stored, storedTracks, storedUnit);
   pickExercise(name);
 }
 // The sheet is shared by the live workout and the plan editor.
@@ -4823,7 +5309,10 @@ el('create-btn-container').addEventListener('click', e => {
   if (tChip && box.contains(tChip)) { sheetPickTracks = tChip.dataset.t; markChip(tChip.parentElement, sheetPickTracks, 't'); return; }
   const pickT = sheetPickTracks || guessTracks(sheetPickNew);
   const chip = e.target.closest('.chip[data-g]');
-  if (chip && box.contains(chip)) { createAndAdd(sheetPickNew, chip.dataset.g, pickT); return; }
+  if (chip && box.contains(chip)) {
+    createAndAdd(sheetPickNew, chip.dataset.g, !sheetPickTracks && chip.dataset.g === 'cardio' && !isTimed(pickT) ? 'cardio' : pickT);
+    return;
+  }
   if (e.target.closest('.newgrp-skip')) createAndAdd(sheetPickNew, null, pickT);
 });
 el('ex-chips').addEventListener('click', e => {
@@ -4845,7 +5334,9 @@ el('manage-chips').addEventListener('click', e => {
 el('manage-chips').addEventListener('scroll', () => chipsEdge(el('manage-chips')), { passive: true });
 el('manage-new-group').addEventListener('click', e => {
   const t = e.target.closest('.chip[data-t]');
-  if (t) { manageNewTracks = t.dataset.t; markChip(t.parentElement, manageNewTracks, 't'); return; }
+  if (t) { manageNewTracks = t.dataset.t; markChip(t.parentElement, manageNewTracks, 't'); showUnitRow(el('manage-new-group'), isCardio(manageNewTracks)); return; }
+  const u = e.target.closest('.chip[data-u]');
+  if (u) { manageNewUnit = u.dataset.u; markChip(u.parentElement, manageNewUnit, 'u'); return; }
   const chip = e.target.closest('.chip[data-g]');
   if (!chip) return;
   manageNewGroup = chip.dataset.g;
@@ -4853,7 +5344,14 @@ el('manage-new-group').addEventListener('click', e => {
 });
 el('manage-list').addEventListener('click', e => {
   const t = e.target.closest('.edit-tracks .chip[data-t]');
-  if (t) { manageDraftTracks = t.dataset.t; markChip(t.parentElement, manageDraftTracks, 't'); return; }
+  if (t) {
+    manageDraftTracks = t.dataset.t;
+    markChip(t.parentElement, manageDraftTracks, 't');
+    showUnitRow(t.closest('.ex-edit-block'), isCardio(manageDraftTracks));
+    return;
+  }
+  const u = e.target.closest('.edit-units .chip[data-u]');
+  if (u) { manageDraftUnit = u.dataset.u; markChip(u.parentElement, manageDraftUnit, 'u'); return; }
   const chip = e.target.closest('.edit-groups .chip[data-g]');
   if (!chip) return;
   manageDraftGroup = chip.dataset.g;
@@ -4912,6 +5410,7 @@ Object.assign(window, {
   linkNext, unlinkAt, splitSuperset, removeSuperset, addRound, startSuperset, toggleRound,
   splitPlanSuperset, startPlanSuperset, addParsedLine,
   timeInput, timeBlur, startTimer, stopTimer, planTimeInput, planTimeBlur,
+  planIvField, planIvTime, planIvStep, planIvAdd, planIvRemove,
 });
 
 // ─── Boot: require a valid token before loading the app ───────────────────────

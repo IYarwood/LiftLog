@@ -9,7 +9,9 @@
 import { setFieldError, fieldNumber } from './setFields.js?v=dev';
 import { fieldsOf } from './timed.js?v=dev';
 
-// Only the fields the exercise logs (reps + lb, time, time + lb: js/timed.js).
+// Only the fields the exercise logs (reps + lb, time, time + lb, cardio: js/timed.js).
+// A cardio interval's distance and incline are optional: blanking one that
+// is stored clears it (null), unlike every other field.
 const isBlank = (f, v) => fieldNumber(f, v) === null;
 const norm = fieldNumber;
 
@@ -39,14 +41,17 @@ export function draftChanges(original, draft) {
   const patches = [], invalid = [];
   for (const ex of draft.exercises || []) {
     for (const s of ex.sets || []) {
-      const o = orig.get(s.id) || { reps: null, weight: null, duration: null };
+      const o = orig.get(s.id) || { reps: null, weight: null, duration: null, distance: null, incline: null };
       const fields = {};
       const errors = [];
       for (const f of fieldsOf(ex.tracks)) {
         const err = setFieldError(f, s[f]);
         if (err) { errors.push(err); continue; }
         if (norm(f, s[f]) === norm(f, o[f])) continue;
-        if (isBlank(f, s[f])) { errors.push('Enter a value or delete the set.'); continue; }
+        if (isBlank(f, s[f])) {
+          if (f === 'distance' || f === 'incline') { fields[f] = null; continue; }
+          errors.push('Enter a value or delete the set.'); continue;
+        }
         fields[f] = norm(f, s[f]);
       }
       if (errors.length) invalid.push({ exId: ex.id, setId: s.id, message: errors.join(' ') });

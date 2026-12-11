@@ -1,14 +1,16 @@
 // What an exercise tracks ("tracking type"), and the duration limits.
 //
-// Each type is a list of the set FIELDS it logs. Adding a type later (e.g.
-// cardio: duration, pace, incline) means adding an entry here, a column per
-// new field, and the value to the CHECK constraints from
-// migrations/2026-12-08-timed-sets.sql. The same table is in
-// frontend/js/timed.js.
+// Each type is a list of the set FIELDS it logs. Adding a type means adding
+// an entry here, a column per new field, and the value to the CHECK
+// constraints (migrations/2026-12-08-timed-sets.sql, then
+// 2026-12-11-cardio.sql). The same table is in frontend/js/timed.js.
 //
 //   reps_weight  reps + lb   (the default; NULL in the database means this)
 //   time         time
 //   time_weight  time + lb   (the weight is optional, like every weight)
+//   cardio       time + distance + incline (time required; the other two
+//                optional). Pace is never stored: it is time / distance.
+//                The distance unit is per exercise (UNITS below).
 //
 // exercises.tracks is the shared library's setting (anyone may change it, like
 // the muscle group). session_exercises.tracks is a copy taken when the
@@ -19,11 +21,12 @@ const TRACKING = {
   reps_weight: { fields: ['reps', 'weight'], label: 'reps + lb' },
   time:        { fields: ['duration'], label: 'time' },
   time_weight: { fields: ['duration', 'weight'], label: 'time + lb' },
+  cardio:      { fields: ['duration', 'distance', 'incline'], label: 'cardio' },
 };
 const TRACKS = Object.keys(TRACKING);
 const DEFAULT_TRACKS = 'reps_weight';
 // Every field any type can log (the set columns: reps, weight, duration_sec).
-const ALL_FIELDS = ['reps', 'weight', 'duration'];
+const ALL_FIELDS = ['reps', 'weight', 'duration', 'distance', 'incline'];
 
 // A logged duration, in whole seconds: 0 .. 9:59:59 (sets.duration_sec).
 // A planned target: 1 .. the same.
@@ -33,6 +36,28 @@ const MAX_DURATION = 35999;
 const tracksOf = (t) => (TRACKING[t] ? t : DEFAULT_TRACKS);
 const fieldsOf = (t) => TRACKING[tracksOf(t)].fields;
 const isTimed = (t) => fieldsOf(t).includes('duration');
+const isCardio = (t) => tracksOf(t) === 'cardio';
+
+// A cardio exercise's distance unit (exercises.distance_unit, copied to
+// session_exercises.distance_unit). NULL = miles. Pace is shown per mile,
+// per km, or per 500 m (the rower).
+const UNITS = ['mi', 'km', 'm'];
+const DEFAULT_UNIT = 'mi';
+const unitOf = (u) => (UNITS.includes(u) ? u : DEFAULT_UNIT);
+// Same contract as parseTracks: undefined = not sent, null = default.
+function parseUnit(raw) {
+  if (raw === undefined) return { unit: undefined };
+  if (raw === null) return { unit: null };
+  if (typeof raw === 'string') {
+    const u = raw.trim().toLowerCase();
+    if (UNITS.includes(u)) return { unit: u };
+  }
+  return { error: `unit must be one of: ${UNITS.join(', ')}` };
+}
+// Distance: 0 .. 99999.99 in the exercise's unit (NUMERIC(7,2)); incline:
+// percent, 0 .. 40 (NUMERIC(4,1)).
+const MAX_DISTANCE = 99999.99;
+const MAX_INCLINE = 40;
 
 // For a request body field that may be absent (same contract as parseMuscleGroup):
 //   undefined → { tracks: undefined } (not sent), null → { tracks: null }
@@ -47,4 +72,7 @@ function parseTracks(raw) {
   return { error: `tracks must be one of: ${TRACKS.join(', ')}` };
 }
 
-module.exports = { TRACKING, TRACKS, DEFAULT_TRACKS, ALL_FIELDS, MAX_DURATION, tracksOf, fieldsOf, isTimed, parseTracks };
+module.exports = {
+  TRACKING, TRACKS, DEFAULT_TRACKS, ALL_FIELDS, MAX_DURATION, MAX_DISTANCE, MAX_INCLINE,
+  UNITS, DEFAULT_UNIT, unitOf, parseUnit, tracksOf, fieldsOf, isTimed, isCardio, parseTracks,
+};

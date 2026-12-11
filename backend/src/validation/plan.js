@@ -5,7 +5,7 @@
 
 const { parseExerciseName } = require('./exerciseName');
 const { MAX_WEIGHT } = require('./setFields');
-const { MAX_DURATION } = require('./tracking');
+const { MAX_DURATION, MAX_DISTANCE, MAX_INCLINE } = require('./tracking');
 
 const MIN_SETS = 1, MAX_SETS = 20;
 const MIN_REPS = 1, MAX_REPS = 100;
@@ -34,6 +34,41 @@ function readWeight(v) {
   if (typeof v !== 'number' || !Number.isFinite(v)) return { bad: true };
   const r = Math.round(v * 100) / 100;
   return r >= 0 && r <= MAX_WEIGHT ? { value: r } : { bad: true };
+}
+
+// Optional decimal in (min, max] or [min, max] (`gt`: strictly above min),
+// rounded to `dp` places. null/''/omitted → { value: null }; else { value } or { bad }.
+function readDecimal(v, min, max, dp, gt = false) {
+  if (v === undefined || v === null) return { value: null };
+  if (typeof v === 'string') {
+    const t = v.trim();
+    if (!t) return { value: null };
+    if (!/^\d*\.?\d*$/.test(t) || !/\d/.test(t)) return { bad: true };
+    v = Number(t);
+  }
+  if (typeof v !== 'number' || !Number.isFinite(v)) return { bad: true };
+  const f = 10 ** dp, r = Math.round(v * f) / f;
+  return (gt ? r > min : r >= min) && r <= max ? { value: r } : { bad: true };
+}
+
+// A cardio exercise's intervals: [{ duration (s), distance?, incline? }],
+// 1..MAX_SETS of them. Returns { intervals } or { error }.
+function readIntervals(list, exName) {
+  if (!Array.isArray(list) || list.length < MIN_SETS || list.length > MAX_SETS) {
+    return { error: `${exName}: ${MIN_SETS}–${MAX_SETS} intervals` };
+  }
+  const out = [];
+  for (const raw of list) {
+    const iv = raw && typeof raw === 'object' ? raw : {};
+    const duration = readInt(iv.duration, MIN_PLAN_DURATION, MAX_PLAN_DURATION);
+    if (duration === null) return { error: `${exName}: each interval needs a time, 0:01–9:59:59 (seconds)` };
+    const distance = readDecimal(iv.distance, 0, MAX_DISTANCE, 2, true);
+    if (distance.bad) return { error: `${exName}: distance must be more than 0 and at most ${MAX_DISTANCE}` };
+    const incline = readDecimal(iv.incline, 0, MAX_INCLINE, 1);
+    if (incline.bad) return { error: `${exName}: incline must be 0–${MAX_INCLINE} %` };
+    out.push({ duration, distance: distance.value, incline: incline.value });
+  }
+  return { intervals: out };
 }
 
 // 'YYYY-MM-DD' that is a real calendar date (years 2000–2100).
@@ -70,8 +105,11 @@ function numberGroups(keys) {
   return out;
 }
 
-// body: { kind, name?, plannedFor?, exercises: [{ name, sets, reps | duration, weight?, superset? }] }
-// Each exercise has a target of reps OR (timed) a duration in seconds, never both.
+// body: { kind, name?, plannedFor?, exercises: [{ name, sets, reps | duration | intervals, weight?, superset? }] }
+// Each exercise has a target of reps OR (timed) a duration in seconds, never both,
+// OR (cardio) `intervals`: [{ duration, distance?, incline? }] — one planned set
+// per interval, so `sets` is their count (a sent `sets` is ignored) and
+// `duration` the first one's time. Cardio takes no weight.
 // `kind` is taken from `fixedKind` when given (PUT can't change it).
 // Returns { plan: { kind, name, plannedFor, exercises } } or { error }.
 function parsePlan(body, fixedKind) {
@@ -109,9 +147,20 @@ function parsePlan(body, fixedKind) {
     const key = exName.toLowerCase();
     if (seen.has(key)) return { error: `${exName} is in this plan twice` };
     seen.add(key);
+    const given = (v) => v !== undefined && v !== null && v !== '';
+    const g0 = readGroupKey(e.superset);
+    if (g0.bad) return { error: 'superset must be a number or short text' };
+    if (e.intervals !== undefined && e.intervals !== null) {
+      if (given(e.reps) || given(e.duration)) return { error: `${exName}: give intervals, or reps / a time, not both` };
+      const iv = readIntervals(e.intervals, exName);
+      if (iv.error) return { error: iv.error };
+      keys.push(g0.key);
+      exercises.push({ name: exName, sets: iv.intervals.length, reps: null, duration: iv.intervals[0].duration,
+        weight: null, intervals: iv.intervals });
+      continue;
+    }
     const sets = readInt(e.sets, MIN_SETS, MAX_SETS);
     if (sets === null) return { error: `sets must be a whole number from ${MIN_SETS} to ${MAX_SETS}` };
-    const given = (v) => v !== undefined && v !== null && v !== '';
     if (given(e.reps) && given(e.duration)) return { error: `${exName}: give reps or a time, not both` };
     let reps = null, duration = null;
     if (given(e.duration)) {
@@ -123,9 +172,7 @@ function parsePlan(body, fixedKind) {
     }
     const w = readWeight(e.weight);
     if (w.bad) return { error: `weight must be a number from 0 to ${MAX_WEIGHT}` };
-    const g = readGroupKey(e.superset);
-    if (g.bad) return { error: 'superset must be a number or short text' };
-    keys.push(g.key);
+    keys.push(g0.key);
     exercises.push(duration !== null
       ? { name: exName, sets, reps: null, duration, weight: w.value }
       : { name: exName, sets, reps, weight: w.value });

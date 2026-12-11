@@ -5,7 +5,7 @@ const { hydrateSessions } = require('../db/hydrate');
 const { PLAN_COLS, TODAY_SQL, hydratePlans, planOwnerName } = require('../db/plans');
 const { TIMEZONE } = require('../leaderboard/points');
 const { parsePlan } = require('../validation/plan');
-const { isTimed, isCardio, unitOf } = require('../validation/tracking');
+const { isTimed, isCardio, unitOf, convertDistance } = require('../validation/tracking');
 
 // Planned workouts ("plans", one-off, for a date) and routines (reusable
 // templates). Mounted behind requireAuth: every query is scoped to req.userId,
@@ -33,9 +33,10 @@ async function insertExercises(client, id, exercises) {
   for (let i = 0; i < exercises.length; i++) {
     const e = exercises[i];
     await client.query(
-      `INSERT INTO plan_exercises (plan_id, position, name, target_sets, target_reps, target_weight, superset_group, target_duration, target_intervals)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)`,
-      [id, i, e.name, e.sets, e.reps, e.weight, e.superset ?? null, e.duration ?? null, e.intervals ? JSON.stringify(e.intervals) : null]
+      `INSERT INTO plan_exercises (plan_id, position, name, target_sets, target_reps, target_weight, superset_group, target_duration, target_intervals, distance_unit)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10)`,
+      [id, i, e.name, e.sets, e.reps, e.weight, e.superset ?? null, e.duration ?? null, e.intervals ? JSON.stringify(e.intervals) : null,
+       e.intervals ? e.unit ?? null : null]
     );
   }
 }
@@ -204,7 +205,7 @@ router.post('/:id/start', async (req, res) => {
 
       const ex = await client.query(
         `SELECT pe.name, pe.target_sets, pe.target_reps, pe.target_weight, pe.target_duration, pe.superset_group,
-                pe.target_intervals, x.tracks AS lib_tracks, x.distance_unit AS lib_unit
+                pe.target_intervals, pe.distance_unit, x.tracks AS lib_tracks, x.distance_unit AS lib_unit
            FROM plan_exercises pe
            LEFT JOIN LATERAL (SELECT tracks, distance_unit FROM exercises x WHERE lower(x.name) = lower(pe.name) LIMIT 1) x ON true
           WHERE pe.plan_id = $1 ORDER BY pe.position ASC, pe.id ASC`,
@@ -239,7 +240,10 @@ router.post('/:id/start', async (req, res) => {
           : !timed ? 'reps_weight'
           : isTimed(e.lib_tracks) && !(e.lib_tracks === 'time' && e.target_weight != null) && !(isCardio(e.lib_tracks) && e.target_weight != null) ? e.lib_tracks
           : 'time_weight';
-        const unit = isCardio(tracks) ? unitOf(e.lib_unit) : null;
+        // The workout's unit is the library's (else the plan's); planned
+        // distances in another unit are converted (mi / km / m all convert).
+        const planUnit = unitOf(e.distance_unit || e.lib_unit);
+        const unit = !isCardio(tracks) ? null : isCardio(e.lib_tracks) ? unitOf(e.lib_unit) : planUnit;
         await client.query(
           'INSERT INTO session_exercises (id, session_id, name, position, superset_id, tracks, distance_unit) VALUES ($1, $2, $3, $4, $5, $6, $7)',
           [exId, sessionId, e.name, i, gid, tracks, unit]
@@ -252,7 +256,7 @@ router.post('/:id/start', async (req, res) => {
             `INSERT INTO sets (id, session_exercise_id, position, target_reps, target_weight, target_duration, target_distance, target_incline)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
             [newId(), exId, k, timed ? null : e.target_reps, weighted ? e.target_weight : null, timed ? r.duration ?? null : null,
-             intervals ? r.distance ?? null : null, intervals ? r.incline ?? null : null]
+             intervals ? convertDistance(r.distance, planUnit, unit) : null, intervals ? r.incline ?? null : null]
           );
         }
       }

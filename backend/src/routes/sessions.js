@@ -934,7 +934,8 @@ router.post('/:id/exercises/:exId/sets', async (req, res) => {
   if (tWeight !== null && ((tReps === null && tDur === null) || typeof tWeight !== 'number' || !(tWeight >= 0 && tWeight <= 9999.99))) {
     return res.status(400).json({ error: 'targetWeight must be 0–9999.99, with targetReps or targetDuration' });
   }
-  if (tDist !== null && (tDur === null || typeof tDist !== 'number' || !(tDist > 0 && tDist <= MAX_DISTANCE))) {
+  // Rounded first (what NUMERIC(7,2) stores): 0.001 would become 0.
+  if (tDist !== null && (tDur === null || typeof tDist !== 'number' || !(Math.round(tDist * 100) / 100 > 0 && tDist <= MAX_DISTANCE))) {
     return res.status(400).json({ error: `targetDistance must be more than 0 and at most ${MAX_DISTANCE}, with targetDuration` });
   }
   if (tInc !== null && (tDur === null || typeof tInc !== 'number' || !(tInc >= 0 && tInc <= MAX_INCLINE))) {

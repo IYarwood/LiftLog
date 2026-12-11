@@ -41,15 +41,18 @@ export function setFieldNumber(val) {
 export const WEIGHT_FORMAT_MSG = 'Use a number like 225 or 225.5.';
 export const REPS_FORMAT_MSG = 'Reps must be a whole number, like 8.';
 export const DISTANCE_FORMAT_MSG = 'Distance: a number like 1.5.';
+export const METERS_FORMAT_MSG = 'Meters: a whole number like 4000.';
 export const INCLINE_FORMAT_MSG = 'Incline: a number like 8 (%).';
 
 // '' if `val` is OK for `field` (blank is OK: it means "not entered yet"),
 // otherwise a message for the user.
-export function setFieldError(field, val) {
+// `unit` (cardio distance): metres are whole numbers.
+export function setFieldError(field, val, unit) {
   if (field === 'duration') return durationError(val);
   if (isBlank(val)) return '';
   const n = setFieldNumber(val);
   if (field === 'distance') {
+    if (unit === 'm' && !Number.isInteger(n)) return METERS_FORMAT_MSG;
     if (Number.isNaN(n)) return DISTANCE_FORMAT_MSG;
     return Math.round(n * 100) / 100 <= MAX_DISTANCE ? '' : `Distance must be at most ${MAX_DISTANCE}.`;
   }
@@ -66,8 +69,8 @@ export function setFieldError(field, val) {
 }
 
 // All of a set's errors as one line ('' if none).
-export function setErrorText(s) {
-  return ['reps', 'weight', 'duration', 'distance', 'incline'].map(f => setFieldError(f, s[f]))
+export function setErrorText(s, unit) {
+  return ['reps', 'weight', 'duration', 'distance', 'incline'].map(f => setFieldError(f, s[f], unit))
     .filter(Boolean).join(' ');
 }
 
@@ -85,9 +88,9 @@ export function fieldNumber(field, val) {
 //                 the caller unschedules any earlier keystroke still queued
 //                 for the field (typing "22555" must not leave "2255" queued).
 //                 The field stays red and FINISH refuses until it's fixed.
-export function fieldSaveValue(field, val) {
+export function fieldSaveValue(field, val, unit) {
   if (isBlank(val)) return null;
-  if (setFieldError(field, val)) return undefined;
+  if (setFieldError(field, val, unit)) return undefined;
   if (field === 'duration') return parseDuration(val);   // the server takes seconds
   return normalizeSetInput(val);
 }
@@ -98,10 +101,10 @@ export function fieldSaveValue(field, val) {
 // for the field out of the queue (unschedule), so the stored value stays as it
 // is. Both schedule and unschedule bump the field's version, so an older
 // in-flight save of it that fails is not retried.
-export function queueSetFields(queue, key, target, typed) {
+export function queueSetFields(queue, key, target, typed, unit) {
   const send = {}, skip = [];
   for (const [field, val] of Object.entries(typed)) {
-    const v = fieldSaveValue(field, val);
+    const v = fieldSaveValue(field, val, unit);
     if (v === undefined) skip.push(field); else send[field] = v;
   }
   if (skip.length) queue.unschedule(key, skip);

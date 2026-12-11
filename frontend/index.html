@@ -667,13 +667,18 @@
   .cv-l2 { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding-left: 24px; margin: 2px 0 6px; }
   .cv-solo .cv-l2 { margin-top: -2px; }
   .cv-f { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-  .cv-k { font-size: 9px; color: var(--muted); letter-spacing: 1px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cv-k { font-size: 10px; color: var(--text-m); letter-spacing: 1px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .cv-pace {
     min-height: 44px; display: flex; align-items: center; justify-content: center; border: 1px dashed var(--border); border-radius: 6px;
     color: var(--text-m); font-size: 15px; font-variant-numeric: tabular-nums; white-space: nowrap;
   }
   .set-row.cv-done { margin-bottom: 0; }
-  .cv-done .cv-sum { font-size: 12px; color: var(--text); overflow-wrap: anywhere; padding: 8px 0; font-variant-numeric: tabular-nums; }
+  .cv-done .cv-sum { font-size: 12px; color: var(--text-m); padding: 8px 0; font-variant-numeric: tabular-nums; line-height: 1.5; }
+  .cv-done .cv-t { color: var(--text); }
+  .ex-target .nowrap, .cv-sum .nowrap { white-space: nowrap; }
+  .ex-foot .btn-ghost { white-space: nowrap; }
+  .btn-ghost.timer[hidden] { display: none; }
+  .ss-stats .stat-tag { align-items: flex-start; }
   .cv-tot { border-top: 1px solid var(--border); margin-top: 4px; padding-top: 2px; }
   .cv-tot:empty { display: none; }
   .cvx { display: block; font-size: 10px; }
@@ -687,11 +692,15 @@
   .edit-set-row.cv3 { grid-template-columns: 20px minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr) 44px; }
   .pe-iv { margin-top: 10px; }
   .pe-iv-h { display: flex; justify-content: space-between; align-items: center; min-height: 24px; font-size: 9px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--text-d); margin-bottom: 2px; }
-  .pe-iv-h .link-btn { font-size: 10px; letter-spacing: 0; text-transform: none; }
+  .pe-iv-h .link-btn { font-size: 10px; letter-spacing: 0; text-transform: none; color: var(--text-m); }
   .pe-ivs { margin-top: 12px; }
   /* one interval on one row at 390px: time stepper + two short optional boxes */
   .pe-iv .pe-steps { gap: 8px; margin-top: 2px; }
   .pe-iv .w-input.col { width: 68px; }
+  @media (max-width: 360px) {   /* incline stays on the interval's line at 320px */
+    .pe-iv .pe-steps { gap: 6px; }
+    .pe-iv .w-input.col { width: 56px; }
+  }
   .unit-row[hidden] { display: none; }
 </style>
 </head>
@@ -895,7 +904,7 @@ import { isCardio, UNITS, UNIT_KEYS, unitOf, unitsFrom, guessUnit, fmtDistance, 
 import { TRACKING, TRACKS, tracksOf, fieldsOf, isTimed, hasWeight, fmtSecs, parseDuration, timeInputText, normalizeTimeText, guessTracks, guessWord, tracksFrom, timedStats, fmtTimedSet, timerElapsed, timerView, loadTimer, saveTimer, clearTimer, stepDuration, targetDurationError, DEFAULT_DURATION } from './js/timed.js?v=dev';
 import { makeDraft, draftChanges, hasDraftChanges } from './js/editDraft.js?v=dev';
 import { buildShareModel, shareCaption, shareFileName, shareCacheKey, hasShareableSets, renderShareImage, priorCardioSets } from './js/shareCard.js?v=dev';
-import { PLAN_LIMITS, DEFAULT_TARGET, finishedCopy, setSaveValues, hasLoggedSet, plural, targetError, stepTarget, fmtTarget, localISODate, addDays, planDate, relativeDay, planLines, parsePlanLine, fmtSupersetTarget, supersetParts, fmtIntervals } from './js/plans.js?v=dev';
+import { PLAN_LIMITS, DEFAULT_TARGET, finishedCopy, setSaveValues, hasLoggedSet, plural, targetError, stepTarget, fmtTarget, localISODate, addDays, planDate, relativeDay, planLines, parsePlanLine, fmtSupersetTarget, supersetParts, fmtIntervals, fmtInterval } from './js/plans.js?v=dev';
 import { MUSCLE_GROUPS, CHIPS, libraryFrom, groupFor, sheetView, chipCounts, manageSections, workoutGroups, loadChip, saveChip } from './js/muscleGroups.js?v=dev';
 import { supersetUnits, normalizeGroups, supersetTitle, linkWithNext, unlinkBefore, splitGroup, moveUnit, insertAfterUnit, supersetMap, supersetRounds, supersetRoundCount, roundDone, carryWeight, carryFills, setGroup } from './js/supersets.js?v=dev';
 
@@ -1009,6 +1018,15 @@ const exUnitOf = (name) => exUnits.get(String(name ?? '').trim().toLowerCase());
 const unitForLine = (name) => (isCardio(exTracksOf(name)) ? exUnitOf(name) || 'mi' : undefined);
 // A workout exercise's unit (cardio; copied from the library when it was added).
 const exU = (ex) => unitOf(ex && ex.unit);
+// The unit for checking a set's distance (metres are whole numbers): cardio only.
+const cu = (ex) => (ex && isCardio(ex.tracks) ? exU(ex) : undefined);
+function unitForSet(setId) {
+  for (const w of [active, editDraft]) {
+    const ex = (w?.exercises || []).find(e => (e.sets || []).some(s => s.id === setId));
+    if (ex) return cu(ex);
+  }
+  return undefined;
+}
 // What to send with an add / swap of `name`: its library type and, for a
 // cardio one, its unit (the server falls back to the library too).
 function kindBody(name, tracks = exTracksOf(name)) {
@@ -1547,7 +1565,7 @@ async function swapExercise(name) {
   let from = active.exercises.find(e => e.id === swapFromId);
   if (!from) { closeOverlay(); return; }
   if (sameName(from.name, name)) { closeOverlay(); return; }
-  if (from.sets.some(st => !st.savedAt && setErrorText(st))) {
+  if (from.sets.some(st => !st.savedAt && setErrorText(st, cu(from)))) {
     closeOverlay();
     focusExerciseCard(from.id);
     alert(`Fix the highlighted set value before swapping.\n${SET_LIMITS_MSG}`);
@@ -2003,10 +2021,11 @@ function markRowSaved(setId, st) {
 // Update one row's error state in place (no re-render, so the input keeps focus).
 function showSetErrors(setId, s) {
   const row = el('setrow-' + setId);
+  const u = unitForSet(setId);
   if (row) row.querySelectorAll('.set-input').forEach(inp =>
-    inp.classList.toggle('invalid', !!setFieldError(inp.dataset.field, s[inp.dataset.field])));
+    inp.classList.toggle('invalid', !!setFieldError(inp.dataset.field, s[inp.dataset.field], u)));
   const msg = el('seterr-' + setId);
-  if (msg) { msg.textContent = setErrorText(s); msg.classList.remove('hint', 'ok'); }
+  if (msg) { msg.textContent = setErrorText(s, u); msg.classList.remove('hint', 'ok'); }
 }
 // Gentle note under a row whose save was refused for having no values.
 function showEmptySetHint(setId, timed = false) {
@@ -2019,7 +2038,7 @@ function showEmptySetHint(setId, timed = false) {
 // First unsaved set in the active workout holding a value that can't be saved.
 function firstInvalidSet() {
   for (const ex of active?.exercises || []) {
-    for (const s of ex.sets) if (!s.savedAt && setErrorText(s)) return { exId: ex.id, setId: s.id };
+    for (const s of ex.sets) if (!s.savedAt && setErrorText(s, cu(ex))) return { exId: ex.id, setId: s.id };
   }
   return null;
 }
@@ -2037,8 +2056,10 @@ function updateSetField(exId, setId, field, val) {
   if (!s) return;
   s[field] = val;
   showSetErrors(setId, s);
-  queueSetFields(setSaves, setId, { sessionId: active.id, exId, setId }, { [field]: val });
+  queueSetFields(setSaves, setId, { sessionId: active.id, exId, setId }, { [field]: val }, cu(ex));
   if (isCardio(ex.tracks)) updateCardioLive(ex, s);
+  // "start timer" is for a row with no time yet: gone once one is typed.
+  if (field === 'duration') { const b = el('tbtn-' + setId); if (b) b.hidden = parseDuration(val) > 0; }
 }
 
 function setRowLocked(setId, locked) {
@@ -2050,7 +2071,7 @@ async function saveSet(exId, setId) {
   if (!ex) return;
   const s = ex.sets.find(s => s.id === setId);
   if (!s) return;
-  if (setErrorText(s)) { showSetErrors(setId, s); return; }
+  if (setErrorText(s, cu(ex))) { showSetErrors(setId, s); return; }
   // Superset rows: a blank weight takes the previous round's (the placeholder).
   const carry = () => (supersetOf(ex) ? carryWeight(ex, ex.sets.indexOf(s)) : null);
   const tracks = trk(ex), timed = isTimed(tracks);
@@ -2064,7 +2085,7 @@ async function saveSet(exId, setId) {
   try {
     vals = await (inFlight = trackSave(saveNow(setSaves, setId, () => {
       if (!setExists(target)) return null;              // removed meanwhile
-      if (setErrorText(s)) { showSetErrors(setId, s); return null; }
+      if (setErrorText(s, cu(ex))) { showSetErrors(setId, s); return null; }
       // Blank planned fields take the target; 0 × 0 is never saved (js/plans.js).
       const v = setSaveValues(s, carry(), tracks);
       if (!v) { showEmptySetHint(setId, timed); return null; }
@@ -2094,7 +2115,7 @@ async function saveSet(exId, setId) {
     // those values in the row too: a blank planned row otherwise still reads
     // as "nothing logged" and FINISH would offer to discard it.
     // (The timeout fast path in saveNow throws before read(): compute here.)
-    const v = retryable && setExists(target) && !setErrorText(s) && setSaveValues(s, carry(), tracks);
+    const v = retryable && setExists(target) && !setErrorText(s, cu(ex)) && setSaveValues(s, carry(), tracks);
     if (v) {
       setSaves.schedule(setId, target, { ...v, savedAt: new Date().toISOString() });
       // In place (no re-render), and never into the field being typed in.
@@ -2107,7 +2128,7 @@ async function saveSet(exId, setId) {
       }
     } else {
       // Put the typed values back in the queue so FINISH still sends them.
-      queueSetFields(setSaves, setId, target, Object.fromEntries(fieldsOf(tracks).map(f => [f, s[f]])));
+      queueSetFields(setSaves, setId, target, Object.fromEntries(fieldsOf(tracks).map(f => [f, s[f]])), cu(ex));
     }
     if (err.status === 400 && err.body && err.body.code === 'empty_set') { showEmptySetHint(setId, timed); return; }
     if (err.status === 400 && err.body && err.body.code === 'wrong_field') { setSaves.drop(setId); typeChanged(); return; }
@@ -2396,7 +2417,7 @@ function timerRunHtml(f, si) {
 // An unsaved row with no time yet: where "start timer" goes.
 const needsTime = (s) => !s.savedAt && !(parseDuration(s.duration) > 0);
 function timerBtnHtml(ex, s, si) {
-  return `<button class="btn-ghost timer" onclick="startTimer(${jsArg(ex.id)},${jsArg(s.id)})"><span class="tri"></span>start timer · ${isCardio(ex.tracks) ? 'interval' : 'set'} ${si + 1}</button>`;
+  return `<button class="btn-ghost timer" id="tbtn-${esc(s.id)}" onclick="startTimer(${jsArg(ex.id)},${jsArg(s.id)})"><span class="tri"></span>start timer · ${isCardio(ex.tracks) ? 'interval' : 'set'} ${si + 1}</button>`;
 }
 
 // ─── Render: Home ─────────────────────────────────────────────────────────────
@@ -2527,7 +2548,7 @@ function setRowHtml(ex, s, si, { flashSetId, next = false, carry = null } = {}) 
   if (cardio && s.savedAt) return cardioDoneHtml(ex, s, si, s.id === flashSetId);
   if (timer && timer.setId === s.id && runningTimer()) {
     return timerRunHtml({ ex, s }, si) + (cardio ? `<div class="cv-solo" id="setrow-${esc(s.id)}">${cardioLine2Html(ex, s, si)}</div>
-      <div class="set-err" id="seterr-${esc(s.id)}">${esc(setErrorText(s))}</div>` : '');
+      <div class="set-err" id="seterr-${esc(s.id)}">${esc(setErrorText(s, cu(ex)))}</div>` : '');
   }
   const saved = !!s.savedAt;
   // A saved set without weight (bodyweight, 0) reads "—", like the history.
@@ -2543,7 +2564,7 @@ function setRowHtml(ex, s, si, { flashSetId, next = false, carry = null } = {}) 
   if (timed) {
     const dVal = typeof s.duration === 'number' ? fmtSecs(s.duration) : (s.duration ?? '');
     main = `<input class="set-input time ${saved ? 'saved' : ''} ${tgt ? 'target' : ''} ${filled && timerFlash ? 'tflash' : ''} ${!saved && setFieldError('duration', s.duration) ? 'invalid' : ''}" data-field="duration" type="text" inputmode="numeric" autocomplete="off" placeholder="${tgt ? esc(fmtSecs(s.targetDuration)) : '0:00'}"
-        value="${esc(dVal)}" ${saved ? 'readonly' : ''} aria-label="${esc(ex.name)} set ${si + 1} time, digits fill from the right"
+        value="${esc(dVal)}" ${saved ? 'readonly' : ''} aria-label="${esc(ex.name)} ${cardio ? 'interval' : 'set'} ${si + 1} time, digits fill from the right"
         oninput="timeInput(this,'live',${jsArg(ex.id)},${jsArg(s.id)})" onblur="timeBlur(this,'live',${jsArg(ex.id)},${jsArg(s.id)})">`;
   } else {
     main = `<input class="set-input ${saved ? 'saved' : ''} ${tgt ? 'target' : ''} ${!saved && setFieldError('reps', s.reps) ? 'invalid' : ''}" data-field="reps" type="text" inputmode="numeric" autocomplete="off" placeholder="${tgt ? esc(s.targetReps) : '—'}"
@@ -2556,7 +2577,7 @@ function setRowHtml(ex, s, si, { flashSetId, next = false, carry = null } = {}) 
         value="${esc(wVal)}" ${saved ? 'readonly' : ''} aria-label="${esc(ex.name)} set ${si + 1} weight"
         onchange="updateSetField(${jsArg(ex.id)},${jsArg(s.id)},'weight',this.value)"
         oninput="updateSetField(${jsArg(ex.id)},${jsArg(s.id)},'weight',this.value)">`;
-  const err = saved ? '' : setErrorText(s);
+  const err = saved ? '' : setErrorText(s, cu(ex));
   const note = !err && filled ? 'filled from the timer · check it, then save' : err;
   return `
     <div class="set-row ${!hasWeight(tracks) ? 't1' : ''} ${cardio ? 'cv' : ''} ${flash} ${next ? 'next' : ''}" id="setrow-${esc(s.id)}">
@@ -2611,6 +2632,7 @@ function timedStatsHtml(ex) {
 // The pace a row shows: its time (typed, else planned) over its distance
 // (typed, else planned): "≈17:39", or "—".
 function cardioPaceText(ex, s) {
+  if (setFieldError('distance', s.distance, exU(ex))) return '—';
   const d = parseDuration(s.duration) > 0 ? parseDuration(s.duration) : s.targetDuration;
   const x = setFieldNumber(s.distance) > 0 ? setFieldNumber(s.distance) : s.targetDistance;
   const p = paceSecs(d, x, exU(ex));
@@ -2621,7 +2643,7 @@ function cardioLine2Html(ex, s, si) {
   const tD = s.targetDistance, tI = s.targetIncline;
   const box = (field, label, val, tgt, ph, aria) => `
     <label class="cv-f"><span class="cv-k">${label}</span>
-      <input class="set-input ${tgt != null ? 'target' : ''} ${setFieldError(field, val) ? 'invalid' : ''}" data-field="${field}" type="text" inputmode="decimal" autocomplete="off"
+      <input class="set-input ${tgt != null ? 'target' : ''} ${setFieldError(field, val, u) ? 'invalid' : ''}" data-field="${field}" type="text" inputmode="decimal" autocomplete="off"
         placeholder="${esc(tgt != null ? ph : '—')}" value="${esc(val ?? '')}" aria-label="${esc(ex.name)} interval ${si + 1} ${aria} (optional)"
         oninput="updateSetField(${jsArg(ex.id)},${jsArg(s.id)},'${field}',this.value)"></label>`;
   return `
@@ -2635,11 +2657,12 @@ function cardioLine2Html(ex, s, si) {
 function cardioDoneHtml(ex, s, si, flash) {
   const u = exU(ex), n = cvNums(s);
   const p = paceSecs(n.duration, n.distance, u);
-  const parts = [fmtSecs(n.duration || 0), fmtDistUnit(n.distance, u), fmtIncline(n.incline), p ? fmtPace(p, u) : ''].filter(Boolean);
+  // Each part keeps its "·" with it (no dangling dot at a line end); 0% is left out.
+  const rest = [fmtDistUnit(n.distance, u), n.incline > 0 ? fmtIncline(n.incline) : '', p ? fmtPace(p, u) : ''].filter(Boolean);
   return `
     <div class="set-row t1 cv-done ${flash ? 'set-flash' : ''}" id="setrow-${esc(s.id)}">
       <div class="set-num saved">${si + 1}</div>
-      <div class="cv-sum">${esc(parts.join(' · '))}</div>
+      <div class="cv-sum"><span class="nowrap cv-t">${esc(fmtSecs(n.duration || 0))}</span>${rest.map(r => ` <span class="nowrap">·&nbsp;${esc(r).replace(/ /g, '&nbsp;')}</span>`).join('')}</div>
       <div class="set-saved-check">✓</div>
       <button class="set-del-btn" onclick="removeSet(${jsArg(ex.id)},${jsArg(s.id)})" aria-label="delete interval">×</button>
     </div>
@@ -2647,6 +2670,7 @@ function cardioDoneHtml(ex, s, si, flash) {
 }
 // TOTAL / DISTANCE / AVG PACE of what is logged or typed so far.
 function cardioTotalsHtml(ex) {
+  if (ex.sets.length < 2) return '';   // one interval: its own line says it all
   const u = exU(ex);
   const t = cardioTotals(ex.sets.map(cvNums), u);
   if (!t) return '';
@@ -2683,7 +2707,10 @@ function cardioTargetHtml(ex) {
   const planned = ex.sets.filter(s => s.targetDuration != null);
   if (!planned.length) return '';
   const ivs = planned.map(s => ({ duration: s.targetDuration, distance: s.targetDistance, incline: s.targetIncline }));
-  return `<div class="ex-target">target ${esc(fmtIntervals(ivs, exU(ex)))}</div>`;
+  const u = exU(ex), parts = ivs.map(iv => fmtInterval(iv, u));
+  const html = parts.length > 1 && parts.every(p => p === parts[0]) ? `<span class="nowrap">${esc(fmtIntervals(ivs, u))}</span>`
+    : parts.map(p => `<span class="nowrap">${esc(p)}</span>`).join('&nbsp;→ ');   // a line breaks after an arrow
+  return `<div class="ex-target">target ${html}</div>`;
 }
 function cardioCardHtml(ex, flashSetId) {
   const timerAt = !timer ? ex.sets.findIndex(needsTime) : -1;
@@ -2913,7 +2940,11 @@ function renderDetail() {
   el('detail-who').style.display = detailOwner ? '' : 'none';
   el('detail-who').textContent = detailOwner ? '@' + detailOwner : '';
   el('detail-title').textContent = fmtDate(detailSession.startedAt);
-  el('detail-sub').textContent = `${fmtTime(detailSession.startedAt)}${detailSession.finishedAt ? ' – ' + fmtTime(detailSession.finishedAt) : ''} · ${plural(detailSession.exercises.reduce((a,e)=>a+e.sets.length,0), 'set')} in total`;
+  // Cardio counts in intervals: "6 intervals in total", "3 sets · 4 intervals in total".
+  const nCv = detailSession.exercises.reduce((a, e) => a + (isCardio(e.tracks) ? e.sets.length : 0), 0);
+  const nSets = detailSession.exercises.reduce((a, e) => a + e.sets.length, 0) - nCv;
+  const counts = [nSets || !nCv ? plural(nSets, 'set') : '', nCv ? plural(nCv, 'interval') : ''].filter(Boolean).join(' · ');
+  el('detail-sub').textContent = `${fmtTime(detailSession.startedAt)}${detailSession.finishedAt ? ' – ' + fmtTime(detailSession.finishedAt) : ''} · ${counts} in total`;
   el('detail-edited').innerHTML = detailSession.editedAt ? editedTag(detailSession.editedAt) : '';
 
   // Edit button only on MY finished workouts, and only inside the edit window.
@@ -2940,6 +2971,9 @@ function renderDetail() {
 // (or total reps when it had no weight).
 function detailSupersetHtml(exs) {
   const rounds = supersetRounds(exs);
+  // PRs (my own workouts only), by the same rules as the share image.
+  const prNames = detailOwner || !detailSession.finishedAt ? []
+    : buildShareModel(detailSession, sessions, me).exercises.filter(m => m.group != null && m.pr >= 0 && exs.some(e => sameName(e.name, m.name))).map(m => m.name);
   const cell = (c) => {
     if (!c) return '<div class="detail-cell dim">—</div>';
     const r = setFieldNumber(c.set.reps), w = setFieldNumber(c.set.weight);
@@ -2981,14 +3015,15 @@ function detailSupersetHtml(exs) {
   return `
     <div class="card ss2" style="margin-bottom:14px;">
       <span class="ss-tag">superset</span>
-      <div class="disp-md" style="margin:6px 0 12px;">${esc(supersetTitle(exs))}</div>
+      <div class="disp-md" style="margin:6px 0 12px;">${esc(supersetTitle(exs))}${prNames.length ? ' <span class="pr-tag">PR</span>' : ''}</div>
       <div class="detail-grid ${exs.length >= 3 ? 'n3' : ''}" style="grid-template-columns: 26px repeat(${exs.length}, minmax(0, 1fr)) 58px;">
         <div class="detail-head">RND</div>
         ${exs.map(ex => `<div class="detail-head wc">${esc(ex.name.toUpperCase())}</div>`).join('')}
         <div class="detail-head">AT</div>
         ${rounds.map(r => `<div class="detail-cell">${r.index + 1}</div>${r.cells.map(cell).join('')}<div class="detail-cell dim">${time(r)}</div>`).join('')}
       </div>
-      <div class="stat-row wrap" style="margin-top:12px; padding-top:10px; border-top:1px solid var(--border);">
+      ${prNames.length ? `<div class="pr-note">new record: ${esc(prNames.map(n => n.toLowerCase()).join(', '))}</div>` : ''}
+      <div class="stat-row wrap ss-stats" style="margin-top:12px; padding-top:10px; border-top:1px solid var(--border);">
         <div class="stat-tag"><span class="stat-label">rounds</span><span class="stat-val">${rounds.length}</span></div>
         ${stats}
       </div>
@@ -3079,7 +3114,7 @@ function detailCardioHtml(ex) {
         ${hasX ? `<div class="detail-head">${esc(U.pace.toUpperCase())}</div>` : ''}
         ${rows}
       </div>
-      ${t ? `<div class="stat-row" style="margin-top:12px; padding-top:10px; border-top:1px solid var(--border);">
+      ${t && sets.length > 1 ? `<div class="stat-row" style="margin-top:12px; padding-top:10px; border-top:1px solid var(--border);">
         <div class="stat-tag"><span class="stat-label">total</span><span class="stat-val">${esc(fmtSecs(t.time))}</span></div>
         ${t.distance ? `<div class="stat-tag"><span class="stat-label">distance</span><span class="stat-val">${esc(fmtDistUnit(t.distance, u))}</span></div>` : ''}
         ${t.pace ? `<div class="stat-tag"><span class="stat-label">avg pace</span><span class="stat-val">${esc(fmtPace(t.pace, u))}</span></div>` : ''}
@@ -3329,7 +3364,7 @@ async function doneEditing() {
       if (st) showSetErrors(b.setId, st);   // red inputs for out-of-range values
       const row = el('setrow-' + b.setId);  // ...and for a value that was blanked
       if (row) row.querySelectorAll('.set-input').forEach(inp => {
-        if (inp.value === '') inp.classList.add('invalid');
+        if (inp.value === '' && inp.dataset.field !== 'distance' && inp.dataset.field !== 'incline') inp.classList.add('invalid');   // optional: blank is fine
       });
       const msg = el('seterr-' + b.setId);
       if (msg) msg.textContent = b.message;
@@ -3367,7 +3402,7 @@ function renderDetailEdit() {
     const t = trk(ex), timed = isTimed(t), cardio = isCardio(t);
     // Cardio: # TIME distance INCL × (distance and incline may be left blank).
     const rowCls = cardio ? 'cv3' : t === 'time' ? 't1' : '';
-    const cvBox = (st, f, aria) => `<input class="set-input ${setFieldError(f, st[f]) ? 'invalid' : ''}" data-field="${f}" type="text" inputmode="decimal" autocomplete="off" placeholder="—"
+    const cvBox = (st, f, aria) => `<input class="set-input ${setFieldError(f, st[f], exU(ex)) ? 'invalid' : ''}" data-field="${f}" type="text" inputmode="decimal" autocomplete="off" placeholder="—"
             value="${esc(st[f] ?? '')}" aria-label="${aria} (optional)" oninput="editSetField(${jsArg(ex.id)},${jsArg(st.id)},'${f}',this.value)">`;
     return `
     <div class="ex-card ${ex.supersetId ? 'ss2' : ''}" id="edcard-${esc(ex.id)}">
@@ -3393,7 +3428,7 @@ function renderDetailEdit() {
           ${cardio ? cvBox(st, 'distance', `distance in ${UNITS[exU(ex)].long}`) + cvBox(st, 'incline', 'incline in percent') : ''}
           <button class="set-del-btn" aria-label="delete set" onclick="editRemoveSet(${jsArg(ex.id)},${jsArg(st.id)})">×</button>
         </div>
-        <div class="set-err" id="seterr-${esc(st.id)}">${esc(setErrorText(st))}</div>`).join('')}
+        <div class="set-err" id="seterr-${esc(st.id)}">${esc(setErrorText(st, cu(ex)))}</div>`).join('')}
       <button class="btn-ghost" onclick="editAddSet(${jsArg(ex.id)})">+ add ${cardio ? 'interval' : 'set'}</button>
     </div>`; }).join('') || `<div class="empty">no exercises left in this workout</div>`;
 }
@@ -4442,8 +4477,8 @@ function stepCardioTime(val, dir) {
   const n = dir > 0 ? Math.floor(base / step) * step + step : Math.ceil(base / step) * step - step;
   return Math.min(35999, Math.max(30, n));
 }
-function ivErr(iv) {
-  return [targetDurationError(iv.duration), setFieldError('distance', iv.distance),
+function ivErr(iv, unit) {
+  return [targetDurationError(iv.duration), setFieldError('distance', iv.distance, unit),
     setFieldNumber(iv.distance) === 0 ? 'Distance must be more than 0 (or blank).' : '', setFieldError('incline', iv.incline)].filter(Boolean).join(' ');
 }
 // One cardio exercise's intervals: a time stepper, then distance and incline
@@ -4466,7 +4501,7 @@ function cardioPlanHtml(i, e, inSuperset) {
           </div>
         </div>
         <div class="st"><span class="st-k">${esc(U.label)}</span>
-          <input class="w-input col ${setFieldError('distance', iv.distance) ? 'invalid' : ''}" id="pe-ivd-${i}-${k}" type="text" inputmode="decimal" autocomplete="off"
+          <input class="w-input col ${setFieldError('distance', iv.distance, u) ? 'invalid' : ''}" id="pe-ivd-${i}-${k}" type="text" inputmode="decimal" autocomplete="off"
             placeholder="—" aria-label="interval ${k + 1} distance in ${esc(U.long)} (optional)" value="${esc(iv.distance)}" oninput="planIvField(${i},${k},'distance',this.value)"></div>
         <div class="st"><span class="st-k">incline %</span>
           <input class="w-input col ${setFieldError('incline', iv.incline) ? 'invalid' : ''}" id="pe-ivi-${i}-${k}" type="text" inputmode="decimal" autocomplete="off"
@@ -4484,7 +4519,7 @@ function planIvField(i, k, field, val) {
   if (!e || !e.intervals[k]) return;
   e.intervals[k][field] = val;
   const inp = el(`pe-iv${field === 'distance' ? 'd' : 'i'}-${i}-${k}`);
-  if (inp) inp.classList.toggle('invalid', !!(setFieldError(field, val) || (field === 'distance' && setFieldNumber(val) === 0)));
+  if (inp) inp.classList.toggle('invalid', !!(setFieldError(field, val, unitOf(e.unit)) || (field === 'distance' && setFieldNumber(val) === 0)));
   planIvChanged(i);
 }
 function planIvTime(inp, i, k, blur = false) {
@@ -4599,7 +4634,7 @@ function stepperHtml(i, field, val, label) {
     </div>`;
 }
 function planExErr(e) {
-  if (e.cardio) return [...new Set(e.intervals.map(ivErr).filter(Boolean))].join(' ');
+  if (e.cardio) return [...new Set(e.intervals.map(iv => ivErr(iv, unitOf(e.unit))).filter(Boolean))].join(' ');
   return [targetError('sets', e.sets), e.timed ? targetDurationError(e.duration) : targetError('reps', e.reps),
     setFieldError('weight', e.weight)].filter(Boolean).join(' ');
 }
@@ -4900,8 +4935,15 @@ function addExerciseToPlan(name) {
 // time in the library) { timed, duration }, copied from `like` when it's the same kind.
 function newPlanTarget(name, like) {
   if (isCardio(exTracksOf(name))) {
-    const iv = like && like.cardio ? like.intervals[like.intervals.length - 1] : { duration: '20:00', distance: '', incline: '' };
-    return { cardio: true, unit: exUnitOf(name) || 'mi', reps: '', intervals: [{ ...iv }], sets: '1' };
+    // Its OWN last interval (my most recent workout with it), never the
+    // exercise above's: a treadmill's incline or miles mean nothing on a rower.
+    const unit = exUnitOf(name) || 'mi';
+    const last = sessions.map(s => (s.exercises || []).find(e => sameName(e.name, name) && isCardio(e.tracks))).find(Boolean);
+    const ls = last && last.sets.length ? last.sets[last.sets.length - 1] : null;
+    const iv = ls && ls.duration > 0
+      ? { duration: fmtSecs(ls.duration), distance: ls.distance != null && exU(last) === unit ? String(ls.distance) : '', incline: ls.incline != null ? String(ls.incline) : '' }
+      : { duration: '20:00', distance: '', incline: '' };
+    return { cardio: true, unit, reps: '', intervals: [iv], sets: '1' };
   }
   if (isTimed(exTracksOf(name))) {
     return { timed: true, reps: '', duration: like && like.timed && !targetDurationError(like.duration) ? like.duration : fmtSecs(DEFAULT_DURATION) };
@@ -4926,6 +4968,7 @@ function validatePlanDraft() {
 const planExercisesBody = () => planDraft.exercises.map(e => e.cardio ? {
   name: e.name,
   intervals: e.intervals.map(iv => ({ duration: parseDuration(iv.duration), distance: setFieldNumber(iv.distance), incline: setFieldNumber(iv.incline) })),
+  unit: unitOf(e.unit),   // what the distances are in (kept with the plan)
   ...(e.group ? { superset: String(e.group) } : {}),
 } : ({
   name: e.name, sets: Number(e.sets),
@@ -5158,12 +5201,16 @@ function renderOverlay() {
   // The live workout too: "add superset …" adds them linked, with their rounds.
   overlayParsed = (overlayMode === 'plan' || overlayMode === 'workout') && /\d/.test(filter) ? parsePlanLine(filter, exercises, exTracksOf, unitForLine) : null;
   // Text that looks like a plan line is never offered as a new library name.
-  const lineLike = /\d\s*[x×*]\s*\d/i.test(filter) || filter.includes('+');
+  // ...nor is a known name followed by numbers ("Treadmill 30:00 3.5 mph").
+  const knownLead = exercises.find(n => filter.toLowerCase().startsWith(n.toLowerCase() + ' ') && /\d/.test(filter.slice(n.length)));
+  const lineLike = /\d\s*[x×*]\s*\d/i.test(filter) || filter.includes('+') || !!knownLead;
   if (sheetPickNew !== null && sheetPickNew !== filter) { sheetPickNew = null; sheetPickTracks = null; }   // typed on: back to the button
   if (overlayParsed) {
     const ex = overlayParsed.exercises;
     const label = overlayParsed.superset ? `${supersetTitle(ex)} · ${fmtSupersetTarget(ex)}` : `${ex[0].name} · ${fmtTarget(ex[0])}`;
     createBtn.innerHTML = `<button class="ex-create-btn" onclick="addParsedLine()">＋ add ${overlayParsed.superset ? 'superset ' : ''}${esc(label)}</button>`;
+  } else if (knownLead && isCardio(exTracksOf(knownLead))) {
+    createBtn.innerHTML = `<div class="create-note">Not understood. A cardio line is a time, then distance (mi, km or m) and incline (%), e.g. "${esc(knownLead)} 30:00 @ 8%, 2 mi". There is no pace or speed.</div>`;
   } else if (filter && !lineLike && !exercises.some(e => e.toLowerCase() === filter.toLowerCase())) {
     // A name like "Hollow Hold" starts as a timed exercise, "Treadmill" as
     // cardio (js/timed.js); anything created in the cardio chip is cardio.

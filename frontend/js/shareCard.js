@@ -343,7 +343,11 @@ export function layoutCard(model, measure) {
   if (model.timed > 0) subParts.push(`${fmtSecs(model.timed)} timed`);
   if (model.cardio > 0) subParts.push(`${fmtSecs(model.cardio)} cardio`);
   if (model.cardioMiles > 0) subParts.push(`${model.cardioMiles} mi`);
-  const sub = subParts.filter(Boolean).join(', ');
+  let sub = subParts.filter(Boolean).join(', ');
+  // Crowded (it would shrink): with cardio on the card, "… timed" goes first.
+  if (model.cardio > 0 && model.timed > 0 && measure(sub, FONTS.sub) > CONTENT_W) {
+    sub = subParts.filter(p => p && !/ timed$/.test(p)).join(', ');
+  }
   const subFont = fitFont(sub, FONTS.sub, CONTENT_W, measure);
   y += 21;
   text(sub, PAD_X, y + sizeOf(subFont) * 0.8, subFont, COLORS.text2);
@@ -441,17 +445,13 @@ export function layoutCard(model, measure) {
       text(small, cx, sy + 10 + 48 + 9 + 28, fitFont(small, FONTS.reps, CELL_W - 6, measure), rec ? COLORS.text : COLORS.text2, 'center');
     });
     if (!one) {
-      const parts = ex.sets.map(s => [fmtSecs(s.duration), s.distance ? fmtDistance(s.distance, ex.unit) : '', s.incline != null ? fmtIncline(s.incline) : '']
-        .filter(Boolean).join(' · '));
-      const sep = ' → ';
-      const font = fitFont(parts.join(sep), FONTS.reps, SETS_W - 8, measure);
       const recs = new Set([ex.prs.longest, ex.prs.farthest, ex.prs.pace].filter(i => i >= 0));
+      const line = intervalLine(ex, recs, SETS_W - 8, measure);
       let x = setsLeft + 8;
-      parts.forEach((p, k) => {
-        if (k) { text(sep, x, sy + SET_LINE_H + 30, font, COLORS.text2); x += measure(sep, font); }
-        text(p, x, sy + SET_LINE_H + 30, font, recs.has(k) ? COLORS.warn : COLORS.text2);
-        x += measure(p, font);
-      });
+      for (const [str, rec] of line.segs) {
+        text(str, x, sy + SET_LINE_H + 30, line.font, rec ? COLORS.warn : COLORS.text2);
+        x += measure(str, line.font);
+      }
     }
   }
   for (let i = 0; i < rows.length;) {
@@ -502,6 +502,44 @@ export function layoutCard(model, measure) {
   }
 
   return { width: W, height, items };
+}
+
+// A cardio row's intervals line: "5:00 · 0.25 · 0% → 20:00 · 1.17 · 8%",
+// never smaller than IV_MIN_PX. Too long: the incline goes when it's 0 or
+// the same in every interval (the incline cell shows it); still too long:
+// the intervals that fit, in order, then " +N more" — always keeping the
+// record ones (amber). Returns { font, segs: [[text, isRecord], ...] }.
+const IV_MIN_PX = 22;
+export function intervalLine(ex, recs, maxW, measure) {
+  const sep = ' → ';
+  const incs = ex.sets.map(s => (s.incline == null ? null : Number(s.incline)));
+  const sameInc = incs.every(v => v === incs[0]) || incs.every(v => !v);
+  const partsOf = (withInc) => ex.sets.map(s => [fmtSecs(s.duration), s.distance ? fmtDistance(s.distance, ex.unit) : '',
+    withInc && s.incline != null && Number(s.incline) > 0 ? fmtIncline(s.incline) : ''].filter(Boolean).join(' · '));
+  const segsOf = (parts, idx, more) => {
+    const segs = [];
+    // a skipped interval between two shown ones reads " … ", not " → "
+    idx.forEach((k, j) => { if (j) segs.push([k - idx[j - 1] > 1 ? ' … ' : sep, false]); segs.push([parts[k], recs.has(k)]); });
+    if (more > 0) segs.push([` +${more} more`, false]);
+    return segs;
+  };
+  const width = (segs, font) => segs.reduce((a, [t]) => a + measure(t, font), 0);
+  const all = ex.sets.map((_, k) => k);
+  for (const withInc of sameInc ? [true, false] : [true]) {
+    const segs = segsOf(partsOf(withInc), all, 0);
+    const font = fitFont(segs.map(s => s[0]).join(''), FONTS.reps, maxW, measure);
+    if (sizeOf(font) >= IV_MIN_PX) return { font, segs };
+  }
+  const font = withSize(FONTS.reps, IV_MIN_PX);
+  const parts = partsOf(!sameInc);
+  let idx = [...recs].sort((a, b) => a - b);
+  for (const k of all) {
+    if (idx.includes(k)) continue;
+    const next = [...idx, k].sort((a, b) => a - b);
+    if (width(segsOf(parts, next, all.length - next.length), font) > maxW) break;
+    idx = next;
+  }
+  return { font, segs: segsOf(parts, idx, all.length - idx.length) };
 }
 
 function badgeWidth(measure) { return measure('PR', FONTS.badge) + 24; }

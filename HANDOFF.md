@@ -755,9 +755,11 @@ History only, never on Ranks.
   `sets.target_incline`; `exercises.distance_unit`, `session_exercises.distance_unit`.
 - `plan_exercises.target_intervals JSONB`: a cardio plan row's
   `[{ duration, distance, incline }]` (one planned set per interval; `target_duration` is the
-  first one's time, `target_sets` the count).
-- The group / tracks CHECKs are widened (swapped only while they lack `'cardio'`, NOT VALID +
-  VALIDATE). The library's **Elliptical** moves to the cardio group and type; nothing logged
+  first one's time, `target_sets` the count). `plan_exercises.distance_unit` is the unit those
+  distances are in (NULL on older rows = the library's); starting the plan converts them if
+  the library's unit has changed since.
+- The group / tracks CHECKs are widened (swapped only while they lack `'cardio'`; the small
+  tables are scanned under the ALTER's lock). The library's **Elliptical** moves to the cardio group and type; nothing logged
   is touched.
 
 **API**: library items / POST / PATCH carry `unit` for cardio; session exercises carry `unit`;
@@ -784,6 +786,6 @@ cd /var/work/LiftLog && set -a && . backend/.env && set +a \
   && git fetch origin \
   && git show origin/main:backend/migrations/2026-12-11-cardio.sql \
        | psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f - \
-  && psql "$DATABASE_URL" -Atc "SELECT count(*) FROM information_schema.columns WHERE (table_name, column_name) IN (('exercises','distance_unit'),('session_exercises','distance_unit'),('sets','distance'),('sets','incline'),('sets','target_distance'),('sets','target_incline'),('plan_exercises','target_intervals'))" | grep -qx 7 \
+  && psql "$DATABASE_URL" -Atc "SELECT count(*) FROM information_schema.columns WHERE (table_name, column_name) IN (('exercises','distance_unit'),('session_exercises','distance_unit'),('sets','distance'),('sets','incline'),('sets','target_distance'),('sets','target_incline'),('plan_exercises','target_intervals'),('plan_exercises','distance_unit'))" | grep -qx 8 \
   && ./deploy.sh
 ```

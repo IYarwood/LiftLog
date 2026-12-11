@@ -17,6 +17,9 @@
 --   [{ "duration": s, "distance": n|null, "incline": n|null }, ...] (validated
 --   by src/validation/plan.js). target_duration holds the first interval's
 --   time (so the "reps or time" CHECK holds) and target_sets their count.
+-- plan_exercises.distance_unit: the unit those planned distances are in (NULL
+--   = an older row: the library's unit). Starting the plan converts them if
+--   the library's unit has changed since.
 --
 -- Data: the existing library exercise "Elliptical" (any casing) moves to the
 --   cardio group and the cardio type. Nothing else changes: logged workouts
@@ -44,10 +47,13 @@ ALTER TABLE sets ADD COLUMN IF NOT EXISTS target_distance NUMERIC(7,2)
 ALTER TABLE sets ADD COLUMN IF NOT EXISTS target_incline NUMERIC(4,1)
   CHECK (target_incline BETWEEN 0 AND 40);
 ALTER TABLE plan_exercises ADD COLUMN IF NOT EXISTS target_intervals JSONB;
+ALTER TABLE plan_exercises ADD COLUMN IF NOT EXISTS distance_unit TEXT
+  CHECK (distance_unit IN ('mi', 'km', 'm'));
 -- Widen the three list CHECKs. Each is swapped only while it still lacks
--- 'cardio', so a re-run does nothing. NOT VALID + VALIDATE: the new CHECK is
--- added without scanning the table under the exclusive lock (every existing
--- value is in the old, narrower list anyway).
+-- 'cardio', so a re-run does nothing. The DO block is one transaction, so
+-- the table stays under the ALTER's exclusive lock while the new CHECK is
+-- validated (a full scan); these tables are small, and every existing value
+-- is in the old, narrower list, so validation can't fail.
 DO $$
 DECLARE
   c RECORD;
@@ -66,8 +72,7 @@ BEGIN
                     WHERE conrelid = c.tbl::regclass AND conname = c.con
                       AND pg_get_constraintdef(oid) LIKE '%''cardio''%') THEN
       EXECUTE format('ALTER TABLE %I DROP CONSTRAINT IF EXISTS %I', c.tbl, c.con);
-      EXECUTE format('ALTER TABLE %I ADD CONSTRAINT %I CHECK (%I IN %s) NOT VALID', c.tbl, c.con, c.col, c.list);
-      EXECUTE format('ALTER TABLE %I VALIDATE CONSTRAINT %I', c.tbl, c.con);
+      EXECUTE format('ALTER TABLE %I ADD CONSTRAINT %I CHECK (%I IN %s)', c.tbl, c.con, c.col, c.list);
     END IF;
   END LOOP;
 END $$;

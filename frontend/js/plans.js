@@ -136,8 +136,9 @@ const noTarget = (ex) => (ex.duration == null || ex.duration === '') && (ex.reps
 const targetPart = (ex) => (ex.duration != null && ex.duration !== '' ? fmtSecs(parseDuration(ex.duration))
   : noTarget(ex) ? '—' : ex.reps);
 // A cardio interval target: "20:00 · 1.5 mi · 8%".
+// A 0% incline is left out (it's the default: nothing to say).
 export function fmtInterval(iv, unit) {
-  return [fmtSecs(parseDuration(iv.duration)), fmtDistUnit(iv.distance, unit), fmtIncline(iv.incline)].filter(Boolean).join(' · ');
+  return [fmtSecs(parseDuration(iv.duration)), fmtDistUnit(iv.distance, unit), Number(iv.incline) > 0 ? fmtIncline(iv.incline) : ''].filter(Boolean).join(' · ');
 }
 // A cardio plan exercise's intervals: "30:00 · 2 mi · 12%", or joined with
 // " → " ("5:00 → 20:00 · 8%"); the same interval N times: "3 × 5:00 · 0.5 mi".

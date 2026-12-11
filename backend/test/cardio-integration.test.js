@@ -324,6 +324,50 @@ describe('cardio (integration, real test DB)', { skip }, () => {
     await del('ann', `/api/sessions/${sid}?discard=1`);
   });
 
+  test('plans keep their unit: shown as stored, converted at start if the library unit changed; older rows use the library unit', async () => {
+    const name = L('Track Run');
+    await post('ann', '/api/exercises', { name: 'zzcv_' + tag + ' track run', group: 'cardio', tracks: 'cardio', unit: 'km' });
+    assert.strictEqual((await post('ann', '/api/plans', { kind: 'routine', name: 'bad ' + tag, exercises: [{ name, unit: 'yd', intervals: [{ duration: 60 }] }] })).status, 400);
+    let r = await post('ann', '/api/plans', { kind: 'routine', name: 'Km ' + tag, exercises: [{ name, unit: 'km', intervals: [{ duration: 1800, distance: 5 }, { duration: 300 }] }] });
+    assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+    const id = r.body.plan ? r.body.plan.id : r.body.id;
+    // the library switches to miles: the plan still says km (5 km stays 5 km)
+    await patch('ann', '/api/exercises/' + encodeURIComponent(name), { unit: 'mi' });
+    const p = (await get('ann', '/api/plans')).body.routines.find(x => x.id === id);
+    assert.strictEqual(p.exercises[0].unit, 'km');
+    assert.strictEqual(p.exercises[0].intervals[0].distance, 5);
+    // starting it converts to the workout's (library) unit
+    r = await post('ann', `/api/plans/${id}/start`);
+    assert.strictEqual(r.status, 200);
+    let s = await active('ann');
+    assert.strictEqual(exOf(s, name).unit, 'mi');
+    assert.deepStrictEqual(exOf(s, name).sets.map(x => x.targetDistance), [3.11, null]);
+    await del('ann', `/api/sessions/${s.id}?discard=1`);
+    // an older plan row with no stored unit: the library's unit, no conversion
+    await pool.query('UPDATE plan_exercises SET distance_unit = NULL WHERE plan_id = $1', [id]);
+    const p2 = (await get('ann', '/api/plans')).body.routines.find(x => x.id === id);
+    assert.strictEqual(p2.exercises[0].unit, 'mi');
+    await post('ann', `/api/plans/${id}/start`);
+    s = await active('ann');
+    assert.strictEqual(exOf(s, name).sets[0].targetDistance, 5);
+    await del('ann', `/api/sessions/${s.id}?discard=1`);
+  });
+
+  test('nits: a target distance that rounds to 0 is a 400; a unit is never stored on a non-cardio row', async () => {
+    const { sid, ex } = await liveWorkout('ann', [{ name: L('Treadmill') }]);
+    const r = await post('ann', `/api/sessions/${sid}/exercises/${ex[L('Treadmill')]}/sets?live=1`, { id: ID('tiny'), targetDuration: 60, targetDistance: 0.001 });
+    assert.strictEqual(r.status, 400);
+    await del('ann', `/api/sessions/${sid}?discard=1`);
+    let res = await post('ann', '/api/exercises', { name: L('curl'), tracks: 'reps_weight', unit: 'km' });
+    assert.ok(!('unit' in res.body));
+    assert.strictEqual((await pool.query('SELECT distance_unit FROM exercises WHERE name = $1', [L('Curl')])).rows[0].distance_unit, null);
+    res = await patch('ann', '/api/exercises/' + encodeURIComponent(L('Curl')), { unit: 'm' });
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual((await pool.query('SELECT distance_unit FROM exercises WHERE name = $1', [L('Curl')])).rows[0].distance_unit, null, 'ignored on a reps row');
+    res = await patch('ann', '/api/exercises/' + encodeURIComponent(L('Curl')), { tracks: 'cardio', unit: 'm' });
+    assert.strictEqual(res.body.unit, 'm', 'switching to cardio with a unit keeps it');
+  });
+
   test('plans: intervals stored and shown; start makes one planned row per interval; cardio + cardio superset', async () => {
     let r = await post('ann', '/api/plans', { kind: 'routine', name: 'Run + row ' + tag, exercises: [
       { name: L('Treadmill'), intervals: [{ duration: 300, distance: 0.5 }, { duration: 300, distance: 0.5, incline: 2 }], superset: 'a' },

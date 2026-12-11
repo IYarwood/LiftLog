@@ -100,7 +100,7 @@ router.post('/', async (req, res) => {
        SELECT $1::text, $2::text, $3::text, $4::text WHERE NOT EXISTS (SELECT 1 FROM exercises WHERE lower(name) = lower($1::text))
        ON CONFLICT DO NOTHING
        RETURNING name, muscle_group, tracks, distance_unit`,
-      [name, group ?? null, tracks ?? null, unit ?? null]
+      [name, group ?? null, tracks ?? null, tracks === 'cardio' ? unit ?? null : null]   // a unit only on cardio
     );
     if (ins.rows.length) {
       const r = ins.rows[0];
@@ -151,7 +151,13 @@ router.patch('/:name', async (req, res) => {
     const cols = [], params = [];
     if (group !== undefined) { params.push(group); cols.push(`muscle_group = $${start + params.length - 1}`); }
     if (tracks !== undefined) { params.push(tracks); cols.push(`tracks = $${start + params.length - 1}`); }
-    if (unit !== undefined) { params.push(unit); cols.push(`distance_unit = $${start + params.length - 1}`); }
+    // A unit is only kept on a cardio row (the new type if sent, else the stored one).
+    if (unit !== undefined) {
+      params.push(unit);
+      const u = `$${start + params.length - 1}`;
+      const t = tracks !== undefined ? `$${start + params.length - 2}::text` : 'tracks';
+      cols.push(`distance_unit = CASE WHEN ${t} = 'cardio' THEN ${u}::text ELSE distance_unit END`);
+    }
     return [cols, params];
   };
   const out = (r, name) => ({ ok: true, name, ...libOut(r) });

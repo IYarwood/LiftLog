@@ -22,7 +22,7 @@ async function hydratePlans(rows) {
   if (!rows.length) return [];
   const ex = await pool.query(
     `SELECT pe.plan_id, pe.name, pe.target_sets, pe.target_reps, pe.target_weight, pe.target_duration, pe.superset_group,
-            pe.target_intervals, x.tracks AS lib_tracks, x.distance_unit AS lib_unit
+            pe.target_intervals, pe.distance_unit, x.tracks AS lib_tracks, x.distance_unit AS lib_unit
        FROM plan_exercises pe
        LEFT JOIN LATERAL (SELECT tracks, distance_unit FROM exercises x WHERE lower(x.name) = lower(pe.name) LIMIT 1) x ON true
       WHERE pe.plan_id = ANY($1) ORDER BY pe.position ASC, pe.id ASC`,
@@ -42,9 +42,10 @@ async function hydratePlans(rows) {
       // A timed exercise: its target time in seconds (reps is null then).
       ...(e.target_duration != null ? { duration: e.target_duration } : {}),
       // Cardio: its intervals [{ duration, distance, incline }] (one planned
-      // set each) and the library's distance unit, for showing them.
+      // set each) and the unit their distances are in: the one stored with
+      // the plan, else (an older row) the library's.
       ...(Array.isArray(e.target_intervals) ? { intervals: e.target_intervals } : {}),
-      ...(Array.isArray(e.target_intervals) || isCardio(e.lib_tracks) ? { unit: unitOf(e.lib_unit) } : {}),
+      ...(Array.isArray(e.target_intervals) || isCardio(e.lib_tracks) ? { unit: unitOf(e.distance_unit || e.lib_unit) } : {}),
       // Contiguous exercises with the same number are one superset; only
       // present when linked.
       ...(e.superset_group != null ? { superset: e.superset_group } : {}),

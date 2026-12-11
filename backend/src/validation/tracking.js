@@ -57,6 +57,15 @@ function parseUnit(raw) {
 // Distance: 0 .. 99999.99 in the exercise's unit (NUMERIC(7,2)); incline:
 // percent, 0 .. 40 (NUMERIC(4,1)).
 const MAX_DISTANCE = 99999.99;
+// A distance in `from` units as `to` units (2 dp), for a plan whose unit
+// differs from the exercise's now. null if blank, or if it doesn't fit.
+const TO_MI = { mi: 1, km: 1 / 1.609344, m: 1 / 1609.344 };
+function convertDistance(d, from, to) {
+  if (d === null || d === undefined) return null;
+  const f = unitOf(from), t = unitOf(to);
+  const v = f === t ? Number(d) : Math.round((Number(d) * TO_MI[f] / TO_MI[t]) * 100) / 100;
+  return v > 0 && v <= MAX_DISTANCE ? v : null;
+}
 const MAX_INCLINE = 40;
 
 // For a request body field that may be absent (same contract as parseMuscleGroup):
@@ -74,5 +83,5 @@ function parseTracks(raw) {
 
 module.exports = {
   TRACKING, TRACKS, DEFAULT_TRACKS, ALL_FIELDS, MAX_DURATION, MAX_DISTANCE, MAX_INCLINE,
-  UNITS, DEFAULT_UNIT, unitOf, parseUnit, tracksOf, fieldsOf, isTimed, isCardio, parseTracks,
+  UNITS, DEFAULT_UNIT, unitOf, parseUnit, convertDistance, tracksOf, fieldsOf, isTimed, isCardio, parseTracks,
 };

@@ -5,7 +5,7 @@
 
 const { parseExerciseName } = require('./exerciseName');
 const { MAX_WEIGHT } = require('./setFields');
-const { MAX_DURATION, MAX_DISTANCE, MAX_INCLINE } = require('./tracking');
+const { MAX_DURATION, MAX_DISTANCE, MAX_INCLINE, parseUnit } = require('./tracking');
 
 const MIN_SETS = 1, MAX_SETS = 20;
 const MIN_REPS = 1, MAX_REPS = 100;
@@ -109,7 +109,8 @@ function numberGroups(keys) {
 // Each exercise has a target of reps OR (timed) a duration in seconds, never both,
 // OR (cardio) `intervals`: [{ duration, distance?, incline? }] — one planned set
 // per interval, so `sets` is their count (a sent `sets` is ignored) and
-// `duration` the first one's time. Cardio takes no weight.
+// `duration` the first one's time; optional `unit` ('mi' | 'km' | 'm') says
+// what the distances are in (absent = the library's). Cardio takes no weight.
 // `kind` is taken from `fixedKind` when given (PUT can't change it).
 // Returns { plan: { kind, name, plannedFor, exercises } } or { error }.
 function parsePlan(body, fixedKind) {
@@ -154,9 +155,11 @@ function parsePlan(body, fixedKind) {
       if (given(e.reps) || given(e.duration)) return { error: `${exName}: give intervals, or reps / a time, not both` };
       const iv = readIntervals(e.intervals, exName);
       if (iv.error) return { error: iv.error };
+      const { unit, error: uErr } = parseUnit(e.unit);
+      if (uErr) return { error: `${exName}: ${uErr}` };
       keys.push(g0.key);
       exercises.push({ name: exName, sets: iv.intervals.length, reps: null, duration: iv.intervals[0].duration,
-        weight: null, intervals: iv.intervals });
+        weight: null, intervals: iv.intervals, ...(unit ? { unit } : {}) });
       continue;
     }
     const sets = readInt(e.sets, MIN_SETS, MAX_SETS);

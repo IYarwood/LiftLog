@@ -132,8 +132,10 @@ export function targetDurationError(val) {
 // Machines and runs (treadmill, elliptical, bike, rower, stairs, run, ...)
 // start as cardio, in the cardio group; a rower / erg / swim in metres.
 const GUESS = /\b(planks?|holds?|hangs?|wall[ -]?sits?|carry|carries|farmer'?s? walks?)\b/i;
-const CARDIO_GUESS = /\b(treadmill|elliptical|cross ?trainer|bike|cycling|cycle|spin|rower|rowing|erg|ski ?erg|stair ?(?:master|climber|mill)s?|stairs|step ?mill|run|running|jog|jogging|sprints?|swim|swimming|hike|hiking|airdyne|cardio)\b/i;
-const METRE_GUESS = /\b(rower|rowing|erg|ski ?erg|swim|swimming)\b/i;
+// A word starts at a word boundary and must not run on into more letters
+// ("Treadmill2", "Rower-B" match; "Ergonomic", "Spinal", "Runway" don't).
+const CARDIO_GUESS = /\b(treadmill|elliptical|cross ?trainer|bike|cycling|cycle|spin|rower|rowing|erg|ski ?erg|stair ?(?:master|climber|mill)s?|stairs|step ?mill|run|running|jog|jogging|sprints?|swim|swimming|hike|hiking|airdyne|cardio)(?![a-z])/i;
+const METRE_GUESS = /\b(rower|rowing|erg|ski ?erg|swim|swimming)(?![a-z])/i;
 export function guessTracks(name) {
   const n = String(name || '');
   if (GUESS.test(n)) return 'time';

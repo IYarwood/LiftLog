@@ -146,7 +146,7 @@ test('plan lines: time first, then distance / incline in any order; "then" inter
   // plan card lines
   assert.deepStrictEqual(planLines([{ name: 'Treadmill', sets: 2, intervals: [{ duration: 300, distance: 0.25, incline: 0 }, { duration: 1200, incline: 8 }], unit: 'mi' },
     { name: 'Rower', sets: 1, intervals: [{ duration: 1200, distance: 4000 }], unit: 'm' }]).map(l => l.target),
-    ['5:00 · 0.25 mi · 0% → 20:00 · 8%', '20:00 · 4,000 m']);
+    ['5:00 · 0.25 mi → 20:00 · 8%', '20:00 · 4,000 m'], '0% is left out');
   assert.strictEqual(fmtTarget({ sets: 3, intervals: Array(3).fill({ duration: 300, distance: 0.5 }), unit: 'mi' }), '3 × 5:00 · 0.5 mi');
 });
 
@@ -206,4 +206,44 @@ test('share card: cardio rows get time / distance / pace / incline; cardio total
   const ell = m.exercises[3];
   assert.deepStrictEqual([ell.totals.time, ell.totals.distance, ell.totals.pace], [600, null, null]);
   assert.ok(lay.height > 0 && lay.items.every(i => i.kind !== 'text' || Number.isFinite(i.x)));
+});
+
+test('round 1: names with a trailing digit or suffix still guess cardio; unrelated words do not', async () => {
+  const { guessTracks, guessUnit } = await load('timed.js');
+  for (const n of ['Treadmill2', 'Treadmill 2', 'Rower-B', 'Bike3', 'Elliptical (gym)']) assert.strictEqual(guessTracks(n), 'cardio', n);
+  for (const n of ['Ergonomic Curl', 'Spinal Twist', 'Runway Lunge', 'Bikers Row', 'Rowingham Press']) assert.strictEqual(guessTracks(n), 'reps_weight', n);
+  assert.strictEqual(guessUnit('Rower2'), 'm');
+});
+
+test('round 1: metres are whole numbers; an edit cleared time says "Enter a time"', async () => {
+  const f = await load('setFields.js');
+  assert.strictEqual(f.setFieldError('distance', '4000.5', 'm'), 'Meters: a whole number like 4000.');
+  assert.strictEqual(f.setFieldError('distance', '4000', 'm'), '');
+  assert.strictEqual(f.setFieldError('distance', '1.5', 'mi'), '');
+  assert.strictEqual(f.fieldSaveValue('distance', '12.5', 'm'), undefined, 'not sent');
+  const { draftChanges } = await load('editDraft.js');
+  const orig = { exercises: [{ id: 'e', tracks: 'cardio', unit: 'm', sets: [{ id: 's', duration: 1200, distance: 4000 }] }] };
+  const bad = draftChanges(orig, { exercises: [{ id: 'e', tracks: 'cardio', unit: 'm', sets: [{ id: 's', duration: '', distance: '4000' }] }] });
+  assert.match(bad.invalid[0].message, /Enter a time or delete the interval/);
+});
+
+test('round 1: share intervals line never shrinks below 22px: drops a constant incline, then "+N more" keeping the record', async () => {
+  const { intervalLine } = await load('shareCard.js');
+  const measure = (t, font) => String(t).length * (parseFloat(/([\d.]+)px/.exec(font)[1]) * 0.6);
+  const px = (font) => parseFloat(/([\d.]+)px/.exec(font)[1]);
+  const ex = (n, inc) => ({ unit: 'mi', sets: Array.from({ length: n }, (_, k) => ({ duration: 300, distance: 0.5 + k / 100, incline: inc(k) })) });
+  // short: everything, incline kept
+  let l = intervalLine(ex(2, () => 2), new Set(), 562, measure);
+  assert.ok(px(l.font) >= 22 && l.segs.map(s => s[0]).join('').includes('2%'));
+  // a constant incline is dropped before anything else
+  l = intervalLine(ex(3, () => 1), new Set(), 562, measure);
+  assert.ok(px(l.font) >= 22);
+  assert.ok(!l.segs.map(s => s[0]).join('').includes('%'));
+  // 8 varied intervals: 22px, some shown, "+N more", the record (index 6) kept and amber
+  l = intervalLine(ex(8, k => k), new Set([6]), 562, measure);
+  const txt = l.segs.map(s => s[0]).join('');
+  assert.strictEqual(px(l.font), 22);
+  assert.match(txt, /\+\d+ more$/);
+  assert.ok(l.segs.some(([t, rec]) => rec && t.startsWith('5:00 · 0.56')), 'record interval kept');
+  assert.ok(measure(txt, l.font) <= 562);
 });

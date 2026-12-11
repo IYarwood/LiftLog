@@ -44,13 +44,14 @@ export function draftChanges(original, draft) {
       const o = orig.get(s.id) || { reps: null, weight: null, duration: null, distance: null, incline: null };
       const fields = {};
       const errors = [];
+      const cardio = ex.tracks === 'cardio';
       for (const f of fieldsOf(ex.tracks)) {
-        const err = setFieldError(f, s[f]);
+        const err = setFieldError(f, s[f], cardio ? ex.unit : undefined);
         if (err) { errors.push(err); continue; }
         if (norm(f, s[f]) === norm(f, o[f])) continue;
         if (isBlank(f, s[f])) {
           if (f === 'distance' || f === 'incline') { fields[f] = null; continue; }
-          errors.push('Enter a value or delete the set.'); continue;
+          errors.push(cardio && f === 'duration' ? 'Enter a time or delete the interval.' : 'Enter a value or delete the set.'); continue;
         }
         fields[f] = norm(f, s[f]);
       }

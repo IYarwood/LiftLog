@@ -24,7 +24,7 @@ const migration = fs.readFileSync(path.resolve(__dirname, '../migrations/2026-12
 const mapping = [...migration.replace(/--.*$/gm, '').matchAll(/\('([^']+)',\s*'([^']+)'\)/g)].map(m => [m[1], m[2]]);
 
 test('the fixed list, in display order', () => {
-  assert.deepStrictEqual(MUSCLE_GROUPS, ['chest', 'back', 'shoulders', 'arms', 'quads', 'hams/glutes', 'core', 'misc']);
+  assert.deepStrictEqual(MUSCLE_GROUPS, ['chest', 'back', 'shoulders', 'arms', 'quads', 'hams/glutes', 'core', 'cardio', 'misc']);
 });
 
 test('parseMuscleGroup: absent, null, valid (any case / padding), invalid', () => {
@@ -37,10 +37,14 @@ test('parseMuscleGroup: absent, null, valid (any case / padding), invalid', () =
   }
 });
 
-test('migration CHECK constraint lists exactly the same groups', () => {
+test('migration CHECK constraint lists exactly the same groups (cardio added by the cardio migration)', () => {
   const m = /CHECK \(muscle_group IN \(([^)]*)\)\)/.exec(migration);
   assert.ok(m, 'CHECK constraint present');
-  assert.deepStrictEqual(m[1].split(',').map(x => x.trim().replace(/'/g, '')), MUSCLE_GROUPS);
+  assert.deepStrictEqual(m[1].split(',').map(x => x.trim().replace(/'/g, '')), MUSCLE_GROUPS.filter(g => g !== 'cardio'));
+  const cardio = fs.readFileSync(path.resolve(__dirname, '../migrations/2026-12-11-cardio.sql'), 'utf8');
+  const c = /'exercises_muscle_group_check',\s*\$l\$\(([^)]*)\)\$l\$/.exec(cardio);
+  assert.ok(c, 'the cardio migration widens the CHECK');
+  assert.deepStrictEqual(c[1].split(',').map(x => x.trim().replace(/'/g, '')), MUSCLE_GROUPS);
 });
 
 test('mapping: keys lower-case, trimmed and unique; every group valid and not misc', () => {
@@ -102,7 +106,7 @@ test('POST /api/exercises with a group stores it (normalised) and returns it', a
   mock.method(pool, 'query', async (sql, params) => { captured = params; return { rows: [{ name: params[0], muscle_group: params[1] }] }; });
   const res = await auth(request(app).post('/api/exercises')).send({ name: 'seal row', group: 'BACK' });
   assert.strictEqual(res.status, 200);
-  assert.deepStrictEqual(captured, ['Seal Row', 'back', null]);
+  assert.deepStrictEqual(captured, ['Seal Row', 'back', null, null]);
   assert.deepStrictEqual(res.body, { ok: true, name: 'Seal Row', group: 'back', tracks: 'reps_weight' });
 });
 

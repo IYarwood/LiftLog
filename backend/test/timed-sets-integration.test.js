@@ -51,7 +51,7 @@ test('tracking types: the field lists (extensible), parse, defaults', () => {
   assert.deepStrictEqual(parseTracks(' TIME '), { tracks: 'time' });
   assert.deepStrictEqual(parseTracks(undefined), { tracks: undefined });
   assert.deepStrictEqual(parseTracks(null), { tracks: null });
-  for (const bad of ['cardio', '', 5, ['time']]) assert.ok(parseTracks(bad).error, JSON.stringify(bad));
+  for (const bad of ['run', '', 5, ['time']]) assert.ok(parseTracks(bad).error, JSON.stringify(bad));
 });
 
 test('validation: duration is whole seconds 0..9:59:59; strings like the other fields', () => {
@@ -163,7 +163,7 @@ describe('timed sets (integration, real test DB)', { skip }, () => {
     assert.strictEqual(res.body.tracks, 'time');
     res = await post('ann', '/api/exercises', { name: L('crunch') });
     assert.strictEqual(res.body.tracks, 'reps_weight', 'not sent = reps + lb');
-    assert.strictEqual((await post('ann', '/api/exercises', { name: L('x'), tracks: 'cardio' })).status, 400);
+    assert.strictEqual((await post('ann', '/api/exercises', { name: L('x'), tracks: 'swimming' })).status, 400);
 
     res = await get('ann', '/api/exercises?groups=1');
     const mine = Object.fromEntries(res.body.filter(e => e.name.startsWith(`Zzts_${tag}`)).map(e => [e.name, e.tracks]));

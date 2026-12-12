@@ -4,7 +4,7 @@
 // 5xx saves, so a 500 for bad input would be retried forever.
 // The frontend applies the same limits before sending (frontend/js/setFields.js).
 
-const { MAX_DURATION } = require('./tracking');
+const { MAX_DURATION, MAX_DISTANCE, MAX_INCLINE } = require('./tracking');
 
 const MAX_REPS = 9999;
 const MAX_WEIGHT = 9999.99;   // NUMERIC(6,2): 4 digits before the point
@@ -53,6 +53,7 @@ function isIsoDateTime(s) {
 //   duration: seconds, a whole number 0–MAX_DURATION (sets.duration_sec);
 //     same omit/clear rules. Which fields an exercise may use is checked by
 //     the route (validation/tracking.js), not here.
+//   distance / incline (cardio): 0–99999.99 (2 dp) / 0–40 % (1 dp); same rules.
 //   savedAt: omitted or null → unchanged (a saved set can't be un-saved).
 function parseSetFields(body) {
   body = body && typeof body === 'object' ? body : {};
@@ -82,6 +83,18 @@ function parseSetFields(body) {
   }
   if (!duration.omit) fields.duration = duration.value;
 
+  // Cardio: distance in the exercise's unit (2 dp), incline in % (1 dp).
+  const distance = readNumber(body, 'distance');
+  if (distance.bad || (distance.value != null && !(distance.value >= 0 && Math.round(distance.value * 100) / 100 <= MAX_DISTANCE))) {
+    return { error: `distance must be a number from 0 to ${MAX_DISTANCE}` };
+  }
+  if (!distance.omit) fields.distance = distance.value == null ? null : Math.round(distance.value * 100) / 100;
+  const incline = readNumber(body, 'incline');
+  if (incline.bad || (incline.value != null && !(incline.value >= 0 && incline.value <= MAX_INCLINE))) {
+    return { error: `incline must be a number from 0 to ${MAX_INCLINE} (%)` };
+  }
+  if (!incline.omit) fields.incline = incline.value == null ? null : Math.round(incline.value * 10) / 10;
+
   if (body.savedAt !== undefined && body.savedAt !== null) {
     if (!isIsoDateTime(body.savedAt)) {
       return { error: 'savedAt must be an ISO-8601 date-time, e.g. 2026-11-22T01:00:00.000Z' };
@@ -91,4 +104,4 @@ function parseSetFields(body) {
   return { fields };
 }
 
-module.exports = { MAX_REPS, MAX_WEIGHT, MAX_DURATION, parseSetFields, isIsoDateTime };
+module.exports = { MAX_REPS, MAX_WEIGHT, MAX_DURATION, MAX_DISTANCE, MAX_INCLINE, parseSetFields, isIsoDateTime };

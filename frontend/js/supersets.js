@@ -8,7 +8,7 @@
 // server (backend/src/db/supersets.js): a group is contiguous and has at
 // least 2 exercises, otherwise it isn't a group.
 import { setFieldNumber } from './setFields.js?v=dev';
-import { parseDuration, fmtTimedSet } from './timed.js?v=dev';
+import { parseDuration, fmtTimedSet, fmtCardioSet, hasWeight, isCardio } from './timed.js?v=dev';
 
 // Does a row hold its main value: reps, or (timed) a time?
 const hasMain = (s) => setFieldNumber(s.reps) > 0 || parseDuration(s.duration) > 0;
@@ -165,7 +165,7 @@ export function carryFills(list) {
     for (const ex of u.exercises) {
       (ex.sets || []).forEach((s, k) => {
         if (s.savedAt || !hasMain(s) || setFieldNumber(s.weight) !== null) return;
-        if (ex.tracks === 'time') return;   // logs no weight
+        if (!hasWeight(ex.tracks)) return;   // logs no weight (time only, cardio)
         const w = carryWeight(ex, k);
         if (w > 0) out.push({ exId: ex.id, setId: s.id, weight: w });
       });
@@ -175,9 +175,11 @@ export function carryFills(list) {
 }
 
 // One history/share cell: "8 × 135", or "10" for bodyweight / no weight;
-// a timed set "0:35 × 10" / "0:35".
-export function roundCell(set) {
+// a timed set "0:35 × 10" / "0:35"; a cardio interval (pass the exercise)
+// "20:00 · 1.5 mi · 8%".
+export function roundCell(set, ex = null) {
   if (!set) return '—';
+  if (ex && isCardio(ex.tracks)) return fmtCardioSet(set, ex.unit);
   if (parseDuration(set.duration) > 0) return fmtTimedSet(set);
   const r = setFieldNumber(set.reps), w = setFieldNumber(set.weight);
   if (!(r > 0) && !(w > 0)) return '—';

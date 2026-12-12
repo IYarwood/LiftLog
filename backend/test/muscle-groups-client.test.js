@@ -87,7 +87,7 @@ test('chipCounts', async () => {
   const { libraryFrom, chipCounts } = await load();
   const { names, groups } = libraryFrom(LIST);
   assert.deepStrictEqual(chipCounts(names, groups), {
-    all: 9, chest: 2, back: 2, shoulders: 1, arms: 0, quads: 1, 'hams/glutes': 0, core: 0, misc: 3,
+    all: 9, chest: 2, back: 2, shoulders: 1, arms: 0, quads: 1, 'hams/glutes': 0, core: 0, cardio: 0, misc: 3,
   });
 });
 

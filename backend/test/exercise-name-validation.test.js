@@ -112,7 +112,7 @@ test('POST /api/sessions/:id/exercises adds a library exercise unchanged', async
     .send({ id: 'ex1', name: 'Bench Press', position: 2 });
   assert.strictEqual(res.status, 200);
   // position is assigned server-side (MAX + 1), the client's value is ignored
-  assert.deepStrictEqual(insert().params, ['ex1', 's1', 'Bench Press', 'reps_weight']);   // + what it tracks (library, else reps + lb)
+  assert.deepStrictEqual(insert().params, ['ex1', 's1', 'Bench Press', 'reps_weight', null]);   // + what it tracks (library, else reps + lb), unit (cardio only)
 });
 
 test('POST /api/sessions/:id/exercises trims the name before inserting', async () => {

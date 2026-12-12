@@ -1,11 +1,25 @@
 const pool = require('./pool');
-const { tracksOf } = require('../validation/tracking');
+const { tracksOf, unitOf, isCardio } = require('../validation/tracking');
 
 // sets.weight is NUMERIC(6,2), which node-postgres returns as a string
 // ("225.00"). Send it as a JSON number (225, 225.5, 102.25) so every client
 // view shows it without trailing zeros. null stays null.
 function toWeight(w) {
   return w === null || w === undefined ? null : Number(w);
+}
+
+// Cardio (validation/tracking.js): a set's distance (in the exercise's unit)
+// and incline (%), and their planned targets; the exercise's unit. Only on a
+// cardio exercise, so other exercises' JSON is unchanged. NUMERIC -> number.
+function cardioSetFields(tracks, s) {
+  if (!isCardio(tracks)) return {};
+  return {
+    distance: toWeight(s.distance), incline: toWeight(s.incline),
+    targetDistance: toWeight(s.target_distance), targetIncline: toWeight(s.target_incline),
+  };
+}
+function cardioExFields(ex) {
+  return isCardio(ex.tracks) ? { unit: unitOf(ex.distance_unit) } : {};
 }
 
 // Hydrate many already-fetched session rows (exercises + sets) in two queries
@@ -41,6 +55,7 @@ async function hydrateSessions(rows) {
       // Timed sets: seconds (null otherwise); planned rows' target time.
       duration: s.duration_sec ?? null,
       targetDuration: s.target_duration ?? null,
+      _s: s,
     });
   }
   const exBySession = new Map();
@@ -51,9 +66,10 @@ async function hydrateSessions(rows) {
       name: ex.name,
       // What it logs (validation/tracking.js), as copied when it was added.
       tracks: tracksOf(ex.tracks),
+      ...cardioExFields(ex),
       ...(ex.superset_id ? { supersetId: ex.superset_id } : {}),   // only when linked
       ...(ex.superset_id && ex.round_offset > 0 ? { roundOffset: ex.round_offset } : {}),
-      sets: setsByEx.get(ex.id) || [],
+      sets: (setsByEx.get(ex.id) || []).map(({ _s, ...set }) => ({ ...set, ...cardioSetFields(ex.tracks, _s) })),
     });
   }
 
@@ -70,4 +86,4 @@ async function hydrateSessions(rows) {
   });
 }
 
-module.exports = { hydrateSessions, toWeight };
+module.exports = { hydrateSessions, toWeight, cardioSetFields, cardioExFields };

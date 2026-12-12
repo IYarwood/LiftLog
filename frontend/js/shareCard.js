@@ -507,8 +507,9 @@ export function layoutCard(model, measure) {
 // A cardio row's intervals line: "5:00 · 0.25 · 0% → 20:00 · 1.17 · 8%",
 // never smaller than IV_MIN_PX. Too long: the incline goes when it's 0 or
 // the same in every interval (the incline cell shows it); still too long:
-// the intervals that fit, in order, then " +N more" — always keeping the
-// record ones (amber). Returns { font, segs: [[text, isRecord], ...] }.
+// the intervals that fit, in order, with the number skipped where the gap is
+// ("4:00 · 1,000 → +1 → 4:00 · 1,040") — always keeping the record ones
+// (amber). Returns { font, segs: [[text, isRecord], ...] }.
 const IV_MIN_PX = 22;
 export function intervalLine(ex, recs, maxW, measure) {
   const sep = ' → ';
@@ -516,17 +517,23 @@ export function intervalLine(ex, recs, maxW, measure) {
   const sameInc = incs.every(v => v === incs[0]) || incs.every(v => !v);
   const partsOf = (withInc) => ex.sets.map(s => [fmtSecs(s.duration), s.distance ? fmtDistance(s.distance, ex.unit) : '',
     withInc && s.incline != null && Number(s.incline) > 0 ? fmtIncline(s.incline) : ''].filter(Boolean).join(' · '));
-  const segsOf = (parts, idx, more) => {
+  const n = ex.sets.length;
+  const segsOf = (parts, idx) => {
     const segs = [];
-    // a skipped interval between two shown ones reads " … ", not " → "
-    idx.forEach((k, j) => { if (j) segs.push([k - idx[j - 1] > 1 ? ' … ' : sep, false]); segs.push([parts[k], recs.has(k)]); });
-    if (more > 0) segs.push([` +${more} more`, false]);
+    idx.forEach((k, j) => {
+      const gap = k - (j ? idx[j - 1] + 1 : 0);
+      if (gap > 0) segs.push([`${j ? sep : ''}+${gap}${sep}`, false]);
+      else if (j) segs.push([sep, false]);
+      segs.push([parts[k], recs.has(k)]);
+    });
+    const tail = n - 1 - (idx.length ? idx[idx.length - 1] : -1);
+    if (tail > 0) segs.push([`${idx.length ? sep : ''}+${tail}`, false]);
     return segs;
   };
   const width = (segs, font) => segs.reduce((a, [t]) => a + measure(t, font), 0);
   const all = ex.sets.map((_, k) => k);
   for (const withInc of sameInc ? [true, false] : [true]) {
-    const segs = segsOf(partsOf(withInc), all, 0);
+    const segs = segsOf(partsOf(withInc), all);
     const font = fitFont(segs.map(s => s[0]).join(''), FONTS.reps, maxW, measure);
     if (sizeOf(font) >= IV_MIN_PX) return { font, segs };
   }
@@ -536,10 +543,10 @@ export function intervalLine(ex, recs, maxW, measure) {
   for (const k of all) {
     if (idx.includes(k)) continue;
     const next = [...idx, k].sort((a, b) => a - b);
-    if (width(segsOf(parts, next, all.length - next.length), font) > maxW) break;
+    if (width(segsOf(parts, next), font) > maxW) break;
     idx = next;
   }
-  return { font, segs: segsOf(parts, idx, all.length - idx.length) };
+  return { font, segs: segsOf(parts, idx) };
 }
 
 function badgeWidth(measure) { return measure('PR', FONTS.badge) + 24; }

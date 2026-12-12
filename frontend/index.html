@@ -676,8 +676,8 @@
   .cv-done .cv-sum { font-size: 12px; color: var(--text-m); padding: 8px 0; font-variant-numeric: tabular-nums; line-height: 1.5; }
   .cv-done .cv-t { color: var(--text); }
   .ex-target .nowrap, .cv-sum .nowrap { white-space: nowrap; }
-  .ex-foot .btn-ghost { white-space: nowrap; }
-  .btn-ghost.timer[hidden] { display: none; }
+  .ex-foot .btn-ghost { white-space: nowrap; letter-spacing: 0; padding-left: 6px; padding-right: 6px; }
+  .btn-ghost.timer[aria-disabled="true"] { opacity: .35; pointer-events: none; }
   .ss-stats .stat-tag { align-items: flex-start; }
   .cv-tot { border-top: 1px solid var(--border); margin-top: 4px; padding-top: 2px; }
   .cv-tot:empty { display: none; }
@@ -2059,7 +2059,8 @@ function updateSetField(exId, setId, field, val) {
   queueSetFields(setSaves, setId, { sessionId: active.id, exId, setId }, { [field]: val }, cu(ex));
   if (isCardio(ex.tracks)) updateCardioLive(ex, s);
   // "start timer" is for a row with no time yet: gone once one is typed.
-  if (field === 'duration') { const b = el('tbtn-' + setId); if (b) b.hidden = parseDuration(val) > 0; }
+  // (Dimmed, not removed: the card must not jump while the keyboard is up.)
+  if (field === 'duration') { const b = el('tbtn-' + setId); if (b) b.setAttribute('aria-disabled', String(parseDuration(val) > 0)); }
 }
 
 function setRowLocked(setId, locked) {
@@ -2787,8 +2788,8 @@ function supersetCardHtml(u, flashSetId) {
   // Planned: "target 4 rounds · 8 @ 135 + 8" (same parts as the plan line)
   const planned = exs.map(e => e.sets.find(s => s.targetReps != null || s.targetDuration != null));
   const targetHtml = planned.some(Boolean)
-    ? `<div class="ex-target">target ${plural(rounds.length, 'round')} · ${esc(supersetParts(planned.map((p, k) => p && { reps: p.targetReps, duration: p.targetDuration, weight: p.targetWeight,
-        ...(isCardio(exs[k].tracks) ? { distance: p.targetDistance, incline: p.targetIncline, unit: exU(exs[k]) } : {}) })))}</div>` : '';
+    ? `<div class="ex-target">target ${plural(rounds.length, 'round')} · ${planned.map((p, k) => `<span class="nowrap">${esc(supersetParts([p && { reps: p.targetReps, duration: p.targetDuration, weight: p.targetWeight,
+        ...(isCardio(exs[k].tracks) ? { distance: p.targetDistance, incline: p.targetIncline, unit: exU(exs[k]) } : {}) }]))}</span>`).join(' + ')}</div>` : '';   // a line breaks between members, never inside one
   // Exercises logging different things (plank TIME, crunch REPS) each get
   // their own column headers; otherwise one header row for the card.
   const mixed = exs.some(e => trk(e) !== trk(exs[0]));
@@ -2972,8 +2973,29 @@ function renderDetail() {
 function detailSupersetHtml(exs) {
   const rounds = supersetRounds(exs);
   // PRs (my own workouts only), by the same rules as the share image.
-  const prNames = detailOwner || !detailSession.finishedAt ? []
-    : buildShareModel(detailSession, sessions, me).exercises.filter(m => m.group != null && m.pr >= 0 && exs.some(e => sameName(e.name, m.name))).map(m => m.name);
+  // The record set of each exercise: its index in ex.sets (the share model
+  // counts only logged sets), and the note like a solo card's.
+  const recs = new Map(), notes = [];
+  if (!detailOwner && detailSession.finishedAt) {
+    const model = buildShareModel(detailSession, sessions, me).exercises;
+    for (const ex of exs) {
+      const m = model.find(x => x.group != null && sameName(x.name, ex.name));
+      if (!m || m.pr < 0) continue;
+      const logged = ex.sets.map((s, k) => k).filter(k => {
+        const s = ex.sets[k];
+        return isTimed(trk(ex)) ? Number(s.duration) > 0 : Number(s.weight) > 0 || Number(s.reps) > 0;
+      });
+      const k = logged[m.pr];
+      if (k === undefined) continue;
+      recs.set(ex.id, k);
+      const round = k + (ex.roundOffset > 0 ? ex.roundOffset : 0) + 1, nm = ex.name.toLowerCase();
+      notes.push(!m.cardio ? `round ${round} ${nm} set a new personal record`
+        : m.prs.pace === m.pr ? `round ${round} ${nm} set a new best pace for ${exU(ex) === 'm' ? '500 m' : '1 mi'} or more`
+        : m.prs.farthest === m.pr ? `round ${round} ${nm} went farther than ever` : `round ${round} ${nm} was your longest yet`);
+    }
+  }
+  const prNames = [...recs.keys()];
+  const amb = (c) => (recs.get(c.ex.id) === c.k ? ' style="color:var(--warn)"' : '');
   const cell = (c) => {
     if (!c) return '<div class="detail-cell dim">—</div>';
     const r = setFieldNumber(c.set.reps), w = setFieldNumber(c.set.weight);
@@ -2981,15 +3003,15 @@ function detailSupersetHtml(exs) {
       const n = cvNums(c.set);
       if (!(n.duration > 0)) return '<div class="detail-cell dim">—</div>';
       const sub = [fmtDistUnit(n.distance, exU(c.ex)), fmtIncline(n.incline)].filter(Boolean).join(' · ');
-      return `<div class="detail-cell wc">${esc(fmtSecs(n.duration))}${sub ? ` <span class="x cvx">${esc(sub)}</span>` : ''}</div>`;
+      return `<div class="detail-cell wc"${amb(c)}>${esc(fmtSecs(n.duration))}${sub ? ` <span class="x cvx"${amb(c)}>${esc(sub)}</span>` : ''}</div>`;
     }
     if (isTimed(trk(c.ex))) {   // "0:35 × 10" / "0:35"
       const d = parseDuration(c.set.duration);
       if (!(d > 0)) return '<div class="detail-cell dim">—</div>';
-      return `<div class="detail-cell wc">${esc(fmtSecs(d))}${w > 0 ? ` <span class="x"><i>×</i> ${esc(w)}</span>` : ''}</div>`;
+      return `<div class="detail-cell wc"${amb(c)}>${esc(fmtSecs(d))}${w > 0 ? ` <span class="x"><i>×</i> ${esc(w)}</span>` : ''}</div>`;
     }
     if (!(r > 0) && !(w > 0)) return '<div class="detail-cell dim">—</div>';
-    return `<div class="detail-cell wc">${esc(r > 0 ? r : 0)}${w > 0 ? ` <span class="x"><i>×</i> ${esc(w)}</span>` : ''}</div>`;
+    return `<div class="detail-cell wc"${amb(c)}>${esc(r > 0 ? r : 0)}${w > 0 ? ` <span class="x"${amb(c)}><i>×</i> ${esc(w)}</span>` : ''}</div>`;
   };
   const time = (r) => {
     const t = r.cells.map(c => c && c.set.savedAt).filter(Boolean).sort()[0];
@@ -3022,7 +3044,7 @@ function detailSupersetHtml(exs) {
         <div class="detail-head">AT</div>
         ${rounds.map(r => `<div class="detail-cell">${r.index + 1}</div>${r.cells.map(cell).join('')}<div class="detail-cell dim">${time(r)}</div>`).join('')}
       </div>
-      ${prNames.length ? `<div class="pr-note">new record: ${esc(prNames.map(n => n.toLowerCase()).join(', '))}</div>` : ''}
+      ${notes.length ? `<div class="pr-note">${esc(notes.join('; '))}</div>` : ''}
       <div class="stat-row wrap ss-stats" style="margin-top:12px; padding-top:10px; border-top:1px solid var(--border);">
         <div class="stat-tag"><span class="stat-label">rounds</span><span class="stat-val">${rounds.length}</span></div>
         ${stats}
@@ -3369,7 +3391,12 @@ async function doneEditing() {
       const msg = el('seterr-' + b.setId);
       if (msg) msg.textContent = b.message;
     }
-    alert(`Fix the highlighted set values first.\n${SET_LIMITS_MSG}`);
+    // Cardio: say what's wrong with those intervals (a missing time, metres...);
+    // lifts keep the reps / weight limits.
+    const cv = invalid.filter(b => isCardio((editDraft.exercises.find(e => e.id === b.exId) || {}).tracks));
+    alert(cv.length === invalid.length
+      ? `Fix the highlighted intervals first.\n${[...new Set(cv.map(b => b.message))].join(' ')}`
+      : `Fix the highlighted set values first.\n${SET_LIMITS_MSG}`);
     return;
   }
   savingEdits = true;
@@ -5210,7 +5237,9 @@ function renderOverlay() {
     const label = overlayParsed.superset ? `${supersetTitle(ex)} · ${fmtSupersetTarget(ex)}` : `${ex[0].name} · ${fmtTarget(ex[0])}`;
     createBtn.innerHTML = `<button class="ex-create-btn" onclick="addParsedLine()">＋ add ${overlayParsed.superset ? 'superset ' : ''}${esc(label)}</button>`;
   } else if (knownLead && isCardio(exTracksOf(knownLead))) {
-    createBtn.innerHTML = `<div class="create-note">Not understood. A cardio line is a time, then distance (mi, km or m) and incline (%), e.g. "${esc(knownLead)} 30:00 @ 8%, 2 mi". There is no pace or speed.</div>`;
+    const u = exUnitOf(knownLead) || 'mi';
+    const eg = u === 'm' ? '20:00, 4000m' : u === 'km' ? '30:00 @ 8%, 5 km' : '30:00 @ 8%, 2 mi';
+    createBtn.innerHTML = `<div class="create-note">Not understood. A cardio line is a time, then distance (mi, km or m) and incline (%), e.g. "${esc(knownLead)} ${eg}". There is no pace or speed.</div>`;
   } else if (filter && !lineLike && !exercises.some(e => e.toLowerCase() === filter.toLowerCase())) {
     // A name like "Hollow Hold" starts as a timed exercise, "Treadmill" as
     // cardio (js/timed.js); anything created in the cardio chip is cardio.

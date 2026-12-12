@@ -239,11 +239,12 @@ test('round 1: share intervals line never shrinks below 22px: drops a constant i
   l = intervalLine(ex(3, () => 1), new Set(), 562, measure);
   assert.ok(px(l.font) >= 22);
   assert.ok(!l.segs.map(s => s[0]).join('').includes('%'));
-  // 8 varied intervals: 22px, some shown, "+N more", the record (index 6) kept and amber
+  // 8 varied intervals: 22px, some shown, the skipped count where the gap is, the record (index 6) kept and amber
   l = intervalLine(ex(8, k => k), new Set([6]), 562, measure);
   const txt = l.segs.map(s => s[0]).join('');
   assert.strictEqual(px(l.font), 22);
-  assert.match(txt, /\+\d+ more$/);
+  assert.match(txt, / → \+\d+ → 5:00 · 0\.56/, 'the gap before the record says how many are skipped');
+  assert.match(txt, / → \+1$/, 'the one after the record too');
   assert.ok(l.segs.some(([t, rec]) => rec && t.startsWith('5:00 · 0.56')), 'record interval kept');
   assert.ok(measure(txt, l.font) <= 562);
 });

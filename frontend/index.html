@@ -530,6 +530,54 @@
   .set-input.ph-xs { padding-left: 1px; padding-right: 1px; }
   .set-input.ph-xs::placeholder { font-size: 10.5px; letter-spacing: -0.3px; }
   .set-err.hint { color: var(--text); }
+  /* Drop sets: a drop is a child of one set — same columns, one step in,
+     marked ↓ and tied to its set by a 1px elbow. No new hue: it turns green
+     when saved, like any set; never amber. */
+  .set-row.drop { grid-template-columns: 20px 12px 1fr 1fr 56px 44px; margin-top: -2px; }
+  .edit-set-row.drop { grid-template-columns: 20px 12px 1fr 1fr 44px; margin-top: -2px; }
+  .set-row.drop .rail, .edit-set-row.drop .rail { align-self: stretch; position: relative; }
+  .set-row.drop .rail::before, .edit-set-row.drop .rail::before { content: ''; position: absolute; left: 2px; top: -10px; bottom: 50%; width: 10px;
+    border-left: 1px solid var(--border-h); border-bottom: 1px solid var(--border-h); border-bottom-left-radius: 5px; }
+  .set-row.drop .set-num, .edit-set-row.drop .set-num { color: var(--text-m); font-size: 14px; }
+  .set-row.drop .set-num.saved { color: var(--accent-t); }
+  .set-row.drop .set-input, .edit-set-row.drop .set-input { font-size: 15px; }
+  .set-row.drop .set-input.saved { color: var(--text-m); }
+  .set-row.drop + .set-err { margin-left: 36px; }
+  .set-input.focus { border-color: var(--accent) !important; }
+  .set-input.prefill::placeholder { color: var(--text-m); }
+  .drop-add { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin: -6px 0 2px 36px; padding: 0 12px;
+    background: none; border: 0; font-family: var(--mono); font-size: 11px; letter-spacing: .5px; color: var(--text-m); }
+  .drop-add i { font-style: normal; font-size: 14px; color: var(--text-m); }
+  .drop-add span { border-bottom: 1px dashed var(--border-h); padding-bottom: 1px; }
+  .drop-add:active span { color: var(--text); }
+  .drop-add.ed { margin-top: -4px; }
+  .drop-line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; width: 100%; min-height: 44px; margin: -8px 0 4px; padding: 0 0 0 36px;
+    background: none; border: 0; border-bottom: 1px solid var(--border); font-family: var(--mono); font-size: 12px; color: var(--text-d); text-align: left; position: relative; }
+  .drop-line::before { content: ''; position: absolute; left: 9px; top: 0; height: 50%; width: 14px;
+    border-left: 1px solid var(--border-h); border-bottom: 1px solid var(--border-h); border-bottom-left-radius: 5px; }
+  .drop-line b { color: var(--text); font-weight: 400; }
+  .drop-line .ar { color: var(--text-m); margin-right: 4px; }
+  .drop-line .ed { margin-left: auto; padding-right: 14px; font-size: 10px; color: var(--text-d); }
+  .drop-line:active { background: var(--surface); }
+  .detail-cell.dr { color: var(--text-m); border-bottom-style: dashed; padding-top: 5px; padding-bottom: 5px; font-size: 12px; }
+  .detail-cell.dr.n { font-size: 13px; }
+  .detail-cell.dr.w { color: var(--accent-t); opacity: .75; }
+  .detail-cell .sub, .round-done .c .sub { display: block; font-size: 11px; color: var(--text-m); margin-top: 2px; }
+  .detail-cell .sub i { font-style: normal; color: var(--text-d); }
+  .dtag { font-size: 10px; color: var(--text-m); margin-left: 2px; letter-spacing: 0; }
+  .dp-block { margin-top: 12px; padding: 4px 0 2px 12px; border-left: 1px solid var(--border-h); }
+  .dp-head { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; }
+  .dp-head .lbl { font-size: 11px; color: var(--text-m); }
+  .ex-del.sm { font-size: 17px; margin-right: -6px; }
+  .seg-mini { display: inline-flex; border: 1px solid var(--border-h); border-radius: 7px; overflow: hidden; margin-top: 12px; }
+  .seg-mini button { min-height: 44px; padding: 0 12px; background: none; border: 0; font-family: var(--mono); font-size: 11px; color: var(--text-d); }
+  .seg-mini button.on { background: var(--accent-dim); color: var(--accent-t); }
+  .link-btn.dp { color: var(--text-m); }
+  .link-row.pe-links { justify-content: flex-start; margin-top: 6px; }
+  .link-row.wrap { flex-wrap: wrap; gap: 0 18px; }
+  .plan-line.wd .n { flex: 1 1 40%; }
+  .plan-line.wd .t { flex: 0 1 60%; min-width: 0; text-align: right; }
+  .plan-line .t .d { color: var(--text-m); }
   .nowrap { white-space: nowrap; }
   .ex-card .btn-ghost { min-height: 44px; }
   .plan-rel { font-family: var(--mono); font-size: 11px; letter-spacing: 0; color: var(--text-d); margin-left: 8px; white-space: nowrap; }
@@ -904,8 +952,9 @@ import { isCardio, UNITS, UNIT_KEYS, unitOf, unitsFrom, guessUnit, fmtDistance, 
 import { TRACKING, TRACKS, tracksOf, fieldsOf, isTimed, hasWeight, fmtSecs, parseDuration, timeInputText, normalizeTimeText, guessTracks, guessWord, tracksFrom, timedStats, fmtTimedSet, timerElapsed, timerView, loadTimer, saveTimer, clearTimer, stepDuration, targetDurationError, DEFAULT_DURATION } from './js/timed.js?v=dev';
 import { makeDraft, draftChanges, hasDraftChanges } from './js/editDraft.js?v=dev';
 import { buildShareModel, shareCaption, shareFileName, shareCacheKey, hasShareableSets, renderShareImage, priorCardioSets } from './js/shareCard.js?v=dev';
-import { PLAN_LIMITS, DEFAULT_TARGET, finishedCopy, setSaveValues, hasLoggedSet, plural, targetError, stepTarget, fmtTarget, localISODate, addDays, planDate, relativeDay, planLines, parsePlanLine, fmtSupersetTarget, supersetParts, fmtIntervals, fmtInterval } from './js/plans.js?v=dev';
+import { PLAN_LIMITS, DEFAULT_TARGET, finishedCopy, setSaveValues, hasLoggedSet, plural, targetError, stepTarget, fmtTarget, localISODate, addDays, planDate, relativeDay, planLines, parsePlanLine, fmtSupersetTarget, supersetParts, fmtIntervals, fmtInterval, parsedDropsText } from './js/plans.js?v=dev';
 import { MUSCLE_GROUPS, CHIPS, libraryFrom, groupFor, sheetView, chipCounts, manageSections, workoutGroups, loadChip, saveChip } from './js/muscleGroups.js?v=dev';
+import { MAX_DROPS, canDrop, dropsOf, nextDropWeight, suggestDrop, rowWeight, dropSaveValues, fmtDrop, dropHeavier, loggedDrops, dropCount, fmtPlanDrops, dropSetIndexes } from './js/drops.js?v=dev';
 import { supersetUnits, normalizeGroups, supersetTitle, linkWithNext, unlinkBefore, splitGroup, moveUnit, insertAfterUnit, supersetMap, supersetRounds, supersetRoundCount, roundDone, carryWeight, carryFills, setGroup } from './js/supersets.js?v=dev';
 
 // ─── State ────────────────────────────────────────────────────────────────────
@@ -972,6 +1021,10 @@ let ssAnchorId = null;        // "+ superset": exercise the picker links the pic
 let ssBusy = false;
 let ssPlanAnchor = -1;        // same in the plan editor (index; overlayMode 'plan-superset')
 const openRounds = new Set(); // finished superset rounds unfolded by a tap ("<groupId>:<index>")
+// Drop sets (js/drops.js): "↓ add drop" shows under the set saved last (and
+// moves under its newest drop); its other sets' drops fold to one line.
+let dropOpenFor = null;       // set id the "↓ add drop" link belongs to (null = the latest saved set)
+const openDrops = new Set();  // sets whose folded drops were opened by a tap
 let overlayParsed = null;     // plan editor: the typed "Dips + Push-Up 3 × 10 + 10" line, parsed
 // Chain-link icon (superset joints / tags).
 const CHAIN = `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/></svg>`;
@@ -1046,14 +1099,16 @@ function cardioHistory(name, unit) {
 // else time ("Treadmill 1.4 mi", "Elliptical 35:00"), in a cool slate.
 function exercisePills(s) {
   return supersetUnits(s.exercises || []).map(u => {
-    if (u.group) return `<span class="pill ss2">${esc(supersetTitle(u.exercises))}</span>`;
+    const nd = u.exercises.reduce((a, e) => a + (canDrop(e.tracks) ? dropCount(e) : 0), 0);
+    const dtag = nd ? ` <span class="dtag" aria-label="${nd} drop${nd === 1 ? '' : 's'}">↓${nd}</span>` : '';
+    if (u.group) return `<span class="pill ss2">${esc(supersetTitle(u.exercises))}${dtag}</span>`;
     const ex = u.exercises[0];
     if (isCardio(ex.tracks)) {
       const t = cardioTotals((ex.sets || []).map(cvNums), exU(ex));
       const head = !t ? '' : t.distance ? fmtDistUnit(t.distance, exU(ex)) : fmtSecs(t.time);
       return `<span class="pill cv">${esc(ex.name)}${head ? ` <b>${esc(head)}</b>` : ''}</span>`;
     }
-    return `<span class="pill">${esc(ex.name)}</span>`;
+    return `<span class="pill">${esc(ex.name)}${dtag}</span>`;
   }).join('');
 }
 // Exercise names match ignoring case everywhere ("Squat" == "squat"): the
@@ -1311,7 +1366,8 @@ async function finishSession() {
       exercises: finishedCopy(sess).exercises.map(ex => ({
         ...ex,
         sets: ex.sets.map(st => ({ ...st, reps: setFieldNumber(st.reps), weight: setFieldNumber(st.weight), duration: parseDuration(st.duration),
-          ...(isCardio(ex.tracks) ? { distance: setFieldNumber(st.distance), incline: setFieldNumber(st.incline) } : {}) })),
+          ...(isCardio(ex.tracks) ? { distance: setFieldNumber(st.distance), incline: setFieldNumber(st.incline) } : {}),
+          ...(st.drops ? { drops: st.drops.map(({ _pending, ...d }) => ({ ...d, reps: setFieldNumber(d.reps), weight: setFieldNumber(d.weight), duration: parseDuration(d.duration) })) } : {}) })),
       })),
     };
     sessions = [done, ...sessions];
@@ -1452,7 +1508,7 @@ async function fetchActive() {
 // the server answers 'moved' and retargetSave() sends it where the row is now.
 function rowIn(sess, t) {
   return !!sess && sess.id === t.sessionId &&
-    sess.exercises.some(e => e.sets.some(s => s.id === t.setId));
+    sess.exercises.some(e => e.sets.some(s => s.id === t.setId || dropsOf(s).some(d => d.id === t.setId)));
 }
 // The server has no live workout (finished/discarded on another device: don't
 // keep showing — and writing to — a ghost), or a different one (started on
@@ -1492,9 +1548,9 @@ function recheckLive() {
 function adoptActive(fresh) {
   if (!(fresh && active && fresh.id === active.id)) return;
   const local = new Map();
-  for (const ex of active.exercises) for (const st of ex.sets) local.set(st.id, st);
+  for (const ex of active.exercises) for (const st of ex.sets) { local.set(st.id, st); for (const d of dropsOf(st)) local.set(d.id, d); }
   for (const ex of fresh.exercises || []) {
-    for (const st of ex.sets || []) {
+    for (const st of (ex.sets || []).flatMap(x => [x, ...dropsOf(x)])) {
       const f = setSaves.pendingFields(st.id);
       // Queued values show; a queued savedAt doesn't: ✓ only once the server has it.
       if (f) for (const [k, v] of Object.entries(f)) if (k !== 'savedAt') st[k] = v ?? '';
@@ -1888,6 +1944,23 @@ async function addParsedToWorkout(r) {
           : timed
           ? { id: setId, reps: '', weight: '', duration: '', savedAt: null, targetReps: null, targetDuration: x.duration, targetWeight: tw }
           : { id: setId, reps: '', weight: '', duration: '', savedAt: null, targetReps: x.reps, targetWeight: x.weight ?? null });
+        // Planned drops ("… drop 4 @ 135"): drop rows under the last (or every) set.
+        if (x.drops && x.drops.length && canDrop(item.tracks) && dropSetIndexes(x.sets, x.dropsOn).includes(k)) {
+          const drops = [];
+          for (let j = 0; j < x.drops.length; j++) {
+            const pd = x.drops[j], dropId = uid();
+            const t = timed ? { targetDuration: pd.duration ?? null } : { targetReps: pd.reps ?? null };
+            try {
+              await POST(`/sessions/${sid}/exercises/${id}/sets?live=1`, { id: dropId, parentSetId: setId, ...t, targetWeight: pd.weight ?? null });
+            } catch (err) {
+              if (isFinishedErr(err)) { await workoutFinishedElsewhere(); return; }
+              await reloadActive();
+              return;
+            }
+            drops.push({ id: dropId, reps: '', weight: '', duration: '', savedAt: null, targetReps: null, targetDuration: null, ...t, targetWeight: pd.weight ?? null, dropIndex: j + 1 });
+          }
+          item.sets[item.sets.length - 1].drops = drops;
+        }
       }
       prev = id;
     }
@@ -1972,7 +2045,7 @@ const setSaves = createSaveQueue(
 function markSetSaved(target, fields) {
   if (!active || active.id !== target.sessionId) return;
   for (const ex of active.exercises) {
-    const st = ex.sets.find(x => x.id === target.setId);
+    const st = ex.sets.find(x => x.id === target.setId) || dropIn(ex, target.setId);
     if (!st) continue;
     if (st.savedAt) return;
     Object.assign(st, { reps: fields.reps ?? st.reps, weight: fields.weight ?? st.weight, duration: fields.duration ?? st.duration,
@@ -2038,24 +2111,30 @@ function showEmptySetHint(setId, timed = false) {
 // First unsaved set in the active workout holding a value that can't be saved.
 function firstInvalidSet() {
   for (const ex of active?.exercises || []) {
-    for (const s of ex.sets) if (!s.savedAt && setErrorText(s, cu(ex))) return { exId: ex.id, setId: s.id };
+    for (const s of ex.sets) {
+      if (!s.savedAt && setErrorText(s, cu(ex))) return { exId: ex.id, setId: s.id };
+      for (const d of dropsOf(s)) if (!d.savedAt && setErrorText(d, cu(ex))) return { exId: ex.id, setId: d.id };
+    }
   }
   return null;
 }
 // Does the save target still exist in the active workout?
 function setExists(t) {
   return !!active && active.id === t.sessionId &&
-    active.exercises.some(e => e.id === t.exId && e.sets.some(s => s.id === t.setId));
+    active.exercises.some(e => e.id === t.exId && e.sets.some(s => s.id === t.setId || dropsOf(s).some(d => d.id === t.setId)));
 }
 
 function updateSetField(exId, setId, field, val) {
   if (!active) return;
   const ex = active.exercises.find(e => e.id === exId);
   if (!ex) return;
-  const s = ex.sets.find(s => s.id === setId);
+  const s = ex.sets.find(s => s.id === setId) || dropIn(ex, setId);
   if (!s) return;
   s[field] = val;
   showSetErrors(setId, s);
+  if (s.dropIndex !== undefined) dropHint(ex, setId);
+  // A drop still being created: its values are sent once it exists (addDrop).
+  if (s._pending) return;
   queueSetFields(setSaves, setId, { sessionId: active.id, exId, setId }, { [field]: val }, cu(ex));
   if (isCardio(ex.tracks)) updateCardioLive(ex, s);
   // "start timer" is for a row with no time yet: gone once one is typed.
@@ -2142,6 +2221,9 @@ async function saveSet(exId, setId) {
   if (!vals) return;
   Object.assign(s, vals);
   if (timerFilledId === setId) timerFilledId = null;
+  // "↓ add drop" moves under this set; other sets' drops fold away.
+  dropOpenFor = setId;
+  openDrops.clear();
   renderWorkout(setId);
 }
 
@@ -2248,6 +2330,13 @@ function retargetSave(target, exId, fields) {
 async function removeSet(exId, setId) {
   if (!active) return;
   const sid = active.id;
+  {
+    const ex0 = active.exercises.find(e => e.id === exId);
+    const s0 = ex0 && ex0.sets.find(x => x.id === setId);
+    const k = dropsOf(s0).length;
+    if (k && !confirm(`Delete set ${ex0.sets.indexOf(s0) + 1} and its ${plural(k, 'drop')}?`)) return;
+    for (const d of dropsOf(s0)) setSaves.drop(d.id);
+  }
   try {
     await DELETE(`/sessions/${sid}/exercises/${exId}/sets/${setId}?live=1`);
   } catch (err) {
@@ -2261,6 +2350,222 @@ async function removeSet(exId, setId) {
   const ex = active.exercises.find(e => e.id === exId);
   if (!ex) return;
   ex.sets = ex.sets.filter(s => s.id !== setId);
+  renderWorkout();
+}
+
+// ── Drop sets (live workout) ──
+// A drop is a child of one set (js/drops.js), done straight after it: its own
+// reps (or time) and weight, ~15% lighter by default. "↓ add drop" sits under
+// the set saved last; a saved drop moves it under itself (max 3 per set).
+function dropIn(ex, id) {
+  for (const s of ex.sets || []) { const d = dropsOf(s).find(x => x.id === id); if (d) return d; }
+  return null;
+}
+function findDropRow(exId, setId, dropId) {
+  const ex = active && active.exercises.find(e => e.id === exId);
+  const s = ex && ex.sets.find(x => x.id === setId);
+  const d = s && dropsOf(s).find(x => x.id === dropId);
+  return d ? { ex, s, d } : null;
+}
+// The set that shows "↓ add drop": the one saved last in this visit, else
+// (after a reload) the most recently saved set of any exercise with drops.
+function dropAnchorId() {
+  if (!active) return null;
+  if (dropOpenFor && active.exercises.some(e => e.sets.some(s => s.id === dropOpenFor && s.savedAt))) return dropOpenFor;
+  let best = null, at = '';
+  for (const ex of active.exercises) {
+    for (const s of ex.sets) {
+      const t = [s.savedAt, ...dropsOf(s).map(d => d.savedAt)].filter(Boolean).sort().pop();
+      if (t && t > at) { at = t; best = canDrop(trk(ex)) ? s.id : null; }
+    }
+  }
+  return best;
+}
+// "heavier than set N": a soft hint under a drop (never blocks the save).
+function dropHint(ex, dropId) {
+  const s = ex.sets.find(x => dropsOf(x).some(d => d.id === dropId));
+  const d = s && dropsOf(s).find(x => x.id === dropId);
+  const msg = el('seterr-' + dropId);
+  if (!d || !msg || setErrorText(d, cu(ex))) return;
+  const heavy = dropHeavier(d, s);
+  msg.textContent = heavy ? `heavier than set ${ex.sets.indexOf(s) + 1} · fine if you meant it` : '';
+  msg.classList.toggle('hint', heavy);
+}
+// The drops of set `s` on the live card: rows (unsaved, just added, or the
+// set saved last), else one folded "↓ 4 × 135 ↓ 4 × 115 · edit" line; then
+// "↓ add drop" under the set saved last.
+function dropsHtml(ex, s, si, flashSetId) {
+  if (!canDrop(trk(ex))) return '';
+  const ds = dropsOf(s);
+  const anchor = !!s.savedAt && s.id === dropAnchorId();
+  const opened = openDrops.has(s.id);
+  const canAdd = !!s.savedAt && (anchor || opened) && ds.length < MAX_DROPS && ds.every(d => d.savedAt);
+  const link = canAdd ? `<button class="drop-add" onclick="addDrop(${jsArg(ex.id)},${jsArg(s.id)})" aria-label="add a drop set to set ${si + 1}"><i>↓</i><span>add drop</span></button>` : '';
+  if (!ds.length) return link;
+  const open = !s.savedAt || anchor || opened || ds.some(d => !d.savedAt);
+  if (!open) {
+    return `<button class="drop-line" onclick="toggleDrops(${jsArg(s.id)})" aria-label="set ${si + 1} drops: ${esc(ds.map(d => fmtDrop(d, trk(ex))).join(', '))} — tap to edit">${ds.map(d =>
+      `<span class="nowrap"><span class="ar">↓</span><b>${esc(fmtDrop(d, trk(ex)).split(' × ')[0])}</b>${rowWeight(d) > 0 ? ` × ${esc(rowWeight(d))}` : ''}</span>`).join('')}<span class="ed">edit</span></button>`;
+  }
+  return ds.map((d, k) => dropRowHtml(ex, s, d, si, k, flashSetId)).join('') + link;
+}
+function toggleDrops(setId) {
+  if (openDrops.has(setId)) openDrops.delete(setId); else openDrops.add(setId);
+  renderWorkout();
+}
+// One drop row: ↓ · elbow rail · REPS (or TIME) · LB · save/✓ · ×.
+function dropRowHtml(ex, s, d, si, k, flashSetId) {
+  const tracks = trk(ex), timed = isTimed(tracks);
+  const saved = !!d.savedAt;
+  const a = (f) => `${jsArg(ex.id)},${jsArg(d.id)}`;
+  const tgtMain = !saved && (timed ? d.targetDuration != null : d.targetReps != null);
+  const wSug = !saved && d.targetWeight != null ? d.targetWeight : null;
+  const wVal = saved && !(setFieldNumber(d.weight) > 0) ? '' : d.weight;
+  const label = `${esc(ex.name)} set ${si + 1} drop ${k + 1}`;
+  const main = timed
+    ? `<input class="set-input time ${saved ? 'saved' : ''} ${tgtMain ? 'target' : ''} ${!saved && setFieldError('duration', d.duration) ? 'invalid' : ''}" data-field="duration" type="text" inputmode="numeric" autocomplete="off"
+        placeholder="${tgtMain ? esc(fmtSecs(d.targetDuration)) : '0:00'}" value="${esc(typeof d.duration === 'number' ? fmtSecs(d.duration) : d.duration ?? '')}" ${saved ? 'readonly' : ''}
+        aria-label="${label} time" oninput="timeInput(this,'live',${a()})" onblur="timeBlur(this,'live',${a()})">`
+    : `<input class="set-input ${saved ? 'saved' : ''} ${tgtMain ? 'target' : ''} ${!saved && setFieldError('reps', d.reps) ? 'invalid' : ''}" data-field="reps" type="text" inputmode="numeric" autocomplete="off"
+        placeholder="${tgtMain ? esc(d.targetReps) : '—'}" value="${esc(d.reps ?? '')}" ${saved ? 'readonly' : ''}
+        aria-label="${label} reps" oninput="updateSetField(${a()},'reps',this.value)">`;
+  const weight = `<input class="set-input ${saved ? 'saved' : ''} ${wSug != null ? 'target prefill' : ''} ${!saved && setFieldError('weight', d.weight) ? 'invalid' : ''}" data-field="weight" type="text" inputmode="decimal" autocomplete="off"
+        placeholder="${wSug != null ? esc(wSug) : '—'}" value="${esc(wVal ?? '')}" ${saved ? 'readonly' : ''}
+        aria-label="${label} weight" oninput="updateSetField(${a()},'weight',this.value)">`;
+  const err = saved ? '' : setErrorText(d, cu(ex));
+  const heavy = !saved && !err && dropHeavier(d, s);
+  return `
+    <div class="set-row drop ${d.id === flashSetId ? 'set-flash' : ''}" id="setrow-${esc(d.id)}">
+      <div class="set-num ${saved ? 'saved' : ''}" aria-hidden="true">↓</div><div class="rail"></div>
+      ${main}${weight}
+      ${saved ? `<div class="set-saved-check">✓</div>`
+        : `<button class="set-save-btn" onclick="saveDrop(${jsArg(ex.id)},${jsArg(s.id)},${jsArg(d.id)})">save</button>`}
+      <button class="set-del-btn" onclick="removeDrop(${jsArg(ex.id)},${jsArg(s.id)},${jsArg(d.id)})" aria-label="delete drop ${k + 1} of set ${si + 1}">×</button>
+    </div>
+    <div class="set-err ${heavy ? 'hint' : ''}" id="seterr-${esc(d.id)}">${esc(err || (heavy ? `heavier than set ${si + 1} · fine if you meant it` : ''))}</div>`;
+}
+// "↓ add drop": the row appears at once (so the keyboard can open on the
+// tap), its weight ~15% under the set / the drop before; it's created on the
+// server meanwhile, and what was typed is sent once it exists.
+function addDrop(exId, setId) {
+  if (!active) return;
+  const sid = active.id;
+  const ex = active.exercises.find(e => e.id === exId);
+  const s = ex && ex.sets.find(x => x.id === setId);
+  if (!s || !s.savedAt || !canDrop(trk(ex)) || dropsOf(s).length >= MAX_DROPS) return;
+  const id = uid();
+  const tw = nextDropWeight(s);
+  const d = { id, reps: '', weight: '', duration: '', savedAt: null, targetReps: null, targetWeight: tw, targetDuration: null, dropIndex: dropsOf(s).length + 1 };
+  s.drops = [...dropsOf(s), d];
+  dropOpenFor = setId;
+  renderWorkout();
+  const inp = el('setrow-' + id)?.querySelector('.set-input');
+  if (inp) { inp.focus(); inp.classList.add('focus'); inp.addEventListener('blur', () => inp.classList.remove('focus'), { once: true }); }
+  d._pending = trackSave((async () => {
+    try {
+      const r = await POST(`/sessions/${sid}/exercises/${exId}/sets?live=1`, { id, parentSetId: setId, ...(tw != null ? { targetWeight: tw } : {}) });
+      if (r && r.dropIndex) d.dropIndex = r.dropIndex;
+    } catch (err) {
+      s.drops = dropsOf(s).filter(x => x !== d);
+      if (isFinishedErr(err)) { await workoutFinishedElsewhere(); return false; }
+      if (err.status === 404 || err.status === 409 || (err.status === 400 && err.body && err.body.code)) {
+        await reloadActive();
+        if (err.body && err.body.code === 'too_many_drops') alert(`A set can have at most ${MAX_DROPS} drops.`);
+        return false;
+      }
+      if (active && active.id === sid) renderWorkout();
+      alertCoalesced('Could not add the drop — check your connection and try again.');
+      return false;
+    }
+    delete d._pending;
+    // Values typed while it was being created: send them now.
+    if (active && active.id === sid) {
+      const typed = Object.fromEntries(fieldsOf(trk(ex)).filter(f => d[f] !== '' && d[f] != null).map(f => [f, d[f]]));
+      if (Object.keys(typed).length) queueSetFields(setSaves, id, { sessionId: sid, exId, setId: id }, typed, cu(ex));
+    }
+    return true;
+  })());
+}
+// Save a drop. Its set is saved first if it isn't yet (a planned set + its
+// planned drops: tapping the drop's save logs both, as placeholders say).
+async function saveDrop(exId, setId, dropId) {
+  if (!active) return;
+  let f = findDropRow(exId, setId, dropId);
+  if (!f) return;
+  if (f.d._pending && !(await f.d._pending)) return;
+  f = findDropRow(exId, setId, dropId);
+  if (!f) return;
+  const { ex, d } = f;
+  const tracks = trk(ex), timed = isTimed(tracks);
+  if (setErrorText(d, cu(ex))) { showSetErrors(dropId, d); return; }
+  const hintNoValue = () => {
+    const m = el('seterr-' + dropId);
+    if (m) { m.textContent = timed ? 'enter a time first' : 'enter the reps first'; m.classList.add('hint'); }
+  };
+  if (!dropSaveValues(d, tracks)) { hintNoValue(); return; }
+  if (!f.s.savedAt) {
+    await saveSet(exId, setId);
+    f = findDropRow(exId, setId, dropId);
+    if (!f) return;
+    if (!f.s.savedAt) {
+      const m = el('seterr-' + dropId);
+      if (m) { m.textContent = `save set ${f.ex.sets.indexOf(f.s) + 1} first`; m.classList.add('hint'); }
+      return;
+    }
+  }
+  const target = { sessionId: active.id, exId, setId: dropId };
+  let vals;
+  try {
+    vals = await trackSave(saveNow(setSaves, dropId, () => {
+      if (!setExists(target)) return null;
+      if (setErrorText(d, cu(ex))) { showSetErrors(dropId, d); return null; }
+      const v = dropSaveValues(d, tracks);
+      if (!v) { hintNoValue(); return null; }
+      setRowLocked(dropId, true);
+      return { ...v, savedAt: new Date().toISOString() };
+    }, (v) => PATCH(`/sessions/${target.sessionId}/exercises/${exId}/sets/${dropId}?live=1`, v)));
+  } catch (err) {
+    setRowLocked(dropId, false);
+    if (isFinishedErr(err)) { await workoutFinishedElsewhere(); return; }
+    if (err.status === 404 || (err.status === 409 && err.body && err.body.code === 'moved')) { await reloadActive(); return; }
+    if (err.status === 400 && err.body && (err.body.code === 'empty_set' || err.body.code === 'parent_unsaved')) {
+      const m = el('seterr-' + dropId);
+      if (m) { m.textContent = err.body.code === 'empty_set' ? (timed ? 'enter a time first' : 'enter the reps first') : 'save the set first'; m.classList.add('hint'); }
+      return;
+    }
+    const retryable = !err.status || err.status >= 500;
+    const v = retryable && setExists(target) && dropSaveValues(d, tracks);
+    if (v) setSaves.schedule(dropId, target, { ...v, savedAt: new Date().toISOString() });
+    if (finishAwaitingSaves && retryable) return;
+    if (err.status === 400) alert(`Not saved: ${(err.body && err.body.error) || 'invalid value'}.`);
+    else alertCoalesced('Could not save the drop — check your connection and try again.');
+    return;
+  }
+  if (!vals) return;
+  Object.assign(d, vals);
+  dropOpenFor = setId;
+  renderWorkout(dropId);
+}
+// × on a drop: only that drop.
+async function removeDrop(exId, setId, dropId) {
+  if (!active) return;
+  const sid = active.id;
+  let f = findDropRow(exId, setId, dropId);
+  if (!f) return;
+  if (f.d._pending && !(await f.d._pending)) return;
+  try {
+    await DELETE(`/sessions/${sid}/exercises/${exId}/sets/${dropId}?live=1`);
+  } catch (err) {
+    if (isFinishedErr(err)) { await workoutFinishedElsewhere(); return; }
+    if (err.status === 404) { await reloadActive(); return; }
+    alert('Could not remove the drop — check your connection and try again.');
+    return;
+  }
+  setSaves.drop(dropId);
+  f = active && active.id === sid ? findDropRow(exId, setId, dropId) : null;
+  if (!f) return;
+  f.s.drops = dropsOf(f.s).filter(x => x.id !== dropId);
+  if (!f.s.drops.length) delete f.s.drops;
   renderWorkout();
 }
 
@@ -2735,6 +3040,17 @@ function cardioCardHtml(ex, flashSetId) {
     </div>`;
 }
 
+// A planned exercise's drops (from a plan or a typed line): { text: "↓ 4 @
+// 135 ↓ 4 @ 115", where: "on set 3" / "on every set", list } or null.
+function plannedDrops(ex) {
+  const timed = isTimed(trk(ex));
+  // A drop added live carries only a suggested weight; a planned one has its reps (time).
+  const idx = ex.sets.map((s, i) => (dropsOf(s).some(d => d.targetReps != null || d.targetDuration != null) ? i : -1)).filter(i => i >= 0);
+  if (!idx.length) return null;
+  const list = dropsOf(ex.sets[idx[0]]).map(d => ({ reps: d.targetReps, duration: d.targetDuration, weight: d.targetWeight }));
+  const where = idx.length === ex.sets.length && idx.length > 1 ? 'on every set' : `on set ${idx.map(i => i + 1).join(', ')}`;
+  return { text: fmtPlanDrops(list, timed), where, list };
+}
 function exerciseCardHtml(ex, flashSetId) {
   if (isCardio(trk(ex))) return cardioCardHtml(ex, flashSetId);
   const timed = isTimed(trk(ex));
@@ -2747,7 +3063,10 @@ function exerciseCardHtml(ex, flashSetId) {
   // Rows started from a plan show the target as placeholder text.
   const planned = ex.sets.find(s => (timed ? (s.targetDuration ?? s.targetWeight) : s.targetReps) != null);
   const lb = planned && planned.targetWeight != null ? ' @ ' + esc(planned.targetWeight) + ' lb' : '';
+  // Planned drops: "target 3 × 8 @ 160 lb, then ↓ 4 @ 135 ↓ 4 @ 115 on set 3".
+  const pd = plannedDrops(ex);
   const targetHtml = !planned ? ''
+    : pd ? `<div class="ex-target">target ${ex.sets.filter(s => (timed ? (s.targetDuration ?? s.targetWeight) : s.targetReps) != null).length} × ${timed ? esc(fmtSecs(planned.targetDuration)) : esc(planned.targetReps)}${lb}, then <span class="nowrap">${esc(pd.text)}</span> ${esc(pd.where)}</div>`
     : timed && planned.targetDuration == null ? `<div class="ex-target">target ${esc(planned.targetWeight)} lb</div>`
     : `<div class="ex-target">target ${timed ? esc(fmtSecs(planned.targetDuration)) : esc(planned.targetReps) + ' reps'}${lb}</div>`;
   // Timed: one "start timer" button, under the next set with no time yet
@@ -2766,7 +3085,7 @@ function exerciseCardHtml(ex, flashSetId) {
       </div>
       <div class="ex-meta">${targetHtml}${statsHtml}</div>
       ${ex.sets.length ? setHeadersHtml(trk(ex)) : ''}
-      ${ex.sets.map((s, si) => setRowHtml(ex, s, si, { flashSetId }) + (si === timerAt ? timerBtnHtml(ex, s, si) : '')).join('')}
+      ${ex.sets.map((s, si) => setRowHtml(ex, s, si, { flashSetId }) + dropsHtml(ex, s, si, flashSetId) + (si === timerAt ? timerBtnHtml(ex, s, si) : '')).join('')}
       <div class="ex-foot">
         <button class="btn-ghost" onclick="addSet(${jsArg(ex.id)})">+ add set</button>
         <button class="btn-ghost ss-add" onclick="startSuperset(${jsArg(ex.id)})" aria-label="superset ${esc(ex.name)} with another exercise">+ superset</button>
@@ -2789,6 +3108,7 @@ function supersetCardHtml(u, flashSetId) {
   const planned = exs.map(e => e.sets.find(s => s.targetReps != null || s.targetDuration != null));
   const targetHtml = planned.some(Boolean)
     ? `<div class="ex-target">target ${plural(rounds.length, 'round')} · ${planned.map((p, k) => `<span class="nowrap">${esc(supersetParts([p && { reps: p.targetReps, duration: p.targetDuration, weight: p.targetWeight,
+        ...(plannedDrops(exs[k]) ? { drops: plannedDrops(exs[k]).list } : {}),
         ...(isCardio(exs[k].tracks) ? { distance: p.targetDistance, incline: p.targetIncline, unit: exU(exs[k]) } : {}) }]))}</span>`).join(' + ')}</div>` : '';   // a line breaks between members, never inside one
   // Exercises logging different things (plank TIME, crunch REPS) each get
   // their own column headers; otherwise one header row for the card.
@@ -2804,7 +3124,8 @@ function supersetCardHtml(u, flashSetId) {
   const roundsHtml = rounds.map(r => {
     const key = `${gid}:${r.index}`;
     const done = roundDone(r);
-    const open = r.index === firstOpen || openRounds.has(key);
+    // A round with a drop not saved yet stays open (its row must stay reachable).
+    const open = r.index === firstOpen || openRounds.has(key) || r.cells.some(c => c && dropsOf(c.set).some(d => !d.savedAt));
     if (done && !open) {
       const cells = r.cells.map((c, k) => {
         if (!c) return `<span class="c">—</span>`;
@@ -2812,7 +3133,8 @@ function supersetCardHtml(u, flashSetId) {
         const main = isTimed(trk(c.ex)) ? fmtSecs(parseDuration(c.set.duration) || 0) : (c.set.reps ?? 0);
         // cardio: "20:00 · 1.5 mi rower"
         const dist = isCardio(trk(c.ex)) ? fmtDistUnit(c.set.distance, exU(c.ex)) : '';
-        return `<span class="c"><b>${esc(main)}</b>${dist ? `<span class="nowrap"> · ${esc(dist)}</span>` : w > 0 ? `<span class="nowrap"> × ${esc(w)}</span>` : ''} ${esc(short(exs[k]))}</span>`;
+        const subs = canDrop(trk(c.ex)) ? loggedDrops(c.set, trk(c.ex)).map(d => `<span class="sub">↓ ${esc(fmtDrop(d, trk(c.ex)))}</span>`).join('') : '';
+        return `<span class="c"><b>${esc(main)}</b>${dist ? `<span class="nowrap"> · ${esc(dist)}</span>` : w > 0 ? `<span class="nowrap"> × ${esc(w)}</span>` : ''} ${esc(short(exs[k]))}${subs}</span>`;
       }).join('');
       return `<button class="round-done" style="${cols}" onclick="toggleRound(${jsArg(key)})" aria-label="round ${r.index + 1}, done — show its sets"><span class="n">${r.index + 1}</span>${cells}<span class="ck">✓</span></button>`;
     }
@@ -2841,6 +3163,7 @@ function supersetCardHtml(u, flashSetId) {
       ${hdr}
       ${r.cells.map(c => !c ? '' : `<div class="rx-name">${esc(c.ex.name)}</div>` + (mixed ? setHeadersHtml(trk(c.ex)) : '') +
         setRowHtml(c.ex, c.set, r.index, { flashSetId, next: c === nextCell, carry: hasWeight(trk(c.ex)) ? carryWeight(c.ex, c.k) : null }) +
+        dropsHtml(c.ex, c.set, c.k, flashSetId) +
         (timerHere(c) ? timerBtnHtml(c.ex, c.set, r.index) : '')).join('')}`;
   }).join('');
   return `
@@ -3008,11 +3331,14 @@ function detailSupersetHtml(exs) {
     if (isTimed(trk(c.ex))) {   // "0:35 × 10" / "0:35"
       const d = parseDuration(c.set.duration);
       if (!(d > 0)) return '<div class="detail-cell dim">—</div>';
-      return `<div class="detail-cell wc"${amb(c)}>${esc(fmtSecs(d))}${w > 0 ? ` <span class="x"><i>×</i> ${esc(w)}</span>` : ''}</div>`;
+      return `<div class="detail-cell wc"${amb(c)}>${esc(fmtSecs(d))}${w > 0 ? ` <span class="x"><i>×</i> ${esc(w)}</span>` : ''}${dropSubs(c)}</div>`;
     }
     if (!(r > 0) && !(w > 0)) return '<div class="detail-cell dim">—</div>';
-    return `<div class="detail-cell wc"${amb(c)}>${esc(r > 0 ? r : 0)}${w > 0 ? ` <span class="x"${amb(c)}><i>×</i> ${esc(w)}</span>` : ''}</div>`;
+    return `<div class="detail-cell wc"${amb(c)}>${esc(r > 0 ? r : 0)}${w > 0 ? ` <span class="x"${amb(c)}><i>×</i> ${esc(w)}</span>` : ''}${dropSubs(c)}</div>`;
   };
+  // A member's drops in its round cell: "↓ 6 × 45" lines, grey, never amber.
+  const dropSubs = (c) => !canDrop(trk(c.ex)) ? '' : loggedDrops(c.set, trk(c.ex)).map(d =>
+    `<span class="sub">↓ ${esc(fmtDrop(d, trk(c.ex)).split(' × ')[0])}${rowWeight(d) > 0 ? ` <i>×</i> ${esc(rowWeight(d))}` : ''}</span>`).join('');
   const time = (r) => {
     const t = r.cells.map(c => c && c.set.savedAt).filter(Boolean).sort()[0];
     return t ? fmtTime(t) : '—';
@@ -3048,10 +3374,27 @@ function detailSupersetHtml(exs) {
       <div class="stat-row wrap ss-stats" style="margin-top:12px; padding-top:10px; border-top:1px solid var(--border);">
         <div class="stat-tag"><span class="stat-label">rounds</span><span class="stat-val">${rounds.length}</span></div>
         ${stats}
+        ${dropsStatHtml(...exs)}
       </div>
     </div>`;
 }
 
+// A set's drops in the detail table: their own lighter rows, ↓ in SET, a
+// dashed rule, AT blank (done in the same moment as the set). Never amber.
+function detailDropRows(ex, s) {
+  if (!canDrop(trk(ex))) return '';
+  const timed = isTimed(trk(ex));
+  return loggedDrops(s, trk(ex)).map(d => `
+      <div class="detail-cell dr n" aria-label="drop">↓</div>
+      <div class="detail-cell dr">${esc(timed ? fmtSecs(parseDuration(d.duration) || 0) : d.reps)}</div>
+      <div class="detail-cell dr w">${setFieldNumber(d.weight) > 0 ? esc(setFieldNumber(d.weight)) : '—'}</div>
+      <div class="detail-cell dr"></div>`).join('');
+}
+// "drops 2" in a card's session stats, only when it has drops.
+function dropsStatHtml(...exs) {
+  const n = exs.reduce((a, e) => a + (canDrop(e.tracks) ? dropCount(e) : 0), 0);
+  return n ? `<div class="stat-tag"><span class="stat-label">drops</span><span class="stat-val">${n}</span></div>` : '';
+}
 function detailExerciseHtml(ex) {
   if (isCardio(trk(ex))) return detailCardioHtml(ex);
   if (isTimed(trk(ex))) return detailTimedHtml(ex);
@@ -3069,6 +3412,7 @@ function detailExerciseHtml(ex) {
       <div class="detail-cell">${esc(s.reps || '—')}</div>
       <div class="detail-cell accent">${esc(s.weight || '—')}</div>
       <div class="detail-cell dim">${s.savedAt ? fmtTime(s.savedAt) : '—'}</div>
+      ${detailDropRows(ex, s)}
     `).join('');
 
     const sessionMax = ex.sets.length ? Math.max(...ex.sets.map(s=>Number(s.weight)||0)) : 0;
@@ -3078,6 +3422,7 @@ function detailExerciseHtml(ex) {
         <div class="stat-tag"><span class="stat-label">session max</span><span class="stat-val" style="color:var(--warn)">${sessionMax}lb</span></div>
         <div class="stat-tag"><span class="stat-label">session avg</span><span class="stat-val">${sessionAvg}lb</span></div>
         <div class="stat-tag"><span class="stat-label">sets</span><span class="stat-val">${ex.sets.length}</span></div>
+        ${dropsStatHtml(ex)}
       </div>` : '';
 
     return `
@@ -3162,13 +3507,14 @@ function detailTimedHtml(ex) {
     <div class="detail-cell">${si + 1}</div>
     <div class="detail-cell">${ds[si] > 0 ? esc(fmtSecs(ds[si])) : '—'}</div>
     <div class="detail-cell accent">${Number(st.weight) > 0 ? esc(Number(st.weight)) : '—'}</div>
-    <div class="detail-cell dim">${st.savedAt ? fmtTime(st.savedAt) : '—'}</div>`).join('');
+    <div class="detail-cell dim">${st.savedAt ? fmtTime(st.savedAt) : '—'}</div>${detailDropRows(ex, st)}`).join('');
   const total = ds.reduce((a, b) => a + b, 0);
   const sessionHtml = sets.length ? `
     <div class="stat-row" style="margin-top:12px; padding-top:10px; border-top:1px solid var(--border);">
       <div class="stat-tag"><span class="stat-label">session longest</span><span class="stat-val" style="color:var(--warn)">${esc(fmtSecs(Math.max(...ds)))}</span></div>
       <div class="stat-tag"><span class="stat-label">total</span><span class="stat-val">${esc(fmtSecs(total))}</span></div>
       <div class="stat-tag"><span class="stat-label">sets</span><span class="stat-val">${sets.length}</span></div>
+      ${dropsStatHtml(ex)}
     </div>` : '';
   return `
     <div class="card" style="margin-bottom:14px;">
@@ -3412,7 +3758,7 @@ async function doneEditing() {
         return;           // stay in edit mode with the draft intact (unless 403)
       }
       const ex = (detailSession.exercises || []).find(e => e.id === pch.exId);
-      const st = ex && ex.sets.find(x => x.id === pch.setId);
+      const st = ex && (ex.sets.find(x => x.id === pch.setId) || dropIn(ex, pch.setId));
       if (st) Object.assign(st, pch.fields);
       markDetailEdited();
     }
@@ -3455,14 +3801,72 @@ function renderDetailEdit() {
           ${cardio ? cvBox(st, 'distance', `distance in ${UNITS[exU(ex)].long}`) + cvBox(st, 'incline', 'incline in percent') : ''}
           <button class="set-del-btn" aria-label="delete set" onclick="editRemoveSet(${jsArg(ex.id)},${jsArg(st.id)})">×</button>
         </div>
-        <div class="set-err" id="seterr-${esc(st.id)}">${esc(setErrorText(st, cu(ex)))}</div>`).join('')}
+        <div class="set-err" id="seterr-${esc(st.id)}">${esc(setErrorText(st, cu(ex)))}</div>${editDropsHtml(ex, st, si)}`).join('')}
       <button class="btn-ghost" onclick="editAddSet(${jsArg(ex.id)})">+ add ${cardio ? 'interval' : 'set'}</button>
     </div>`; }).join('') || `<div class="empty">no exercises left in this workout</div>`;
 }
 
 function findEditSet(exId, setId) {
   const ex = (editDraft?.exercises || []).find(e => e.id === exId);
-  return { ex, st: ex && ex.sets.find(x => x.id === setId) };
+  return { ex, st: ex && (ex.sets.find(x => x.id === setId) || dropIn(ex, setId)) };
+}
+// Edit mode: a set's drops as indented rows (↓, rail, REPS/TIME, LB, ×), then
+// "↓ add drop" while it has fewer than 3. Same rules as live; typed values
+// are sent on "done".
+function editDropsHtml(ex, st, si) {
+  if (!canDrop(trk(ex))) return '';
+  const timed = isTimed(trk(ex));
+  const rows = dropsOf(st).map((d, k) => `
+        <div class="edit-set-row drop" id="setrow-${esc(d.id)}">
+          <div class="set-num saved" aria-hidden="true">↓</div><div class="rail"></div>
+          ${timed ? `<input class="set-input time ${setFieldError('duration', d.duration) ? 'invalid' : ''}" data-field="duration" type="text" inputmode="numeric" autocomplete="off" placeholder="0:00"
+            value="${esc(typeof d.duration === 'number' ? fmtSecs(d.duration) : d.duration ?? '')}" aria-label="set ${si + 1} drop ${k + 1} time"
+            oninput="timeInput(this,'edit',${jsArg(ex.id)},${jsArg(d.id)})" onblur="timeBlur(this,'edit',${jsArg(ex.id)},${jsArg(d.id)})">`
+          : `<input class="set-input ${setFieldError('reps', d.reps) ? 'invalid' : ''}" data-field="reps" type="text" inputmode="numeric" autocomplete="off" placeholder="—"
+            value="${esc(d.reps ?? '')}" aria-label="set ${si + 1} drop ${k + 1} reps" oninput="editSetField(${jsArg(ex.id)},${jsArg(d.id)},'reps',this.value)">`}
+          <input class="set-input ${setFieldError('weight', d.weight) ? 'invalid' : ''}" data-field="weight" type="text" inputmode="decimal" autocomplete="off" placeholder="—"
+            value="${esc(d.weight ?? '')}" aria-label="set ${si + 1} drop ${k + 1} weight" oninput="editSetField(${jsArg(ex.id)},${jsArg(d.id)},'weight',this.value)">
+          <button class="set-del-btn" aria-label="delete drop ${k + 1} of set ${si + 1}" onclick="editRemoveDrop(${jsArg(ex.id)},${jsArg(st.id)},${jsArg(d.id)})">×</button>
+        </div>
+        <div class="set-err" id="seterr-${esc(d.id)}">${esc(setErrorText(d, cu(ex)))}</div>`).join('');
+  const add = dropsOf(st).length < MAX_DROPS
+    ? `<button class="drop-add ed" onclick="editAddDrop(${jsArg(ex.id)},${jsArg(st.id)})" aria-label="add a drop to set ${si + 1}"><i>↓</i><span>add drop</span></button>` : '';
+  return rows + add;
+}
+async function editAddDrop(exId, setId) {
+  const sess = detailSession;
+  const ex0 = (sess.exercises || []).find(e => e.id === exId);
+  const s0 = ex0 && ex0.sets.find(x => x.id === setId);
+  if (!s0 || dropsOf(s0).length >= MAX_DROPS) return;
+  // The weight starts ~15% under the set (or the drop before), as typed text.
+  const { st: ds } = findEditSet(exId, setId);
+  const sug = nextDropWeight(ds || s0);
+  const id = uid();
+  if (await editCall(() => POST(`/sessions/${sess.id}/exercises/${exId}/sets`, { id, parentSetId: setId }))) {
+    inBoth(w => {
+      const ex = (w.exercises || []).find(e => e.id === exId);
+      const st = ex && ex.sets.find(x => x.id === setId);
+      if (!st) return;
+      const draft = w !== detailSession;
+      st.drops = [...dropsOf(st), { id, reps: draft ? '' : null, weight: draft ? (sug != null ? String(sug) : '') : null, duration: draft ? '' : null,
+        savedAt: null, targetReps: null, targetWeight: null, targetDuration: null, dropIndex: dropsOf(st).length + 1 }];
+    });
+    if (detailEditing) {
+      renderDetail();
+      el('setrow-' + id)?.querySelector('.set-input')?.focus();
+    }
+  }
+}
+async function editRemoveDrop(exId, setId, dropId) {
+  const sess = detailSession;
+  if (await editCall(() => DELETE(`/sessions/${sess.id}/exercises/${exId}/sets/${dropId}`))) {
+    inBoth(w => {
+      const ex = (w.exercises || []).find(e => e.id === exId);
+      const st = ex && ex.sets.find(x => x.id === setId);
+      if (st) { st.drops = dropsOf(st).filter(d => d.id !== dropId); if (!st.drops.length) delete st.drops; }
+    });
+    if (detailEditing) renderDetail();
+  }
 }
 // Typing only changes the draft: nothing is sent until "done".
 function editSetField(exId, setId, field, val) {
@@ -3492,6 +3896,12 @@ async function editAddSet(exId) {
 }
 async function editRemoveSet(exId, setId) {
   const sess = detailSession;
+  {
+    const ex0 = (sess.exercises || []).find(e => e.id === exId);
+    const s0 = ex0 && ex0.sets.find(x => x.id === setId);
+    const k = dropsOf(s0).length;
+    if (k && !confirm(`Delete set ${ex0.sets.indexOf(s0) + 1} and its ${plural(k, 'drop')}?`)) return;
+  }
   if (await editCall(() => DELETE(`/sessions/${sess.id}/exercises/${exId}/sets/${setId}`))) {
     inBoth(w => {
       const ex = (w.exercises || []).find(e => e.id === exId);
@@ -4392,6 +4802,8 @@ async function loadPlans() {
 
 // One plan/routine as a card. Plans are drawn dashed and unfilled so they can
 // never be mistaken for a done workout.
+// A plan line's target with each "↓ 4 @ 135" (and each "+ part") kept on one line.
+const planTargetHtml = (t) => String(t).split(/ (?=↓|\+ )/).map(x => `<span class="nowrap">${esc(x)}</span>`).join(' ');
 function planCard(p, { who = false, open = '', start = false, friend = false, today = localISODate() } = {}) {
   const isRoutine = p.kind === 'routine';
   const rel = isRoutine ? '' : relativeDay(p.plannedFor, today);
@@ -4404,7 +4816,8 @@ function planCard(p, { who = false, open = '', start = false, friend = false, to
   const sub = !isRoutine && p.name ? `<div class="text-d">${esc(p.name)}</div>` : '';
   // A superset is one line: "Dips + Push-Up   3 × 10 + 10".
   const lines = planLines(p.exercises).map(l =>
-    `<div class="plan-line ${l.superset ? 'ss' : ''}"><span class="n">${esc(l.name)}</span><span class="t">${esc(l.target)}</span></div>`).join('');
+    `<div class="plan-line ${l.superset ? 'ss' : ''} ${l.drops || l.target.includes('↓') ? 'wd' : ''}"><span class="n">${esc(l.name)}</span><span class="t">${planTargetHtml(l.target)}${l.drops
+      ? ` <span class="d">${planTargetHtml(l.drops)}${l.dropsWhere ? ` ${esc(l.dropsWhere)}` : ''}</span>` : ''}</span></div>`).join('');
   const startBtn = start
     ? `<button class="mini-btn ${isToday && !friend ? 'accent' : ''}" onclick="event.stopPropagation(); startPlan(${Number(p.id)}${friend ? ', true' : ''})">start</button>` : '';
   return `
@@ -4455,6 +4868,12 @@ function renderPlans() {
 }
 
 // ── Editor ──
+// A plan exercise's drops as editor text: { drops: [{ reps|duration, weight }], dropsOn }, or {}.
+function planDropsDraft(e) {
+  if (!dropsOf(e).length) return {};
+  return { drops: e.drops.map(d => ({ reps: d.reps == null ? '' : String(d.reps), duration: d.duration == null ? '' : fmtSecs(d.duration),
+    weight: d.weight == null ? '' : String(d.weight) })), dropsOn: e.dropsOn === 'every' ? 'every' : 'last' };
+}
 function draftOf(p) {
   const d = {
     id: p.id ?? null, kind: p.kind, name: p.name || '', plannedFor: p.plannedFor || null,
@@ -4471,6 +4890,7 @@ function draftOf(p) {
         : e.reps == null ? { timed: true, reps: '', duration: fmtSecs(DEFAULT_DURATION) }
         : { reps: String(e.reps) }),
       weight: e.weight == null ? '' : String(e.weight),
+      ...planDropsDraft(e),
       group: e.superset != null ? 'g' + e.superset : null })),   // neighbours with one group = a superset
   };
   // A superset has one rounds count (the editor's stepper): old data with
@@ -4663,7 +5083,108 @@ function stepperHtml(i, field, val, label) {
 function planExErr(e) {
   if (e.cardio) return [...new Set(e.intervals.map(iv => ivErr(iv, unitOf(e.unit))).filter(Boolean))].join(' ');
   return [targetError('sets', e.sets), e.timed ? targetDurationError(e.duration) : targetError('reps', e.reps),
-    setFieldError('weight', e.weight)].filter(Boolean).join(' ');
+    setFieldError('weight', e.weight), planDropsErr(e)].filter(Boolean).join(' ');
+}
+// '' or what's wrong with a plan exercise's drops (reps 1–100 or blank, a
+// time 0:01–9:59:59 or blank, weight 0–9999.99 or blank).
+function planDropsErr(e) {
+  if (!planCanDrop(e)) return '';
+  for (const d of dropsOf(e)) {
+    if (e.timed ? String(d.duration || '').trim() && targetDurationError(d.duration) : String(d.reps || '').trim() && targetError('reps', d.reps)) {
+      return e.timed ? 'Drop time: 0:01–9:59:59.' : `Drop reps: ${PLAN_LIMITS.reps.join('–')}.`;
+    }
+    if (setFieldError('weight', d.weight)) return 'Drop weight: 0–9999.99 lb.';
+  }
+  return '';
+}
+// Can this plan exercise have drops? It logs a weight (reps + lb, time + lb).
+const planCanDrop = (e) => !e.cardio && planHasLb(e) && !(e.timed && exTracksOf(e.name) === 'time');
+// The drops block of a plan exercise: per drop a reps (time) stepper + lb
+// box + ×; then the "last set / every set" switch.
+function planDropsHtml(i, e, label = '') {
+  if (!planCanDrop(e) || !dropsOf(e).length) return '';
+  const pre = label ? `${esc(label)} ` : '';
+  return `
+      <div class="dp-block">
+        ${e.drops.map((d, k) => {
+          const f = e.timed ? 'duration' : 'reps';
+          const bad = e.timed ? String(d.duration || '').trim() && targetDurationError(d.duration) : String(d.reps || '').trim() && targetError('reps', d.reps);
+          return `
+        <div class="dp-head"><span class="lbl">${pre}↓ drop ${k + 1}</span><button class="ex-del sm" onclick="planDropRemove(${i},${k})" aria-label="remove ${pre}drop ${k + 1}">×</button></div>
+        <div class="pe-steps">
+          <div class="st">
+            <span class="st-k">${e.timed ? 'time' : 'reps'}</span>
+            <div class="js-step">
+              <button class="step-btn" onclick="planDropStep(${i},${k},-1)" aria-label="${e.timed ? 'shorter' : 'fewer'} drop ${k + 1} ${e.timed ? 'time' : 'reps'}">−</button>
+              <input class="step-input ${e.timed ? 'time' : ''} ${bad ? 'invalid' : ''}" id="pe-d${f}-${i}-${k}" type="text" inputmode="numeric" autocomplete="off" placeholder="${e.timed ? '0:00' : '—'}"
+                aria-label="${pre}drop ${k + 1} ${e.timed ? 'time' : 'reps'}" value="${esc(e.timed ? d.duration : d.reps)}"
+                ${e.timed ? `oninput="planDropTime(this,${i},${k})" onblur="planDropTime(this,${i},${k},true)"` : `oninput="planDropField(${i},${k},'reps',this.value)"`}>
+              <button class="step-btn" onclick="planDropStep(${i},${k},1)" aria-label="${e.timed ? 'longer' : 'more'} drop ${k + 1} ${e.timed ? 'time' : 'reps'}">+</button>
+            </div>
+          </div>
+          <div class="st">
+            <span class="st-k">lb</span>
+            <input class="w-input col ${setFieldError('weight', d.weight) ? 'invalid' : ''}" id="pe-dweight-${i}-${k}" type="text" inputmode="decimal" autocomplete="off"
+              placeholder="—" aria-label="${pre}drop ${k + 1} weight in lb" value="${esc(d.weight)}" oninput="planDropField(${i},${k},'weight',this.value)">
+          </div>
+        </div>`; }).join('')}
+        <div class="seg-mini" role="group" aria-label="${pre}which sets get the drops">
+          <button class="${e.dropsOn !== 'every' ? 'on' : ''}" aria-pressed="${e.dropsOn !== 'every'}" onclick="planDropsOn(${i},'last')">last set</button>
+          <button class="${e.dropsOn === 'every' ? 'on' : ''}" aria-pressed="${e.dropsOn === 'every'}" onclick="planDropsOn(${i},'every')">every set</button>
+        </div>
+      </div>`;
+}
+function planDropAdd(i) {
+  const e = planDraft && planDraft.exercises[i];
+  if (!e || !planCanDrop(e)) return;
+  const ds = dropsOf(e);
+  if (ds.length >= MAX_DROPS) return;
+  const prev = ds[ds.length - 1];
+  const w = suggestDrop(setFieldNumber(prev ? prev.weight : e.weight));
+  // Reps: the drop before's, else about half the set's (8 → 4); a time: half.
+  const reps = prev ? prev.reps : !targetError('reps', e.reps) ? String(Math.max(1, Math.round(Number(e.reps) / 2))) : '';
+  const dur = prev ? prev.duration : !targetDurationError(e.duration) ? fmtSecs(Math.max(1, Math.round(parseDuration(e.duration) / 2))) : '';
+  e.drops = [...ds, { reps: e.timed ? '' : reps, duration: e.timed ? dur : '', weight: w != null ? String(w) : '' }];
+  if (!e.dropsOn) e.dropsOn = 'last';
+  renderPlanList();
+}
+function planDropRemove(i, k) {
+  const e = planDraft && planDraft.exercises[i];
+  if (!e || !dropsOf(e)[k]) return;
+  e.drops = e.drops.filter((_, j) => j !== k);
+  if (!e.drops.length) { delete e.drops; delete e.dropsOn; }
+  renderPlanList();
+}
+function planDropsOn(i, v) {
+  const e = planDraft && planDraft.exercises[i];
+  if (!e || !dropsOf(e).length) return;
+  e.dropsOn = v === 'every' ? 'every' : 'last';
+  renderPlanList();
+}
+function planDropField(i, k, field, val) {
+  const e = planDraft && planDraft.exercises[i];
+  const d = e && dropsOf(e)[k];
+  if (!d) return;
+  d[field] = val;
+  const inp = el(`pe-d${field}-${i}-${k}`);
+  if (inp) inp.classList.toggle('invalid', !!(field === 'weight' ? setFieldError('weight', val)
+    : field === 'duration' ? String(val || '').trim() && targetDurationError(val) : String(val || '').trim() && targetError('reps', val)));
+  const m = el(`pe-err-${i}`);
+  if (m) m.textContent = planExErr(e);
+}
+function planDropTime(inp, i, k, blur = false) {
+  const txt = blur ? normalizeTimeText(inp.value) : timeInputText(inp.value);
+  if (inp.value !== txt) inp.value = txt;
+  planDropField(i, k, 'duration', txt);
+}
+function planDropStep(i, k, dir) {
+  const e = planDraft && planDraft.exercises[i];
+  const d = e && dropsOf(e)[k];
+  if (!d) return;
+  const f = e.timed ? 'duration' : 'reps';
+  const v = e.timed ? fmtSecs(stepDuration(d.duration || e.duration, dir)) : String(stepTarget('reps', d.reps || (dir > 0 ? 0 : 2), dir));
+  el(`pe-d${f}-${i}-${k}`).value = v;
+  planDropField(i, k, f, v);
 }
 // A plan exercise's target stepper: reps, or a time for a timed one.
 const targetStepper = (i, e, label) => e.cardio ? '' : e.timed
@@ -4719,8 +5240,13 @@ function renderPlanList() {
           placeholder="optional" aria-label="target weight in lb (optional)" value="${esc(e.weight)}" oninput="planField(${i},'weight',this.value)">
         <span class="st-k">lb</span>` : ''}
         <span class="flex-fill"></span>
-        <button class="link-btn ss" onclick="startPlanSuperset(${i})">+ superset</button>
+        ${planCanDrop(e) ? '' : `<button class="link-btn ss" onclick="startPlanSuperset(${i})">+ superset</button>`}
       </div>
+      ${planDropsHtml(i, e)}
+      ${planCanDrop(e) ? `<div class="link-row pe-links">
+        ${dropsOf(e).length < MAX_DROPS ? `<button class="link-btn dp" onclick="planDropAdd(${i})">↓ add drop</button>` : ''}
+        <button class="link-btn ss" onclick="startPlanSuperset(${i})">+ superset</button>
+      </div>` : ''}
       <div class="pe-err" id="pe-err-${i}">${esc(planExErr(e))}</div>
     </div>`;
     }
@@ -4744,7 +5270,10 @@ function renderPlanList() {
         </div>`).join('')}
       </div>
       ${exs.map((e, k) => !e.cardio ? '' : `<div class="pe-ivs"><div class="st-k">${esc(e.name.toLowerCase())}</div>${cardioPlanHtml(idx[k], e, true)}</div>`).join('')}
+      ${exs.map((e, k) => planDropsHtml(idx[k], e, e.name.toLowerCase())).join('')}
       ${idx.map(j => `<div class="pe-err" id="pe-err-${j}">${esc(planExErr(d.exercises[j]))}</div>`).join('')}
+      ${exs.some(e => planCanDrop(e) && dropsOf(e).length < MAX_DROPS) ? `<div class="link-row pe-links wrap">${exs.map((e, k) => planCanDrop(e) && dropsOf(e).length < MAX_DROPS
+        ? `<button class="link-btn dp" onclick="planDropAdd(${idx[k]})">↓ add drop · ${esc(e.name.toLowerCase())}</button>` : '').join('')}</div>` : ''}
       <div class="link-row" style="justify-content:flex-start; margin-top:4px">
         <button class="link-btn ss" onclick="splitPlanSuperset(${i})">split into ${exs.length === 2 ? 'two' : 'separate'} exercises</button>
         <button class="link-btn ss" onclick="startPlanSuperset(${i})">+ superset</button>
@@ -4911,7 +5440,7 @@ function addParsedLine() {
   for (const x of r.exercises) {
     planDraft.exercises.push({ name: x.name, sets: String(x.sets),
       ...(x.intervals ? cardioDraft(x) : x.duration != null ? { timed: true, reps: '', duration: fmtSecs(x.duration) } : { reps: String(x.reps) }),
-      weight: x.weight == null ? '' : String(x.weight), group: gid });
+      weight: x.weight == null ? '' : String(x.weight), ...planDropsDraft(x), group: gid });
   }
   addParsedToLibrary(r);
   renderPlanList();
@@ -5001,6 +5530,11 @@ const planExercisesBody = () => planDraft.exercises.map(e => e.cardio ? {
   name: e.name, sets: Number(e.sets),
   ...(e.timed ? { duration: parseDuration(e.duration) } : { reps: Number(e.reps) }),
   weight: planHasLb(e) ? setFieldNumber(e.weight) : null,
+  ...(planCanDrop(e) && dropsOf(e).length ? {
+    drops: e.drops.map(d => (e.timed ? { duration: parseDuration(d.duration), weight: setFieldNumber(d.weight) }
+      : { reps: setFieldNumber(d.reps), weight: setFieldNumber(d.weight) })),
+    dropsOn: e.dropsOn === 'every' ? 'every' : 'last',
+  } : {}),
   ...(e.group ? { superset: String(e.group) } : {}),   // neighbours with the same value = a superset
 }));
 
@@ -5234,7 +5768,7 @@ function renderOverlay() {
   if (sheetPickNew !== null && sheetPickNew !== filter) { sheetPickNew = null; sheetPickTracks = null; }   // typed on: back to the button
   if (overlayParsed) {
     const ex = overlayParsed.exercises;
-    const label = overlayParsed.superset ? `${supersetTitle(ex)} · ${fmtSupersetTarget(ex)}` : `${ex[0].name} · ${fmtTarget(ex[0])}`;
+    const label = overlayParsed.superset ? `${supersetTitle(ex)} · ${fmtSupersetTarget(ex)}` : `${ex[0].name} · ${fmtTarget(ex[0])}${parsedDropsText(ex)}`;
     createBtn.innerHTML = `<button class="ex-create-btn" onclick="addParsedLine()">＋ add ${overlayParsed.superset ? 'superset ' : ''}${esc(label)}</button>`;
   } else if (knownLead && isCardio(exTracksOf(knownLead))) {
     const u = exUnitOf(knownLead) || 'mi';
@@ -5487,6 +6021,8 @@ Object.assign(window, {
   splitPlanSuperset, startPlanSuperset, addParsedLine,
   timeInput, timeBlur, startTimer, stopTimer, planTimeInput, planTimeBlur,
   planIvField, planIvTime, planIvStep, planIvAdd, planIvRemove,
+  addDrop, saveDrop, removeDrop, toggleDrops, editAddDrop, editRemoveDrop,
+  planDropAdd, planDropRemove, planDropsOn, planDropField, planDropTime, planDropStep,
 });
 
 // ─── Boot: require a valid token before loading the app ───────────────────────

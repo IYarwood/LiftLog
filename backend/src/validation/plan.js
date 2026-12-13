@@ -71,6 +71,43 @@ function readIntervals(list, exName) {
   return { intervals: out };
 }
 
+// Planned drop sets (db/drops.js): an exercise's `drops`, 1..MAX_PLAN_DROPS of
+// { reps?, duration?, weight? } — reps for a reps exercise, a time (seconds)
+// for a timed one, any of them may be blank (a bare "drop": the weight only,
+// reps left to the day). `dropsOn`: 'last' (default) = on the last set only,
+// 'every' = on every set. Returns { drops, every } or { error }.
+const MAX_PLAN_DROPS = 3;
+function readDrops(list, dropsOn, exName, timed) {
+  if (list === undefined || list === null || (Array.isArray(list) && !list.length)) return { drops: null, every: false };
+  if (!Array.isArray(list) || list.length > MAX_PLAN_DROPS) return { error: `${exName}: at most ${MAX_PLAN_DROPS} drops` };
+  if (dropsOn !== undefined && dropsOn !== null && dropsOn !== 'last' && dropsOn !== 'every') {
+    return { error: "dropsOn must be 'last' or 'every'" };
+  }
+  const out = [];
+  for (const raw of list) {
+    const d = raw && typeof raw === 'object' ? raw : {};
+    const given = (v) => v !== undefined && v !== null && v !== '';
+    let reps = null, duration = null;
+    if (timed) {
+      if (given(d.reps)) return { error: `${exName}: a timed exercise's drop has a time, not reps` };
+      if (given(d.duration)) {
+        duration = readInt(d.duration, MIN_PLAN_DURATION, MAX_PLAN_DURATION);
+        if (duration === null) return { error: `${exName}: a drop's time must be 0:01–9:59:59 (seconds)` };
+      }
+    } else {
+      if (given(d.duration)) return { error: `${exName}: a drop has reps, not a time` };
+      if (given(d.reps)) {
+        reps = readInt(d.reps, MIN_REPS, MAX_REPS);
+        if (reps === null) return { error: `${exName}: a drop's reps must be ${MIN_REPS}–${MAX_REPS}` };
+      }
+    }
+    const w = readWeight(d.weight);
+    if (w.bad) return { error: `${exName}: a drop's weight must be a number from 0 to ${MAX_WEIGHT}` };
+    out.push(timed ? { duration, weight: w.value } : { reps, weight: w.value });
+  }
+  return { drops: out, every: dropsOn === 'every' };
+}
+
 // 'YYYY-MM-DD' that is a real calendar date (years 2000–2100).
 function isPlanDate(s) {
   const m = typeof s === 'string' && /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
@@ -105,7 +142,8 @@ function numberGroups(keys) {
   return out;
 }
 
-// body: { kind, name?, plannedFor?, exercises: [{ name, sets, reps | duration | intervals, weight?, superset? }] }
+// body: { kind, name?, plannedFor?, exercises: [{ name, sets, reps | duration | intervals, weight?, superset?, drops?, dropsOn? }] }
+// (drops / dropsOn: planned drop sets, readDrops above; never on cardio)
 // Each exercise has a target of reps OR (timed) a duration in seconds, never both,
 // OR (cardio) `intervals`: [{ duration, distance?, incline? }] — one planned set
 // per interval, so `sets` is their count (a sent `sets` is ignored) and
@@ -153,6 +191,7 @@ function parsePlan(body, fixedKind) {
     if (g0.bad) return { error: 'superset must be a number or short text' };
     if (e.intervals !== undefined && e.intervals !== null) {
       if (given(e.reps) || given(e.duration)) return { error: `${exName}: give intervals, or reps / a time, not both` };
+      if (Array.isArray(e.drops) && e.drops.length) return { error: `${exName}: cardio has no drop sets` };
       const iv = readIntervals(e.intervals, exName);
       if (iv.error) return { error: iv.error };
       const { unit, error: uErr } = parseUnit(e.unit);
@@ -175,10 +214,13 @@ function parsePlan(body, fixedKind) {
     }
     const w = readWeight(e.weight);
     if (w.bad) return { error: `weight must be a number from 0 to ${MAX_WEIGHT}` };
+    const dr = readDrops(e.drops, e.dropsOn, exName, duration !== null);
+    if (dr.error) return { error: dr.error };
+    const drops = dr.drops ? { drops: dr.drops, dropsOn: dr.every ? 'every' : 'last' } : {};
     keys.push(g0.key);
     exercises.push(duration !== null
-      ? { name: exName, sets, reps: null, duration, weight: w.value }
-      : { name: exName, sets, reps, weight: w.value });
+      ? { name: exName, sets, reps: null, duration, weight: w.value, ...drops }
+      : { name: exName, sets, reps, weight: w.value, ...drops });
   }
   // Linked exercises carry `superset` (1, 2, ...); others have none.
   numberGroups(keys).forEach((g, i) => { if (g !== null) exercises[i].superset = g; });
@@ -187,5 +229,5 @@ function parsePlan(body, fixedKind) {
 
 module.exports = {
   parsePlan, isPlanDate, numberGroups,
-  MIN_SETS, MAX_SETS, MIN_REPS, MAX_REPS, MIN_PLAN_DURATION, MAX_PLAN_DURATION, MAX_PLAN_EXERCISES, MAX_PLAN_NAME_LENGTH,
+  MIN_SETS, MAX_SETS, MIN_REPS, MAX_REPS, MAX_PLAN_DROPS, MIN_PLAN_DURATION, MAX_PLAN_DURATION, MAX_PLAN_EXERCISES, MAX_PLAN_NAME_LENGTH,
 };

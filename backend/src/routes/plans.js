@@ -6,6 +6,7 @@ const { PLAN_COLS, TODAY_SQL, hydratePlans, planOwnerName } = require('../db/pla
 const { TIMEZONE } = require('../leaderboard/points');
 const { parsePlan } = require('../validation/plan');
 const { isTimed, isCardio, unitOf, convertDistance } = require('../validation/tracking');
+const { canDrop, MAX_DROPS } = require('../db/drops');
 
 // Planned workouts ("plans", one-off, for a date) and routines (reusable
 // templates). Mounted behind requireAuth: every query is scoped to req.userId,
@@ -33,10 +34,12 @@ async function insertExercises(client, id, exercises) {
   for (let i = 0; i < exercises.length; i++) {
     const e = exercises[i];
     await client.query(
-      `INSERT INTO plan_exercises (plan_id, position, name, target_sets, target_reps, target_weight, superset_group, target_duration, target_intervals, distance_unit)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10)`,
+      `INSERT INTO plan_exercises (plan_id, position, name, target_sets, target_reps, target_weight, superset_group, target_duration, target_intervals, distance_unit,
+                                   target_drops, drops_every)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11::jsonb, $12)`,
       [id, i, e.name, e.sets, e.reps, e.weight, e.superset ?? null, e.duration ?? null, e.intervals ? JSON.stringify(e.intervals) : null,
-       e.intervals ? e.unit ?? null : null]
+       e.intervals ? e.unit ?? null : null,
+       e.drops ? JSON.stringify(e.drops) : null, e.drops && e.dropsOn === 'every' ? true : null]
     );
   }
 }
@@ -205,7 +208,7 @@ router.post('/:id/start', async (req, res) => {
 
       const ex = await client.query(
         `SELECT pe.name, pe.target_sets, pe.target_reps, pe.target_weight, pe.target_duration, pe.superset_group,
-                pe.target_intervals, pe.distance_unit, x.tracks AS lib_tracks, x.distance_unit AS lib_unit
+                pe.target_intervals, pe.distance_unit, pe.target_drops, pe.drops_every, x.tracks AS lib_tracks, x.distance_unit AS lib_unit
            FROM plan_exercises pe
            LEFT JOIN LATERAL (SELECT tracks, distance_unit FROM exercises x WHERE lower(x.name) = lower(pe.name) LIMIT 1) x ON true
           WHERE pe.plan_id = $1 ORDER BY pe.position ASC, pe.id ASC`,
@@ -250,14 +253,28 @@ router.post('/:id/start', async (req, res) => {
         );
         const rows = intervals || Array.from({ length: e.target_sets }, () => ({ duration: e.target_duration }));
         const weighted = tracks === 'reps_weight' || tracks === 'time_weight';
+        // Planned drops (db/drops.js): drop rows under the last set (or every
+        // set), carrying the drop targets. Only where the workout's exercise
+        // logs a weight; a drop's reps / time follow the exercise's kind.
+        const drops = Array.isArray(e.target_drops) && canDrop(tracks) ? e.target_drops.slice(0, MAX_DROPS) : [];
         for (let k = 0; k < rows.length; k++) {
           const r = rows[k];
+          const setId = newId();
           await client.query(
             `INSERT INTO sets (id, session_exercise_id, position, target_reps, target_weight, target_duration, target_distance, target_incline)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-            [newId(), exId, k, timed ? null : e.target_reps, weighted ? e.target_weight : null, timed ? r.duration ?? null : null,
+            [setId, exId, k, timed ? null : e.target_reps, weighted ? e.target_weight : null, timed ? r.duration ?? null : null,
              intervals ? convertDistance(r.distance, planUnit, unit) : null, intervals ? r.incline ?? null : null]
           );
+          if (!drops.length || !(e.drops_every || k === rows.length - 1)) continue;
+          for (let j = 0; j < drops.length; j++) {
+            const d = drops[j] || {};
+            await client.query(
+              `INSERT INTO sets (id, session_exercise_id, position, parent_set_id, drop_index, target_reps, target_weight, target_duration)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+              [newId(), exId, k, setId, j + 1, timed ? null : d.reps ?? null, d.weight ?? null, timed ? d.duration ?? null : null]
+            );
+          }
         }
       }
       // A one-off plan is used up, but only soft: it points at the workout and

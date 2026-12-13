@@ -354,3 +354,23 @@ BEGIN
    WHERE lower(btrim(name)) = 'elliptical'
      AND (muscle_group IS DISTINCT FROM 'cardio' OR tracks IS DISTINCT FROM 'cardio');
 END $$;
+
+-- Drop sets (migrations/2026-12-12-drop-sets.sql): a drop is a child row of
+-- one set (same exercise), ordered by drop_index; a plan row's planned drops.
+ALTER TABLE sets ADD COLUMN IF NOT EXISTS parent_set_id TEXT;
+ALTER TABLE sets ADD COLUMN IF NOT EXISTS drop_index SMALLINT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sets_id_exercise ON sets (id, session_exercise_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sets_parent_drop ON sets (parent_set_id, drop_index) WHERE parent_set_id IS NOT NULL;
+ALTER TABLE plan_exercises ADD COLUMN IF NOT EXISTS target_drops JSONB;
+ALTER TABLE plan_exercises ADD COLUMN IF NOT EXISTS drops_every BOOLEAN;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'sets'::regclass AND conname = 'sets_parent_fk') THEN
+    ALTER TABLE sets ADD CONSTRAINT sets_parent_fk FOREIGN KEY (parent_set_id, session_exercise_id)
+      REFERENCES sets (id, session_exercise_id) ON DELETE CASCADE ON UPDATE CASCADE;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'sets'::regclass AND conname = 'sets_drop_shape_check') THEN
+    ALTER TABLE sets ADD CONSTRAINT sets_drop_shape_check
+      CHECK ((parent_set_id IS NULL) = (drop_index IS NULL) AND (drop_index IS NULL OR drop_index >= 1) AND parent_set_id IS DISTINCT FROM id);
+  END IF;
+END $$;

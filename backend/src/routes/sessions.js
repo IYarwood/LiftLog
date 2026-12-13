@@ -2,7 +2,8 @@ const crypto = require('node:crypto');
 const router = require('express').Router();
 const pool = require('../db/pool');
 const { parseExerciseName } = require('../validation/exerciseName');
-const { toWeight, cardioSetFields, cardioExFields } = require('../db/hydrate');
+const { cardioExFields, setJson } = require('../db/hydrate');
+const { canDrop, nestSets, MAX_DROPS } = require('../db/drops');
 const { parseSetFields, MAX_DURATION } = require('../validation/setFields');
 const { tracksOf, fieldsOf, isTimed, isCardio, parseTracks, parseUnit, unitOf, ALL_FIELDS, TRACKING, MAX_DISTANCE, MAX_INCLINE } = require('../validation/tracking');
 const { EDIT_WINDOW_DAYS, EDIT_CLOSED_MSG, editableUntil } = require('../db/editWindow');
@@ -154,17 +155,8 @@ async function hydrateSession(sess) {
       ...(ex.superset_id ? { supersetId: ex.superset_id } : {}),
       // Set 1 of this exercise is round (roundOffset + 1) of its superset.
       ...(ex.superset_id && ex.round_offset > 0 ? { roundOffset: ex.round_offset } : {}),
-      sets: setRes.rows.map(s => ({
-        id: s.id,
-        reps: s.reps,
-        weight: toWeight(s.weight),
-        savedAt: s.saved_at,
-        targetReps: s.target_reps ?? null,
-        targetWeight: toWeight(s.target_weight),
-        duration: s.duration_sec ?? null,          // timed sets: seconds
-        targetDuration: s.target_duration ?? null,
-        ...cardioSetFields(ex.tracks, s),          // cardio: distance, incline (+ targets)
-      })),
+      // Normal sets; each set's drops nested under it (db/drops.js).
+      sets: nestSets(setRes.rows, (s) => setJson(ex.tracks, s)),
     };
   }));
 
@@ -392,11 +384,26 @@ router.patch('/:id/finish', async (req, res) => {
           AND (st.duration_sec IS NOT NULL OR st.distance IS NOT NULL OR st.incline IS NOT NULL)`,
       [req.params.id]
     );
-    // 2. prune unsaved rows holding nothing logged (kind-specific, LOGGED_SQL)
+    // 1d. drops (db/drops.js) with reps (or a time) typed and no weight take
+    //     their target weight (the live card's suggestion, or the plan's), as
+    //     "save" would. A drop's weight is its point.
+    await client.query(
+      `UPDATE sets st SET weight = st.target_weight
+         FROM session_exercises se
+        WHERE st.session_exercise_id = se.id AND se.session_id = $1
+          AND st.parent_set_id IS NOT NULL AND st.saved_at IS NULL
+          AND st.weight IS NULL AND st.target_weight IS NOT NULL
+          AND (CASE WHEN ${SE_TIMED_SQL} THEN COALESCE(st.duration_sec, 0) > 0 ELSE COALESCE(st.reps, 0) > 0 END)`,
+      [req.params.id]
+    );
+    // 2. prune unsaved rows holding nothing logged (kind-specific, LOGGED_SQL).
+    //    A pruned set takes its drops with it (FK ON DELETE CASCADE); a drop
+    //    with nothing logged goes too. A typed weight alone is not a drop.
     const pruned = await client.query(
       `DELETE FROM sets st USING session_exercises se
         WHERE st.session_exercise_id = se.id AND se.session_id = $1
-          AND st.saved_at IS NULL AND NOT ${LOGGED_SQL}
+          AND st.saved_at IS NULL
+          AND (NOT ${LOGGED_SQL} OR (st.parent_set_id IS NOT NULL AND NOT ${SE_TIMED_SQL} AND COALESCE(st.reps, 0) = 0))
         RETURNING st.session_exercise_id`,
       [req.params.id]
     );
@@ -782,10 +789,12 @@ router.post('/:id/exercises/:exId/swap', async (req, res) => {
     if (from.name.toLowerCase() === name.toLowerCase()) {
       return fail(400, { error: 'pick a different exercise to swap to' });
     }
-    const sets = await client.query(
-      'SELECT id, saved_at FROM sets WHERE session_exercise_id = $1 ORDER BY position ASC, created_at ASC, id ASC FOR UPDATE',
+    // Every row is locked; drops (db/drops.js) never count as sets here.
+    const allRows = await client.query(
+      'SELECT id, saved_at, parent_set_id FROM sets WHERE session_exercise_id = $1 ORDER BY position ASC, created_at ASC, id ASC FOR UPDATE',
       [from.id]
     );
+    const sets = { rows: allRows.rows.filter(r => !r.parent_set_id) };
     const savedCount = sets.rows.filter(r => r.saved_at).length;
     const dup = await client.query(
       'SELECT id, tracks, distance_unit FROM session_exercises WHERE session_id = $1 AND id <> $2 AND lower(name) = lower($3) FOR UPDATE',
@@ -803,13 +812,26 @@ router.post('/:id/exercises/:exId/swap', async (req, res) => {
       return sql;
     };
 
-    // Move every unsaved row of `from` to exercise `to`, after its rows.
-    const moveUnsaved = (to, toT, toU) => client.query(
-      `UPDATE sets SET session_exercise_id = $2, weight = NULL, target_weight = NULL${clearFor(toT, toU)},
-              position = position + (SELECT COALESCE(MAX(position) + 1, 0) FROM sets WHERE session_exercise_id = $2)
-        WHERE session_exercise_id = $1 AND saved_at IS NULL`,
-      [from.id, to]
-    );
+    // Move every unsaved set of `from` to exercise `to`, after its rows. Its
+    // drops go with it (FK ON UPDATE CASCADE) and are cleared the same way —
+    // or deleted if `to` logs no weight (no drops there). Unsaved drops of a
+    // SAVED set stay with that set.
+    const moveUnsaved = async (to, toT, toU) => {
+      const moved = await client.query(
+        `UPDATE sets SET session_exercise_id = $2, weight = NULL, target_weight = NULL${clearFor(toT, toU)},
+                position = position + (SELECT COALESCE(MAX(position) + 1, 0) FROM sets WHERE session_exercise_id = $2)
+          WHERE session_exercise_id = $1 AND saved_at IS NULL AND parent_set_id IS NULL
+          RETURNING id`,
+        [from.id, to]
+      );
+      await fixDrops(moved.rows.map(r => r.id), toT, toU);
+    };
+    // Drops of the sets `ids` (all unsaved, now under an exercise of type t).
+    const fixDrops = async (ids, t, u) => {
+      if (!ids.length) return;
+      if (!canDrop(t)) await client.query('DELETE FROM sets WHERE parent_set_id = ANY($1)', [ids]);
+      else await client.query(`UPDATE sets SET weight = NULL, target_weight = NULL${clearFor(t, u)} WHERE parent_set_id = ANY($1)`, [ids]);
+    };
 
     let mode, exerciseId;
     if (dup.rows.length) {
@@ -826,6 +848,7 @@ router.post('/:id/exercises/:exId/swap', async (req, res) => {
           WHERE session_exercise_id = $1 AND saved_at IS NULL`,
         [from.id]
       );
+      if (!canDrop(toTracks)) await client.query('DELETE FROM sets WHERE session_exercise_id = $1 AND parent_set_id IS NOT NULL', [from.id]);
     } else {
       mode = 'split';
       exerciseId = newId();
@@ -912,9 +935,24 @@ router.delete('/:id/exercises/:exId', async (req, res) => {
 // instead of targetReps ("Plank 3x0:30 @ 10"). A cardio exercise's planned row
 // may add targetDistance (> 0, in its unit) and targetIncline (0–40 %) to its
 // targetDuration ("Treadmill 20:00, 1.5 mi, 8%").
+//
+// Drop sets (db/drops.js): with `parentSetId` (a normal set of this exercise)
+// the new row is a DROP of that set: done straight after it, no rest. Only on
+// an exercise that logs a weight (reps + lb, time + lb; else 400
+// { code: 'no_drops' }), never a drop of a drop (400), at most MAX_DROPS (3)
+// per set (400 { code: 'too_many_drops' }). Works live and in the edit flow.
+// Its targets: targetReps / targetDuration as above, and targetWeight may be
+// sent alone (the live card's suggested weight, ~15% lighter: blanks take it
+// on save and at finish). Re-sending the same { id, parentSetId } is a 200
+// no-op. 200 { ok, id, dropIndex }.
 router.post('/:id/exercises/:exId/sets', async (req, res) => {
   const { id } = req.body;
   if (!id) return res.status(400).json({ error: 'id required' });
+  const parentId = req.body.parentSetId ?? null;
+  if (parentId !== null && (typeof parentId !== 'string' || !parentId)) {
+    return res.status(400).json({ error: 'parentSetId must be a set id' });
+  }
+  if (parentId !== null) return addDrop(req, res, id, parentId);
   const tReps = req.body.targetReps ?? null, tWeight = req.body.targetWeight ?? null;
   const tDur = req.body.targetDuration ?? null;
   const tDist = req.body.targetDistance ?? null, tInc = req.body.targetIncline ?? null;
@@ -973,6 +1011,93 @@ router.post('/:id/exercises/:exId/sets', async (req, res) => {
   }
 });
 
+// Targets of a planned row (POST .../sets): { tReps, tWeight, tDur } or { error }.
+// `drop`: a drop may carry a target weight alone (see the route above).
+function readSetTargets(body, live, drop = false) {
+  const tReps = body.targetReps ?? null, tWeight = body.targetWeight ?? null;
+  const tDur = body.targetDuration ?? null;
+  if ((tReps !== null || tWeight !== null || tDur !== null) && !live) {
+    return { error: 'targetReps/targetDuration/targetWeight are for a live workout (?live=1)' };
+  }
+  if (tReps !== null && tDur !== null) return { error: 'a planned row has targetReps or targetDuration, not both' };
+  if (tReps !== null && !(Number.isInteger(tReps) && tReps >= 1 && tReps <= 100)) {
+    return { error: 'targetReps must be a whole number from 1 to 100' };
+  }
+  if (tDur !== null && !(Number.isInteger(tDur) && tDur >= 1 && tDur <= MAX_DURATION)) {
+    return { error: `targetDuration must be a whole number of seconds from 1 to ${MAX_DURATION}` };
+  }
+  if (tWeight !== null && ((!drop && tReps === null && tDur === null) || typeof tWeight !== 'number' || !(tWeight >= 0 && tWeight <= 9999.99))) {
+    return { error: 'targetWeight must be 0–9999.99, with targetReps or targetDuration' };
+  }
+  return { tReps, tWeight: tWeight === null ? null : Math.round(tWeight * 100) / 100, tDur };
+}
+
+// POST .../sets with parentSetId: add a drop (see the route's comment).
+async function addDrop(req, res, id, parentId) {
+  if (req.body.targetDistance != null || req.body.targetIncline != null) {
+    return res.status(400).json({ error: 'a drop has no distance or incline', code: 'no_drops' });
+  }
+  const t = readSetTargets(req.body, isLive(req), true);
+  if (t.error) return res.status(400).json({ error: t.error });
+  let client;
+  let brokenErr;
+  try {
+    if (await liveWriteToFinished(req, res)) return;
+    const st = await editGate(res, req.params.id, req.params.exId, req.userId);
+    if (!st) return;
+    if (!canDrop(st.tracks)) {
+      return res.status(400).json({ error: "drop sets are for exercises that log a weight (reps + lb, time + lb)", code: 'no_drops' });
+    }
+    if (t.tReps !== null && isTimed(st.tracks)) return res.status(400).json({ error: 'this exercise logs time: use targetDuration' });
+    if (t.tDur !== null && !isTimed(st.tracks)) return res.status(400).json({ error: "this exercise doesn't log time: use targetReps" });
+    client = await pool.connect();
+    await client.query('BEGIN');
+    const fail = async (status, body) => { await client.query('ROLLBACK'); res.status(status).json(body); };
+    // The parent set, locked: two drops added at once can't both pass the cap.
+    const par = await client.query(
+      'SELECT id, parent_set_id, position FROM sets WHERE id = $1 AND session_exercise_id = $2 FOR UPDATE',
+      [parentId, req.params.exId]
+    );
+    if (!par.rows.length) {
+      await client.query('ROLLBACK');
+      return setMovedOr404(res, req.params.id, parentId, req.userId);
+    }
+    if (par.rows[0].parent_set_id) return fail(400, { error: "a drop can't have drops of its own", code: 'drop_of_drop' });
+    const have = await client.query('SELECT id, parent_set_id, drop_index FROM sets WHERE parent_set_id = $1 ORDER BY drop_index', [parentId]);
+    const replay = have.rows.find(r => r.id === id);
+    if (replay) { await client.query('ROLLBACK'); return res.json({ ok: true, id, dropIndex: replay.drop_index }); }
+    if (have.rows.length >= MAX_DROPS) {
+      return fail(400, { error: `a set can have at most ${MAX_DROPS} drops`, code: 'too_many_drops' });
+    }
+    const taken = await client.query('SELECT 1 FROM sets WHERE id = $1', [id]);
+    if (taken.rows.length) return fail(409, { error: 'set id already in use' });
+    const idx = have.rows.length ? have.rows[have.rows.length - 1].drop_index + 1 : 1;
+    const ins = await client.query(
+      `INSERT INTO sets (id, session_exercise_id, position, parent_set_id, drop_index, target_reps, target_weight, target_duration)
+       SELECT $1, $2, $5, $6, $7, $8::integer, $9::numeric, $10::integer
+        WHERE ${LIVE_SQL(3, 4)}`,
+      [id, req.params.exId, isLive(req), req.params.id, par.rows[0].position, parentId, idx,
+       t.tReps, t.tWeight, t.tDur]
+    );
+    if (!ins.rowCount) {
+      await client.query('ROLLBACK');
+      if (await liveZeroRows(req, res)) return;
+      return res.status(404).json({ error: 'Not found' });
+    }
+    await client.query('COMMIT');
+    await markEdited(req.params.id, st);
+    res.json({ ok: true, id, dropIndex: idx });
+  } catch (err) {
+    if (client) {
+      try { await client.query('ROLLBACK'); } catch (rbErr) { brokenErr = rbErr; }
+    }
+    console.error(err);
+    if (!res.headersSent) res.status(500).json({ error: 'Failed to add drop' });
+  } finally {
+    if (client) client.release(brokenErr);
+  }
+}
+
 // PATCH /api/sessions/:id/exercises/:exId/sets/:setId — update set fields
 // body: { reps?: number|null, weight?: number|null, duration?: number|null,
 //         distance?: number|null, incline?: number|null, savedAt?: string }
@@ -1017,11 +1142,23 @@ router.patch('/:id/exercises/:exId/sets/:setId', async (req, res) => {
     // set needs a time > 0 (10 lb held for no time is not a set). Only the
     // "save" tap sends savedAt; typing and the finished-workout edit flow
     // don't, so neither is affected.
+    // A drop (db/drops.js) is saved after its set: saving one whose set
+    // isn't saved yet is a 400 { code: 'parent_unsaved' } (the live card saves
+    // the set first). A reps drop needs reps > 0: 0 x 135 is not a drop.
     if (has('savedAt')) {
-      const cur = await pool.query('SELECT reps, weight, duration_sec FROM sets WHERE id = $1 AND session_exercise_id = $2',
+      const cur = await pool.query(
+        `SELECT st.reps, st.weight, st.duration_sec, st.parent_set_id, p.saved_at AS parent_saved
+           FROM sets st LEFT JOIN sets p ON p.id = st.parent_set_id
+          WHERE st.id = $1 AND st.session_exercise_id = $2`,
         [req.params.setId, req.params.exId]);
       if (!cur.rows.length) return setMovedOr404(res, req.params.id, req.params.setId, req.userId);
       const val = (f, col) => (has(f) ? fields[f] : cur.rows[0][col]);
+      if (cur.rows[0].parent_set_id && !cur.rows[0].parent_saved) {
+        return res.status(400).json({ error: 'save the set before its drop', code: 'parent_unsaved' });
+      }
+      if (cur.rows[0].parent_set_id && !isTimed(st.tracks) && !(Number(val('reps', 'reps')) > 0)) {
+        return res.status(400).json({ error: 'enter reps before saving the drop', code: 'empty_set' });
+      }
       if (isTimed(st.tracks)) {
         if (!(Number(val('duration', 'duration_sec')) > 0)) {
           return res.status(400).json({ error: 'enter a time before saving the set', code: 'empty_set' });

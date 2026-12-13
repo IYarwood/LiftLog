@@ -12,7 +12,7 @@
 // SETS_PER_LINE sets wraps onto a second line and the image grows taller. Ported from the designer's mockup
 // (liftlog-share-mockups/src/workout.js + card.css, drawn there at 360x450 x3).
 
-import { isTimed, isCardio, fmtSecs, timedPrIndex, unitOf, UNITS, cardioTotals, cardioPrs, fmtDistance, fmtPace, fmtIncline, toMiles } from './timed.js?v=dev';
+import { isTimed, isCardio, fmtSecs, timedPrIndex, unitOf, UNITS, cardioTotals, cardioPrs, fmtDistance, fmtPace, fmtIncline, toMiles, hasWeight } from './timed.js?v=dev';
 
 // ─── Pure logic ──────────────────────────────────────────────────────────────
 const sameName = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
@@ -131,6 +131,19 @@ export function fmtDuration(startIso, endIso) {
   return h ? `${h} h${m ? ` ${m} min` : ''}` : `${m} min`;
 }
 
+// A set's logged drops on the card ({ weight, reps } or, timed, { weight,
+// duration }), only on an exercise that logs a weight and only when it has
+// some: a drop never takes a column, a colour or a PR. `set` keeps its shape.
+function withDrops(set, raw, tracks) {
+  const t = tracks || 'reps_weight';
+  if (!hasWeight(t) || !Array.isArray(raw.drops) || !raw.drops.length) return set;
+  const timed = isTimed(t);
+  const ds = raw.drops
+    .map(d => (timed ? { weight: num(d.weight), duration: num(d.duration) } : { weight: num(d.weight), reps: num(d.reps) }))
+    .filter(d => (timed ? d.duration > 0 : d.reps > 0));
+  return ds.length ? { ...set, drops: ds } : set;
+}
+
 // Everything the card and the caption need. Sets with neither reps nor weight
 // are left out (an empty "+ add set" row), and so are exercises left empty.
 // A timed exercise (`timed: true`) keeps sets with a time; its best set is the
@@ -154,15 +167,15 @@ export function buildShareModel(session, history, username, now = new Date()) {
       exercises.push({ name: String(ex.name).trim(), cardio: true, unit, sets, totals: cardioTotals(sets, unit), prs, best: -1, pr });
     } else if (isTimed(ex.tracks)) {
       const sets = (ex.sets || [])
-        .map(s => ({ weight: num(s.weight), duration: num(s.duration) }))
-        .filter(s => s.duration > 0);
+        .filter(s => num(s.duration) > 0)
+        .map(s => withDrops({ weight: num(s.weight), duration: num(s.duration) }, s, ex.tracks));
       if (!sets.length) continue;
       const pr = timedPrIndex(sets, priorTimedSets(ex.name, session, history));
       exercises.push({ name: String(ex.name).trim(), timed: true, sets, best: longestSetIndex(sets), pr });
     } else {
       const sets = (ex.sets || [])
-        .map(s => ({ weight: num(s.weight), reps: num(s.reps) }))
-        .filter(s => s.weight > 0 || s.reps > 0);
+        .filter(s => num(s.weight) > 0 || num(s.reps) > 0)
+        .map(s => withDrops({ weight: num(s.weight), reps: num(s.reps) }, s, ex.tracks));
       if (!sets.length) continue;
       const pr = prSetIndex(sets, priorMaxWeight(ex.name, session, history));
       exercises.push({ name: String(ex.name).trim(), sets, best: bestSetIndex(sets), pr });
@@ -178,8 +191,11 @@ export function buildShareModel(session, history, username, now = new Date()) {
     else delete exercises[i].offset;   // alone on the card: no rounds to line up with
     i = j + 1;
   }
+  // Drops (js/drops.js) are never sets, but they are lifted: in the volume.
   const setCount = exercises.reduce((a, e) => a + e.sets.length, 0);
-  const volume = exercises.reduce((a, e) => a + (e.timed || e.cardio ? 0 : e.sets.reduce((b, s) => b + s.weight * s.reps, 0)), 0);
+  const volume = exercises.reduce((a, e) => a + (e.timed || e.cardio ? 0 : e.sets.reduce((b, s) =>
+    b + s.weight * s.reps + (s.drops || []).reduce((c, d) => c + d.weight * d.reps, 0), 0)), 0);
+  const drops = exercises.reduce((a, e) => a + e.sets.reduce((b, s) => b + (s.drops ? s.drops.length : 0), 0), 0);
   const timedTotal = exercises.reduce((a, e) => a + (e.timed ? e.sets.reduce((b, s) => b + s.duration, 0) : 0), 0);
   const cardioTime = exercises.reduce((a, e) => a + (e.cardio ? e.totals.time : 0), 0);
   const cardioMiles = exercises.reduce((a, e) => a + (e.cardio && e.totals.distance ? toMiles(e.totals.distance, e.unit) : 0), 0);
@@ -195,6 +211,8 @@ export function buildShareModel(session, history, username, now = new Date()) {
     // Cardio time (s) and distance in miles (all units added up), for "45:00 cardio, 3.9 mi".
     ...(cardioTime > 0 ? { cardio: cardioTime } : {}),
     ...(cardioMiles > 0 ? { cardioMiles: Math.round(cardioMiles * 10) / 10 } : {}),
+    // How many drops are on the card (the key's "↓ drop"); only when there are.
+    ...(drops > 0 ? { drops } : {}),
     exercises,
   };
 }
@@ -276,6 +294,12 @@ const RAIL = 30;                         // indent of a superset's rows (8px rai
 const GROUP_ROW_PAD = 10;
 const GHEAD_H = 56;
 const IV_LINE_H = 46;                    // a cardio row's intervals line
+// Drops stack under their own set: a short rule, then "↓ 135×4" lines.
+const DROP_RULE = 12;                    // from the reps line to the rule
+const DROP_LINE_H = 38;
+export const DROP_FONTS = { arrow: `400 25px ${"'JetBrains Mono'"}`, weight: `600 36px ${"'Barlow Condensed'"}`, reps: `400 25px ${"'JetBrains Mono'"}` };
+// Extra height a line of sets needs for its drops (0 when it has none).
+const dropsH = (n) => (n > 0 ? DROP_RULE + 8 + n * DROP_LINE_H : 0);
 
 // fontSize from a CSS font shorthand ("600 57px 'X'") -> 57
 const sizeOf = (font) => Number(/([\d.]+)px/.exec(font)[1]);
@@ -370,8 +394,17 @@ export function layoutCard(model, measure) {
     // A superset member that joined late (roundOffset) starts in a later column.
     // Cardio: one line of summary cells, plus the intervals line when there are 2+.
     const setLines = ex.cardio ? 1 : Math.ceil((ex.sets.length + (ex.offset || 0)) / SETS_PER_LINE);
-    const setsH = setLines * SET_LINE_H + (ex.cardio && ex.sets.length > 1 ? IV_LINE_H : 0);
-    return { ex, lines, badgeOnOwnLine, nameH, setsH,
+    // A line of sets grows only when one of its sets has drops.
+    const lineDrops = Array.from({ length: setLines }, () => 0);
+    if (!ex.cardio) ex.sets.forEach((st, i) => {
+      const ln = Math.floor((i + (ex.offset || 0)) / SETS_PER_LINE);
+      lineDrops[ln] = Math.max(lineDrops[ln], st.drops ? st.drops.length : 0);
+    });
+    const lineTops = [];
+    let acc = 0;
+    for (let k = 0; k < setLines; k++) { lineTops.push(acc); acc += SET_LINE_H + dropsH(lineDrops[k]); }
+    const setsH = acc + (ex.cardio && ex.sets.length > 1 ? IV_LINE_H : 0);
+    return { ex, lines, badgeOnOwnLine, nameH, setsH, lineTops,
       natural: Math.max(nameH, setsH) + 2 * (grouped ? GROUP_ROW_PAD : ROW_PAD) };
   });
   // Each row is as tall as its content; the card is as tall as its rows.
@@ -407,7 +440,7 @@ export function layoutCard(model, measure) {
       const at = i + (r.ex.offset || 0);
       const col = at % SETS_PER_LINE, line = Math.floor(at / SETS_PER_LINE);
       const cx = colX(col);
-      const ly = sy + line * SET_LINE_H;
+      const ly = sy + r.lineTops[line];
       const isPr = i === r.ex.pr, isTop = !isPr && r.ex.sets.length > 1 && i === r.ex.best;
       const wt = bigText(r.ex, s);
       text(wt, cx, ly + 10 + 48, r.ex.timed ? timeFont : weightFont, isPr ? COLORS.warn : isTop ? COLORS.accent : COLORS.text, 'center');
@@ -418,9 +451,31 @@ export function layoutCard(model, measure) {
         const rFont = fitFont(rp, FONTS.reps, COL_W - 6, measure);
         text(rp, cx, ly + 10 + 48 + 9 + 28, rFont, (isPr || isTop) ? COLORS.text : COLORS.text2, 'center');
       }
+      if (s.drops) drawDrops(r.ex, s.drops, cx, ly + SET_LINE_H);
     });
     y = top + r.h;
   };
+  // A set's drops under its column: a short rule, then one small grey line
+  // each ("↓ 135×4", timed "↓ 0:30·50"), shrunk to fit the column. Never a colour.
+  function drawDrops(ex, ds, cx, top) {
+    const ruleY = top + DROP_RULE - 10;
+    items.push({ kind: 'line', x1: cx - COL_W / 2 + 18, x2: cx + COL_W / 2 - 18, y: ruleY, color: COLORS.dash });
+    ds.forEach((d, k) => {
+      const big = ex.timed ? fmtSecs(d.duration) : fmtWeight(d.weight);
+      const small = ex.timed ? (d.weight > 0 ? `·${fmtWeight(d.weight)}` : '') : `×${d.reps}`;
+      const segs = [['↓ ', DROP_FONTS.arrow, COLORS.text2], [big, DROP_FONTS.weight, COLORS.text], [small, DROP_FONTS.reps, COLORS.text2]].filter(x => x[0]);
+      let scale = 1;
+      const wOf = (sc) => segs.reduce((a, [t, f]) => a + measure(t, withSize(f, Math.round(sizeOf(f) * sc))), 0);
+      while (scale > 0.5 && wOf(scale) > COL_W - 4) scale -= 0.05;
+      let x = cx - wOf(scale) / 2;
+      const base = ruleY + 8 + (k + 1) * DROP_LINE_H - 8;
+      for (const [t, f, color] of segs) {
+        const font = withSize(f, Math.round(sizeOf(f) * scale));
+        text(t, x, base, font, color);
+        x += measure(t, font);
+      }
+    });
+  }
   // A cardio row: up to four cells from the left of the sets area — time,
   // distance (its unit under it), average pace, top incline — then the
   // intervals ("5:00 · 0.25 → 20:00 · 1.17") on one line when there are 2+.
@@ -488,13 +543,19 @@ export function layoutCard(model, measure) {
   if (model.exercises.some(ex => ex.sets.length > 1 && ex.best >= 0 && ex.best !== ex.pr)) keys.push(['best set', COLORS.accent]);
   if (model.exercises.some(ex => ex.pr >= 0)) keys.push(['personal record', COLORS.warn]);
   if (model.exercises.some(ex => ex.group != null)) keys.push(['superset', COLORS.link]);
+  if (model.drops > 0) keys.push(['drop', null]);   // "↓ drop": an arrow, not a colour swatch
   let height = Math.ceil(y + PAD_BOT);
   if (keys.length) {
     const keyBase = y + 61;
     let kx = PAD_X;
     for (const [label, color] of keys) {
-      items.push({ kind: 'rect', x: kx, y: keyBase - 20, w: 21, h: 21, r: 6, color });
-      kx += 21 + 18;
+      if (color) {
+        items.push({ kind: 'rect', x: kx, y: keyBase - 20, w: 21, h: 21, r: 6, color });
+        kx += 21 + 18;
+      } else {
+        text('↓', kx, keyBase, FONTS.key, COLORS.text);
+        kx += measure('↓', FONTS.key) + 14;
+      }
       text(label, kx, keyBase, FONTS.key, COLORS.text2);
       kx += measure(label, FONTS.key) + 42;
     }

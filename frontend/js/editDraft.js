@@ -21,7 +21,8 @@ export function makeDraft(session) {
     ...session,
     exercises: (session.exercises || []).map(ex => ({
       ...ex,
-      sets: (ex.sets || []).map(s => ({ ...s })),
+      // Drop sets (js/drops.js) are copied with their set.
+      sets: (ex.sets || []).map(s => (Array.isArray(s.drops) ? { ...s, drops: s.drops.map(d => ({ ...d })) } : { ...s })),
     })),
   };
 }
@@ -37,10 +38,13 @@ export function makeDraft(session) {
 // handled by their own calls; a set only in the draft compares against blanks.
 export function draftChanges(original, draft) {
   const orig = new Map();
-  for (const ex of original.exercises || []) for (const s of ex.sets || []) orig.set(s.id, s);
+  // A set's drops are rows like it (same fields, same rules), plus: a drop
+  // needs its reps (a timed one its time) — "Enter the drop's reps or delete it".
+  const rows = (ex) => (ex.sets || []).flatMap(s => [s, ...(Array.isArray(s.drops) ? s.drops.map(d => ({ ...d, isDrop: true })) : [])]);
+  for (const ex of original.exercises || []) for (const s of rows(ex)) orig.set(s.id, s);
   const patches = [], invalid = [];
   for (const ex of draft.exercises || []) {
-    for (const s of ex.sets || []) {
+    for (const s of rows(ex)) {
       const o = orig.get(s.id) || { reps: null, weight: null, duration: null, distance: null, incline: null };
       const fields = {};
       const errors = [];
@@ -54,6 +58,10 @@ export function draftChanges(original, draft) {
           errors.push(cardio && f === 'duration' ? 'Enter a time or delete the interval.' : 'Enter a value or delete the set.'); continue;
         }
         fields[f] = norm(f, s[f]);
+      }
+      if (s.isDrop && !errors.length) {
+        const main = fieldsOf(ex.tracks).includes('duration') ? 'duration' : 'reps';
+        if (!(norm(main, s[main]) > 0)) errors.push(main === 'duration' ? "Enter the drop's time or delete it." : "Enter the drop's reps or delete it.");
       }
       if (errors.length) invalid.push({ exId: ex.id, setId: s.id, message: errors.join(' ') });
       else if (Object.keys(fields).length) patches.push({ exId: ex.id, setId: s.id, fields });

@@ -75,6 +75,9 @@ test('typed plan lines: drop words, repeats, bare drop, every set, "+ drop", sup
   // "@ 25 + bw" (a superset's weights) is never split as a "+ name".
   const bw = p('Dips + Push-Up 3x10 @ 25 + bw drop 6');
   assert.deepStrictEqual(bw.exercises.map(e => [e.name, e.weight, e.drops || null]), [['Dips', 25, null], ['Push-Up', null, [{ reps: 6, weight: null }]]]);
+  // ...but a superset part NAMED "BW Squat" is still its own part.
+  const bws = p('Lunge 3x10 @ 25 drop 6 + BW Squat 3x15');
+  assert.deepStrictEqual(bws.exercises.map(e => [e.name, e.drops || null]), [['Lunge', [{ reps: 6, weight: 20 }]], ['BW Squat', null]]);
   assert.deepStrictEqual(p('Squat 5x5 @ 225'), { exercises: [{ name: 'Squat', sets: 5, reps: 5, weight: 225 }], superset: false }, 'no drops: unchanged');
   // Lines + the add button's echo.
   const bench = p('Bench 3x8 @ 160 drop 4 @ 135 drop 4 @ 115').exercises[0];
@@ -141,6 +144,15 @@ test('edit draft: drops copied, changes patched, a drop without reps is removed 
   assert.deepStrictEqual(r.patches.map(x => [x.setId, x.fields]), [['d1', { weight: 125 }], ['d2', { reps: 4, weight: 115 }]]);
   assert.deepStrictEqual(r.invalid, []);
   assert.ok(!('removes' in r));
+  // A LOGGED drop cleared or zeroed is never deleted silently: fix it or delete it.
+  for (const v of ['', '0']) {
+    const c = makeDraft(orig);
+    c.exercises[0].sets[0].drops[0].reps = v;
+    const rc = draftChanges(orig, c);
+    assert.ok(!(rc.removes || []).some(x => x.setId === 'd1'), `logged drop reps "${v}" is not removed`);
+    assert.deepStrictEqual(rc.invalid.map(x => [x.setId, x.message]), [['d1', "Enter the drop's reps or delete it."]], `reps "${v}"`);
+    assert.deepStrictEqual(rc.patches, []);
+  }
   d.exercises[0].sets[0].drops[1].reps = '99999';
   assert.strictEqual(draftChanges(orig, d).invalid[0].setId, 'd2', 'a bad value is still invalid, not removed');
 });
@@ -192,6 +204,22 @@ test('share card: volume includes drops, set count / best / PR never do; drops s
   const col3 = ld.items.find(i => i.kind === 'text' && i.text === '160').x;
   const d135 = ld.items.find(i => i.kind === 'text' && i.text === '135');
   assert.ok(Math.abs((d135.left + d135.w / 2) - col3) < 60, 'under its set');
+});
+
+test('share card: a timed drop is two lines like its set, "↓ 0:30" over "50 lb", inside the card', async () => {
+  const { buildShareModel, layoutCard } = await mod('shareCard.js');
+  const s = { id: 't', startedAt: '2026-12-12T21:00:00', finishedAt: '2026-12-12T21:30:00', exercises: [
+    { id: 'c', name: 'Farmer Carry', tracks: 'time_weight', sets: [{ duration: 40, weight: 70, drops: [{ duration: 30, weight: 50 }] }] }] };
+  const l = layoutCard(buildShareModel(s, [], 'u', new Date('2026-12-13')), measure);
+  const t = (x) => l.items.find(i => i.kind === 'text' && i.text === x);
+  assert.ok(t('0:30') && t('50 lb'), 'both lines drawn');
+  assert.ok(t('50 lb').y > t('0:30').y, 'weight under the time');
+  assert.ok(Math.abs((t('50 lb').left + t('50 lb').w / 2) - (t('0:30').left + t('0:30').w / 2)) < 30, 'centred in the column');
+  assert.ok(inBounds(l));
+});
+
+test('index.html: the add-drop link names the exercise and its set / round', () => {
+  assert.match(html, /aria-label="add a drop to \$\{esc\(ex\.name\)\}, \$\{ex\.supersetId \? `round/);
 });
 
 test('index.html: a discarded edit deletes the drops it added; done deletes empty drops', () => {

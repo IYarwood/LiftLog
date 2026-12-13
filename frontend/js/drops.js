@@ -127,8 +127,13 @@ export function splitDropWords(text, library = []) {
   const em = /\s+(?:on\s+)?(?:every\s+set|each\s+set|each|every)\s*$/i.exec(t);
   if (em && /drop/i.test(t)) { every = true; t = t.slice(0, em.index); }
   const hasDropExercise = library.some(n => String(n).trim().toLowerCase() === 'drop');
-  // Split on "+" before a name (never "@ 25 + bw"), but keep "+ drop" with the part before it.
-  const pieces = t.split(/\s*\+\s*(?=[^\d\s])(?!bw\b)/i);
+  // Split on "+" before a name; "@ 25 + bw" (a superset's weights) is
+  // joined back: a "bw…" piece only when the one before ends in "@ N".
+  const pieces = [];
+  for (const pc of t.split(/\s*\+\s*(?=[^\d\s])/)) {
+    if (pieces.length && /^bw\b/i.test(pc) && /@\s*[\d.]+(?:\s*\+\s*[\d.]+)*\s*$/.test(pieces[pieces.length - 1])) pieces[pieces.length - 1] += ' + ' + pc;
+    else pieces.push(pc);
+  }
   const parts = [];
   for (const p of pieces) {
     if (!hasDropExercise && parts.length && /^(?:drop\s*set|dropset|drop)(?:\s|@|$)/i.test(p.trim())) {

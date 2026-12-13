@@ -2417,7 +2417,7 @@ function dropsHtml(ex, s, si, flashSetId, roundOpen = false) {
   const anchor = !!s.savedAt && s.id === dropAnchorId();
   const opened = openDrops.has(s.id) || roundOpen;
   const canAdd = !!s.savedAt && (anchor || opened) && ds.length < MAX_DROPS && ds.every(d => d.savedAt);
-  const link = canAdd ? `<button class="drop-add" onclick="addDrop(${jsArg(ex.id)},${jsArg(s.id)})" aria-label="add a drop set to set ${si + 1}"><i>↓</i><span>add drop</span></button>` : '';
+  const link = canAdd ? `<button class="drop-add" onclick="addDrop(${jsArg(ex.id)},${jsArg(s.id)})" aria-label="add a drop to ${esc(ex.name)}, ${ex.supersetId ? `round ${si + 1 + (ex.roundOffset > 0 ? ex.roundOffset : 0)}` : `set ${si + 1}`}"><i>↓</i><span>add drop</span></button>` : '';
   if (!ds.length) return link;
   const open = !s.savedAt || anchor || opened || ds.some(d => !d.savedAt);
   if (!open) {

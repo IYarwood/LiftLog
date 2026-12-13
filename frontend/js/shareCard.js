@@ -299,7 +299,9 @@ const DROP_RULE = 12;                    // from the reps line to the rule
 const DROP_LINE_H = 38;
 export const DROP_FONTS = { arrow: `400 25px ${"'JetBrains Mono'"}`, weight: `600 36px ${"'Barlow Condensed'"}`, reps: `400 25px ${"'JetBrains Mono'"}` };
 // Extra height a line of sets needs for its drops (0 when it has none).
+// `n` counts text lines: a timed drop with a weight takes two ("↓ 0:30" over "50 lb").
 const dropsH = (n) => (n > 0 ? DROP_RULE + 8 + n * DROP_LINE_H : 0);
+const dropLines = (st, timed) => (st.drops || []).reduce((a, d) => a + (timed && d.weight > 0 ? 2 : 1), 0);
 
 // fontSize from a CSS font shorthand ("600 57px 'X'") -> 57
 const sizeOf = (font) => Number(/([\d.]+)px/.exec(font)[1]);
@@ -398,7 +400,7 @@ export function layoutCard(model, measure) {
     const lineDrops = Array.from({ length: setLines }, () => 0);
     if (!ex.cardio) ex.sets.forEach((st, i) => {
       const ln = Math.floor((i + (ex.offset || 0)) / SETS_PER_LINE);
-      lineDrops[ln] = Math.max(lineDrops[ln], st.drops ? st.drops.length : 0);
+      lineDrops[ln] = Math.max(lineDrops[ln], dropLines(st, ex.timed));
     });
     const lineTops = [];
     let acc = 0;
@@ -460,17 +462,20 @@ export function layoutCard(model, measure) {
   function drawDrops(ex, ds, cx, top) {
     const ruleY = top + DROP_RULE - 10;
     items.push({ kind: 'line', x1: cx - COL_W / 2 + 18, x2: cx + COL_W / 2 - 18, y: ruleY, color: COLORS.dash });
-    ds.forEach((d, k) => {
+    let ln = 0;
+    ds.forEach((d) => {
       const big = ex.timed ? fmtSecs(d.duration) : fmtWeight(d.weight);
-      const mk = (small) => [['↓ ', DROP_FONTS.arrow, COLORS.text2], [big, DROP_FONTS.weight, COLORS.text], [small, DROP_FONTS.reps, COLORS.text2]].filter(x => x[0]);
-      const wOf = (sc, sg = segs) => sg.reduce((a, [t, f]) => a + measure(t, withSize(f, Math.round(sizeOf(f) * sc))), 0);
-      // Timed: "↓ 0:30 · 50 lb" when it fits the column, else "↓ 0:30·50".
-      let segs = mk(ex.timed ? (d.weight > 0 ? ` · ${fmtWeight(d.weight)} lb` : '') : `×${d.reps}`);
-      if (ex.timed && d.weight > 0 && wOf(1) > COL_W - 4) segs = mk(`·${fmtWeight(d.weight)}`);
+      // Reps: "↓ 135×4". Timed: two lines like its set's cell, "↓ 0:30" over "50 lb".
+      const segs = [['↓ ', DROP_FONTS.arrow, COLORS.text2], [big, DROP_FONTS.weight, COLORS.text], [ex.timed ? '' : `×${d.reps}`, DROP_FONTS.reps, COLORS.text2]].filter(x => x[0]);
+      const wOf = (sc) => segs.reduce((a, [t, f]) => a + measure(t, withSize(f, Math.round(sizeOf(f) * sc))), 0);
       let scale = 1;
       while (scale > 0.5 && wOf(scale) > COL_W - 4) scale -= 0.05;
       let x = cx - wOf(scale) / 2;
-      const base = ruleY + 8 + (k + 1) * DROP_LINE_H - 8;
+      const base = ruleY + 8 + (++ln) * DROP_LINE_H - 8;
+      if (ex.timed && d.weight > 0) {
+        const lb = `${fmtWeight(d.weight)} lb`;
+        text(lb, cx, ruleY + 8 + (++ln) * DROP_LINE_H - 12, fitFont(lb, DROP_FONTS.reps, COL_W - 6, measure), COLORS.text2, 'center');
+      }
       for (const [t, f, color] of segs) {
         const font = withSize(f, Math.round(sizeOf(f) * scale));
         text(t, x, base, font, color);

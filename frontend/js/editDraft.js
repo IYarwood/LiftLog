@@ -65,7 +65,13 @@ export function draftChanges(original, draft) {
       }
       if (s.isDrop) {
         const main = fieldsOf(ex.tracks).includes('duration') ? 'duration' : 'reps';
-        if (!(norm(main, s[main]) > 0) && !setFieldError(main, s[main])) { removes.push({ exId: ex.id, setId: s.id }); continue; }
+        if (!(norm(main, s[main]) > 0) && !setFieldError(main, s[main])) {
+          // Never logged (an "↓ add drop" left empty): delete it. A LOGGED drop
+          // cleared or zeroed is fixed or deleted by the user, never silently.
+          if (!(norm(main, o[main]) > 0)) { removes.push({ exId: ex.id, setId: s.id }); continue; }
+          invalid.push({ exId: ex.id, setId: s.id, message: main === 'duration' ? "Enter the drop's time or delete it." : "Enter the drop's reps or delete it." });
+          continue;
+        }
       }
       if (errors.length) invalid.push({ exId: ex.id, setId: s.id, message: errors.join(' ') });
       else if (Object.keys(fields).length) patches.push({ exId: ex.id, setId: s.id, fields });

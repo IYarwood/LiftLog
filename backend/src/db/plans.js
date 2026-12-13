@@ -22,7 +22,7 @@ async function hydratePlans(rows) {
   if (!rows.length) return [];
   const ex = await pool.query(
     `SELECT pe.plan_id, pe.name, pe.target_sets, pe.target_reps, pe.target_weight, pe.target_duration, pe.superset_group,
-            pe.target_intervals, pe.distance_unit, x.tracks AS lib_tracks, x.distance_unit AS lib_unit
+            pe.target_intervals, pe.distance_unit, pe.target_drops, pe.drops_every, x.tracks AS lib_tracks, x.distance_unit AS lib_unit
        FROM plan_exercises pe
        LEFT JOIN LATERAL (SELECT tracks, distance_unit FROM exercises x WHERE lower(x.name) = lower(pe.name) LIMIT 1) x ON true
       WHERE pe.plan_id = ANY($1) ORDER BY pe.position ASC, pe.id ASC`,
@@ -49,6 +49,10 @@ async function hydratePlans(rows) {
       // Contiguous exercises with the same number are one superset; only
       // present when linked.
       ...(e.superset_group != null ? { superset: e.superset_group } : {}),
+      // Planned drop sets [{ reps|duration, weight }] and where they go
+      // ('last' set, or 'every' set); only present when there are drops.
+      ...(Array.isArray(e.target_drops) && e.target_drops.length
+        ? { drops: e.target_drops, dropsOn: e.drops_every ? 'every' : 'last' } : {}),
     });
   }
   return rows.map(r => {

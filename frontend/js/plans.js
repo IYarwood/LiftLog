@@ -4,6 +4,7 @@
 import { setFieldNumber } from './setFields.js?v=dev';
 import { normalizeGroups, supersetUnits } from './supersets.js?v=dev';
 import { isTimed, isCardio, hasWeight, parseDuration, fmtSecs, guessTracks, guessUnit, unitOf, UNITS, fmtDistUnit, fmtIncline, MAX_DISTANCE, MAX_INCLINE, PLAN_DURATION } from './timed.js?v=dev';
+import { splitDropWords, planDropsFor, fmtPlanDrops, dropsOnText, dropsOf, canDrop } from './drops.js?v=dev';
 
 export const PLAN_LIMITS = { sets: [1, 20], reps: [1, 100] };
 export const DEFAULT_TARGET = { sets: 3, reps: 8 };
@@ -90,6 +91,16 @@ export function finishedCopy(session) {
       const timed = isTimed(ex.tracks);
       const sets = before.map(st => {
         if (st.savedAt) return st;
+        // An untouched planned set whose drop has reps (a time) typed is done
+        // as planned (the server's finish step 1e): it takes its targets.
+        if (!isCardio(ex.tracks) && dropsOf(st).some(d => (timed ? parseDuration(d.duration) > 0 : setFieldNumber(d.reps) > 0))) {
+          if (timed && st.targetDuration != null && !(parseDuration(st.duration) > 0)) {
+            return { ...st, duration: st.targetDuration, weight: setFieldNumber(st.weight) ?? st.targetWeight ?? null };
+          }
+          if (!timed && st.targetReps != null && !(setFieldNumber(st.reps) > 0) && !(setFieldNumber(st.weight) > 0)) {
+            return { ...st, reps: st.targetReps, weight: setFieldNumber(st.weight) ?? st.targetWeight ?? 0 };
+          }
+        }
         const w = setFieldNumber(st.weight);
         if (isCardio(ex.tracks)) {
           const d = parseDuration(st.duration), x = setFieldNumber(st.distance), inc = setFieldNumber(st.incline);
@@ -106,12 +117,33 @@ export function finishedCopy(session) {
         if ((r === null) === (w === null)) return st;
         return { ...st, reps: r ?? st.targetReps, weight: w ?? st.targetWeight ?? 0 };
       }).filter(st => st.savedAt || setFieldNumber(st.reps) > 0 || parseDuration(st.duration) > 0 ||
-        (!timed && setFieldNumber(st.weight) > 0));
+        (!timed && setFieldNumber(st.weight) > 0))
+        .map(st => (dropsOf(st).length ? { ...st, drops: finishedDrops(st.drops, timed) } : st));
       return before.length && !sets.length ? [] : [{ ...ex, sets }];
     });
   normalizeGroups(exercises, () => null);
   for (const ex of exercises) if (ex.supersetId == null) delete ex.supersetId;
   return { ...session, exercises };
+}
+
+// A kept set's drops, as the server finishes them: an unsaved drop with reps
+// (a time) typed and no weight takes its target weight; one with no reps
+// (time) is dropped, saved ones stay. (Planned drop reps fill like a set's.)
+function finishedDrops(drops, timed) {
+  const out = drops.map(d => {
+    if (d.savedAt) return d;
+    const w = setFieldNumber(d.weight);
+    if (timed) {
+      const t = parseDuration(d.duration);
+      if (t === null && w !== null && d.targetDuration != null) return { ...d, duration: d.targetDuration };
+      return t > 0 && w === null && d.targetWeight != null ? { ...d, weight: d.targetWeight } : d;
+    }
+    const r = setFieldNumber(d.reps);
+    if (r === null && w !== null && d.targetReps != null) return { ...d, reps: d.targetReps };
+    return r > 0 && w === null && d.targetWeight != null ? { ...d, weight: d.targetWeight } : d;
+  });
+  const kept = out.filter(d => d.savedAt || (timed ? parseDuration(d.duration) > 0 : setFieldNumber(d.reps) > 0));
+  return kept.length ? kept : undefined;
 }
 
 // '' if OK, else a message. `field` is 'sets' | 'reps'.
@@ -188,7 +220,7 @@ export function supersetParts(items) {
   return items.map(e => !e ? '—'
     : Array.isArray(e.intervals) ? (e.intervals.length ? fmtInterval(e.intervals[0], e.unit) : '—')
     : e.distance != null || e.incline != null ? fmtInterval(e, e.unit)
-    : `${targetPart(e)}${e.weight != null && e.weight !== '' ? ` @ ${Number(e.weight)}` : ''}`).join(' + ');
+    : `${targetPart(e)}${e.weight != null && e.weight !== '' ? ` @ ${Number(e.weight)}` : ''}${dropsOf(e).length ? ' ' + fmtPlanDrops(e.drops, e.duration != null && e.duration !== '') : ''}`).join(' + ');
 }
 // A plan's superset as one line: "4 × 8 @ 135 + 8" (rounds × each part).
 // Rounds differ (old data only; the editor keeps one rounds count): each
@@ -205,7 +237,18 @@ export function fmtSupersetTarget(exs) {
 export function planLines(exercises) {
   return supersetUnits(exercises || [], 'superset').map(u => u.group
     ? { name: u.exercises.map(e => e.name).join(' + '), target: fmtSupersetTarget(u.exercises), superset: true }
-    : { name: u.exercises[0].name, target: fmtTarget(u.exercises[0]), superset: false });
+    : { name: u.exercises[0].name, target: fmtTarget(u.exercises[0]), superset: false, ...planDropsLine(u.exercises[0]) });
+}
+// A plan exercise's drops for its line: { drops: "↓ 4 @ 135 ↓ 4 @ 115",
+// dropsWhere: "on every set" (only when not the default last set) }, or {}.
+export function planDropsLine(e) {
+  if (!dropsOf(e).length) return {};
+  return { drops: fmtPlanDrops(e.drops, e.duration != null && e.duration !== ''), ...(e.dropsOn === 'every' ? { dropsWhere: 'on every set' } : {}) };
+}
+// The add button's echo of a parsed line's drops: " ↓ 4 @ 135 on the last set".
+export function parsedDropsText(exercises) {
+  return exercises.filter(e => dropsOf(e).length)
+    .map(e => ` ${fmtPlanDrops(e.drops, e.duration != null)} ${e.dropsOn === 'every' ? 'on every set' : 'on the last set'}${exercises.length > 1 ? ` (${e.name})` : ''}`).join(';');
 }
 
 // Library lookup that forgives case, punctuation and a plural "s":
@@ -233,7 +276,48 @@ const X = '\\s*[x×*]\\s*';
 // One target: reps, seconds ("30s", "30 sec") or a clock time ("0:30", "1:00:00").
 const T = '\\d+(?::\\d{1,2}){0,2}(?:\\s*(?:s|secs?)\\b)?';
 const W_RE = '(?:\\s*@\\s*([\\d.]+(?:\\s*\\+\\s*(?:[\\d.]+|bw))*)|\\s+([\\d.]+))?\\s*(?:lbs?)?';
+// Drop sets: "Bench 3x8 @ 160 drop 4 @ 135" (repeat "drop" for more; a bare
+// "drop" = one drop ~15% lighter with the reps left blank; "every set" /
+// "each" at the end = on every set, else the last set; "+ drop" works too
+// unless the library has an exercise called Drop). In a superset line a
+// drop belongs to the exercise before it. Drops come back on the exercise as
+// drops: [{ reps|duration, weight }] and dropsOn: 'last'|'every'. Only for an
+// exercise that logs a weight (reps + lb, time + lb): a drop on a time-only
+// or cardio exercise makes the line not understood (null).
 export function parsePlanLine(text, library = [], tracksFor = () => undefined, unitFor = () => undefined) {
+  return parseWithDrops(text, library, tracksFor, unitFor).result;
+}
+// Why a line with "drop" in it wasn't understood, in a few words ('' when
+// it was, or when the drops aren't the problem): "max 3 drops per set", or
+// "drops need a weight" (time-only and cardio have none).
+export function dropLineProblem(text, library = [], tracksFor = () => undefined, unitFor = () => undefined) {
+  return parseWithDrops(text, library, tracksFor, unitFor).problem || '';
+}
+function parseWithDrops(text, library, tracksFor, unitFor) {
+  const hasWord = /drop/i.test(String(text || ''));
+  const dw = hasWord ? splitDropWords(text, library) : null;
+  if (hasWord && !dw) return { result: null };
+  if (dw && dw.tooMany) return { result: null, problem: 'max 3 drops per set' };
+  if (!dw || !dw.any) return { result: parseLine(text, library, tracksFor, unitFor) };
+  const r = parseLine(dw.text, library, tracksFor, unitFor);
+  if (!r) return { result: null };
+  const per = dw.drops.length === r.exercises.length ? dw.drops
+    : r.exercises.map((_, i) => (i === r.exercises.length - 1 ? dw.drops.flat() : []));
+  for (let i = 0; i < r.exercises.length; i++) {
+    const e = r.exercises[i];
+    if (!per[i] || !per[i].length) continue;
+    if (e.intervals || !canDrop(e.duration != null ? (e.tracks || 'time_weight') : 'reps_weight')) {
+      return { result: null, problem: 'drops need a weight (reps + lb or time + lb)' };
+    }
+    const drops = planDropsFor(e, per[i]);
+    if (!drops) return { result: null };
+    if (drops.length > 3) return { result: null, problem: 'max 3 drops per set' };
+    e.drops = drops;
+    e.dropsOn = dw.every ? 'every' : 'last';
+  }
+  return { result: r };
+}
+function parseLine(text, library = [], tracksFor = () => undefined, unitFor = () => undefined) {
   const t = String(text || '').trim().replace(/\s+/g, ' ');
   if (!t) return null;
   const cardio = parseCardioLine(t, library, tracksFor, unitFor);

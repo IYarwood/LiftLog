@@ -117,7 +117,7 @@ test('leaving edit mode discards the draft (confirm if changed) and sends nothin
   const leave = show.slice(show.indexOf("currentView === 'session-detail'"), show.indexOf("document.querySelectorAll('.view')"));
   assert.match(leave, /hasDraftChanges/);
   assert.match(leave, /confirm\(/);
-  assert.match(leave, /stopEditing\(\)/);
+  assert.match(leave, /stopEditing\((\{ discard: true \})?\)/);   // discard: deletes drops it added (no PATCH)
   assert.doesNotMatch(leave, /PATCH|flush|refresh/);
   assert.doesNotMatch(fnBody('stopEditing'), /PATCH|flush/);
   assert.doesNotMatch(html, /editSaves/);    // the edit-mode autosave queue is gone

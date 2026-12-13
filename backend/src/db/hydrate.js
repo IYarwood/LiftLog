@@ -1,5 +1,6 @@
 const pool = require('./pool');
 const { tracksOf, unitOf, isCardio } = require('../validation/tracking');
+const { nestSets } = require('./drops');
 
 // sets.weight is NUMERIC(6,2), which node-postgres returns as a string
 // ("225.00"). Send it as a JSON number (225, 225.5, 102.25) so every client
@@ -22,6 +23,23 @@ function cardioExFields(ex) {
   return isCardio(ex.tracks) ? { unit: unitOf(ex.distance_unit) } : {};
 }
 
+// One set row -> its JSON (a drop gets the same fields; db/drops.js nests it).
+function setJson(tracks, s) {
+  return {
+    id: s.id,
+    reps: s.reps,
+    weight: toWeight(s.weight),
+    savedAt: s.saved_at,
+    // Set rows created from a plan carry its target (else null), see routes/plans.js.
+    targetReps: s.target_reps ?? null,
+    targetWeight: toWeight(s.target_weight),
+    // Timed sets: seconds (null otherwise); planned rows' target time.
+    duration: s.duration_sec ?? null,
+    targetDuration: s.target_duration ?? null,
+    ...cardioSetFields(tracks, s),
+  };
+}
+
 // Hydrate many already-fetched session rows (exercises + sets) in two queries
 // total, instead of one round-trip per session/exercise. Output shape matches
 // hydrateSession() in routes/sessions.js, plus `username` when the row has one.
@@ -41,22 +59,11 @@ async function hydrateSessions(rows) {
       )
     : { rows: [] };
 
-  const setsByEx = new Map();
+  // Drops are nested under their set (db/drops.js), never listed as sets.
+  const rowsByEx = new Map();
   for (const s of setRes.rows) {
-    if (!setsByEx.has(s.session_exercise_id)) setsByEx.set(s.session_exercise_id, []);
-    setsByEx.get(s.session_exercise_id).push({
-      id: s.id,
-      reps: s.reps,
-      weight: toWeight(s.weight),
-      savedAt: s.saved_at,
-      // Set rows created from a plan carry its target (else null), see routes/plans.js.
-      targetReps: s.target_reps ?? null,
-      targetWeight: toWeight(s.target_weight),
-      // Timed sets: seconds (null otherwise); planned rows' target time.
-      duration: s.duration_sec ?? null,
-      targetDuration: s.target_duration ?? null,
-      _s: s,
-    });
+    if (!rowsByEx.has(s.session_exercise_id)) rowsByEx.set(s.session_exercise_id, []);
+    rowsByEx.get(s.session_exercise_id).push(s);
   }
   const exBySession = new Map();
   for (const ex of exRes.rows) {
@@ -69,7 +76,7 @@ async function hydrateSessions(rows) {
       ...cardioExFields(ex),
       ...(ex.superset_id ? { supersetId: ex.superset_id } : {}),   // only when linked
       ...(ex.superset_id && ex.round_offset > 0 ? { roundOffset: ex.round_offset } : {}),
-      sets: (setsByEx.get(ex.id) || []).map(({ _s, ...set }) => ({ ...set, ...cardioSetFields(ex.tracks, _s) })),
+      sets: nestSets(rowsByEx.get(ex.id) || [], (s) => setJson(ex.tracks, s)),
     });
   }
 
@@ -86,4 +93,4 @@ async function hydrateSessions(rows) {
   });
 }
 
-module.exports = { hydrateSessions, toWeight, cardioSetFields, cardioExFields };
+module.exports = { hydrateSessions, toWeight, cardioSetFields, cardioExFields, setJson };

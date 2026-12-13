@@ -3,6 +3,7 @@ const pool = require('../db/pool');
 const { parseExerciseName } = require('../validation/exerciseName');
 const { parseMuscleGroup } = require('../validation/muscleGroup');
 const { parseTracks, parseUnit, tracksOf, unitOf, isTimed, isCardio, fieldsOf } = require('../validation/tracking');
+const { canDrop } = require('../db/drops');
 
 // A library row as the API sends it: `unit` only for a cardio exercise.
 const libOut = (r) => ({
@@ -48,6 +49,17 @@ async function followTracks(client, name, tracks, unit, userId) {
       FROM f WHERE st.session_exercise_id = f.id`,
     [name, t, userId, isTimed(t), hasWeightT(t), u, isCardio(t)]
   );
+  // Drop sets are only for exercises that log a weight (db/drops.js): a
+  // planned drop row of an exercise that now logs time only / cardio goes.
+  // (Nothing is saved or typed in these exercises: see the WHERE above.)
+  if (!canDrop(t)) {
+    await client.query(
+      `DELETE FROM sets st USING session_exercises se, sessions s
+        WHERE st.session_exercise_id = se.id AND s.id = se.session_id
+          AND s.finished_at IS NULL AND s.user_id = $2 AND lower(se.name) = lower($1)
+          AND se.tracks = $3 AND st.parent_set_id IS NOT NULL AND st.saved_at IS NULL`,
+      [name, userId, t]);
+  }
 }
 const hasWeightT = (t) => fieldsOf(t).includes('weight');
 

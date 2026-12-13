@@ -91,6 +91,16 @@ export function finishedCopy(session) {
       const timed = isTimed(ex.tracks);
       const sets = before.map(st => {
         if (st.savedAt) return st;
+        // An untouched planned set whose drop has reps (a time) typed is done
+        // as planned (the server's finish step 1e): it takes its targets.
+        if (!isCardio(ex.tracks) && dropsOf(st).some(d => (timed ? parseDuration(d.duration) > 0 : setFieldNumber(d.reps) > 0))) {
+          if (timed && st.targetDuration != null && !(parseDuration(st.duration) > 0)) {
+            return { ...st, duration: st.targetDuration, weight: setFieldNumber(st.weight) ?? st.targetWeight ?? null };
+          }
+          if (!timed && st.targetReps != null && !(setFieldNumber(st.reps) > 0) && !(setFieldNumber(st.weight) > 0)) {
+            return { ...st, reps: st.targetReps, weight: setFieldNumber(st.weight) ?? st.targetWeight ?? 0 };
+          }
+        }
         const w = setFieldNumber(st.weight);
         if (isCardio(ex.tracks)) {
           const d = parseDuration(st.duration), x = setFieldNumber(st.distance), inc = setFieldNumber(st.incline);
@@ -275,23 +285,37 @@ const W_RE = '(?:\\s*@\\s*([\\d.]+(?:\\s*\\+\\s*(?:[\\d.]+|bw))*)|\\s+([\\d.]+))
 // exercise that logs a weight (reps + lb, time + lb): a drop on a time-only
 // or cardio exercise makes the line not understood (null).
 export function parsePlanLine(text, library = [], tracksFor = () => undefined, unitFor = () => undefined) {
-  const dw = /drop/i.test(String(text || '')) ? splitDropWords(text, library) : null;
-  if (/drop/i.test(String(text || '')) && !dw) return null;
-  if (!dw || !dw.any) return parseLine(text, library, tracksFor, unitFor);
+  return parseWithDrops(text, library, tracksFor, unitFor).result;
+}
+// Why a line with "drop" in it wasn't understood, in a few words ('' when
+// it was, or when the drops aren't the problem): "max 3 drops per set", or
+// "drops need a weight" (time-only and cardio have none).
+export function dropLineProblem(text, library = [], tracksFor = () => undefined, unitFor = () => undefined) {
+  return parseWithDrops(text, library, tracksFor, unitFor).problem || '';
+}
+function parseWithDrops(text, library, tracksFor, unitFor) {
+  const hasWord = /drop/i.test(String(text || ''));
+  const dw = hasWord ? splitDropWords(text, library) : null;
+  if (hasWord && !dw) return { result: null };
+  if (dw && dw.tooMany) return { result: null, problem: 'max 3 drops per set' };
+  if (!dw || !dw.any) return { result: parseLine(text, library, tracksFor, unitFor) };
   const r = parseLine(dw.text, library, tracksFor, unitFor);
-  if (!r) return null;
+  if (!r) return { result: null };
   const per = dw.drops.length === r.exercises.length ? dw.drops
     : r.exercises.map((_, i) => (i === r.exercises.length - 1 ? dw.drops.flat() : []));
   for (let i = 0; i < r.exercises.length; i++) {
     const e = r.exercises[i];
     if (!per[i] || !per[i].length) continue;
-    if (e.intervals || !canDrop(e.duration != null ? (e.tracks || 'time_weight') : 'reps_weight')) return null;
+    if (e.intervals || !canDrop(e.duration != null ? (e.tracks || 'time_weight') : 'reps_weight')) {
+      return { result: null, problem: 'drops need a weight (reps + lb or time + lb)' };
+    }
     const drops = planDropsFor(e, per[i]);
-    if (!drops || drops.length > 3) return null;
+    if (!drops) return { result: null };
+    if (drops.length > 3) return { result: null, problem: 'max 3 drops per set' };
     e.drops = drops;
     e.dropsOn = dw.every ? 'every' : 'last';
   }
-  return r;
+  return { result: r };
 }
 function parseLine(text, library = [], tracksFor = () => undefined, unitFor = () => undefined) {
   const t = String(text || '').trim().replace(/\s+/g, ' ');

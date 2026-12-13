@@ -396,6 +396,23 @@ router.patch('/:id/finish', async (req, res) => {
           AND (CASE WHEN ${SE_TIMED_SQL} THEN COALESCE(st.duration_sec, 0) > 0 ELSE COALESCE(st.reps, 0) > 0 END)`,
       [req.params.id]
     );
+    // 1e. an untouched planned set whose drop has reps (a time) typed is
+    //     done as planned: it takes its targets, as tapping the drop's "save"
+    //     would (it saves the set first). Otherwise step 2 would prune it and
+    //     take the typed drop with it.
+    await client.query(
+      `UPDATE sets st SET
+         reps = CASE WHEN ${SE_TIMED_SQL} THEN st.reps ELSE st.target_reps END,
+         duration_sec = CASE WHEN ${SE_TIMED_SQL} THEN st.target_duration ELSE st.duration_sec END,
+         weight = COALESCE(st.weight, st.target_weight, CASE WHEN ${SE_TIMED_SQL} THEN NULL ELSE 0 END)
+         FROM session_exercises se
+        WHERE st.session_exercise_id = se.id AND se.session_id = $1
+          AND st.parent_set_id IS NULL AND st.saved_at IS NULL AND NOT ${LOGGED_SQL}
+          AND (CASE WHEN ${SE_TIMED_SQL} THEN st.target_duration IS NOT NULL ELSE st.target_reps IS NOT NULL END)
+          AND EXISTS (SELECT 1 FROM sets d WHERE d.parent_set_id = st.id
+                       AND (CASE WHEN ${SE_TIMED_SQL} THEN COALESCE(d.duration_sec, 0) > 0 ELSE COALESCE(d.reps, 0) > 0 END))`,
+      [req.params.id]
+    );
     // 2. prune unsaved rows holding nothing logged (kind-specific, LOGGED_SQL).
     //    A pruned set takes its drops with it (FK ON DELETE CASCADE); a drop
     //    with nothing logged goes too. A typed weight alone is not a drop.
@@ -1090,6 +1107,17 @@ async function addDrop(req, res, id, parentId) {
   } catch (err) {
     if (client) {
       try { await client.query('ROLLBACK'); } catch (rbErr) { brokenErr = rbErr; }
+    }
+    // A unique clash (the same id sent twice at once, or two drops racing for
+    // one drop_index): never a 500. A re-sent add that won is a 200; anything
+    // else is a 409 the client reloads on.
+    if (err && err.code === '23505' && !res.headersSent) {
+      try {
+        const won = await pool.query('SELECT drop_index FROM sets WHERE id = $1 AND parent_set_id = $2 AND session_exercise_id = $3',
+          [id, parentId, req.params.exId]);
+        if (won.rows.length) return res.json({ ok: true, id, dropIndex: won.rows[0].drop_index });
+      } catch (e2) { console.error(e2); }
+      return res.status(409).json({ error: 'that drop clashed with another change — reload and try again', code: 'drop_conflict' });
     }
     console.error(err);
     if (!res.headersSent) res.status(500).json({ error: 'Failed to add drop' });

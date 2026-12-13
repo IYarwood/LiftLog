@@ -835,6 +835,12 @@ Drop; in a superset line the drop belongs to the exercise before it).
 Additive, idempotent, harmless to the old code (it never reads the new columns). Apply it
 BEFORE deploying; it gives up after 5s if it can't get its lock — just re-run.
 
+**Reverting after drops were logged:** the old code doesn't know drops and would show every
+drop row as an extra set (and count it in PRs / the leaderboard). Before deploying an older
+build, delete the drop rows first:
+`psql "$DATABASE_URL" -c "DELETE FROM sets WHERE parent_set_id IS NOT NULL"` (back up first;
+the columns themselves can stay).
+
 ```bash
 cd /var/work/LiftLog && set -a && . backend/.env && set +a \
   && pg_dump "$DATABASE_URL" -Fc -f ~/liftlog-$(date +%F-%H%M).dump \

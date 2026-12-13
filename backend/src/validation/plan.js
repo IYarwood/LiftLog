@@ -79,7 +79,8 @@ function readIntervals(list, exName) {
 const MAX_PLAN_DROPS = 3;
 function readDrops(list, dropsOn, exName, timed) {
   if (list === undefined || list === null || (Array.isArray(list) && !list.length)) return { drops: null, every: false };
-  if (!Array.isArray(list) || list.length > MAX_PLAN_DROPS) return { error: `${exName}: at most ${MAX_PLAN_DROPS} drops` };
+  if (!Array.isArray(list)) return { error: `${exName}: drops must be a list of { reps, weight }` };
+  if (list.length > MAX_PLAN_DROPS) return { error: `${exName}: at most ${MAX_PLAN_DROPS} drops` };
   if (dropsOn !== undefined && dropsOn !== null && dropsOn !== 'last' && dropsOn !== 'every') {
     return { error: "dropsOn must be 'last' or 'every'" };
   }

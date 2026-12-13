@@ -6,7 +6,7 @@
 // (set.drops = [{ id, reps, weight, duration, savedAt, targetReps,
 // targetWeight, targetDuration, dropIndex }]), so everything that walks
 // exercise.sets (set numbers, next set, rounds, counts, PR / max / avg / best)
-// sees normal sets only. Volume adds the drops in (dropVolume).
+// sees normal sets only. Volume adds the drops in (js/shareCard.js).
 // Only exercises that log a weight have drops: reps + lb and time + lb.
 import { setFieldNumber } from './setFields.js?v=dev';
 import { isTimed, hasWeight, parseDuration, fmtSecs, tracksOf } from './timed.js?v=dev';
@@ -91,14 +91,6 @@ export function loggedDrops(s, tracks) {
 export function dropCount(ex) {
   return (ex.sets || []).reduce((a, s) => a + loggedDrops(s, ex.tracks).length, 0);
 }
-// lb lifted by the drops of these sets (reps × weight; timed drops add none).
-export function dropVolume(sets, tracks = 'reps_weight') {
-  if (isTimed(tracks)) return 0;
-  let v = 0;
-  for (const s of sets || []) for (const d of loggedDrops(s, tracks)) v += (setFieldNumber(d.weight) || 0) * setFieldNumber(d.reps);
-  return v;
-}
-
 // ─── Plans ───────────────────────────────────────────────────────────────────
 // A plan exercise's drops: [{ reps|duration, weight }], dropsOn 'last'|'every'.
 // "↓ 4 @ 135 ↓ 4 @ 115"; a bare drop (no reps): "↓ — @ 135"; timed "↓ 0:30 @ 50".
@@ -135,8 +127,8 @@ export function splitDropWords(text, library = []) {
   const em = /\s+(?:on\s+)?(?:every\s+set|each\s+set|each|every)\s*$/i.exec(t);
   if (em && /drop/i.test(t)) { every = true; t = t.slice(0, em.index); }
   const hasDropExercise = library.some(n => String(n).trim().toLowerCase() === 'drop');
-  // Split on "+" before a name, but keep "+ drop" with the part before it.
-  const pieces = t.split(/\s*\+\s*(?=[^\d\s])/);
+  // Split on "+" before a name (never "@ 25 + bw"), but keep "+ drop" with the part before it.
+  const pieces = t.split(/\s*\+\s*(?=[^\d\s])(?!bw\b)/i);
   const parts = [];
   for (const p of pieces) {
     if (!hasDropExercise && parts.length && /^(?:drop\s*set|dropset|drop)(?:\s|@|$)/i.test(p.trim())) {
@@ -162,7 +154,7 @@ export function splitDropWords(text, library = []) {
       drops.push({ target, weight });
       rest = rest.slice(0, m.index) + rest.slice(m.index + m[0].length);
     }
-    if (drops.length > MAX_DROPS) return null;
+    if (drops.length > MAX_DROPS) return { tooMany: true };
     outParts.push((head + rest).trim());
     allDrops.push(drops);
   }

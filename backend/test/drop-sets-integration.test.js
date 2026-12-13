@@ -66,6 +66,7 @@ test('plan validation: drops per exercise, last/every, max 3, kind-specific, nev
   assert.match(parsePlan(base({ drops: [{ duration: 30 }] })).error, /reps, not a time/);
   assert.match(parsePlan(base({ drops: [{ weight: -5 }] })).error, /weight/);
   assert.match(parsePlan(base({ drops: [{ reps: 4 }], dropsOn: 'first' })).error, /dropsOn/);
+  assert.match(parsePlan(base({ drops: { reps: 4 } })).error, /drops must be a list/);
   const timed = parsePlan({ kind: 'routine', name: 'C', exercises: [{ name: 'Farmer Carry', sets: 2, duration: 40, weight: 70, drops: [{ duration: 30, weight: 50 }] }] });
   assert.deepStrictEqual(timed.plan.exercises[0].drops, [{ duration: 30, weight: 50 }]);
   const cardio = parsePlan({ kind: 'routine', name: 'C', exercises: [{ name: 'Treadmill', intervals: [{ duration: 600 }], drops: [{ weight: 1 }] }] });
@@ -226,6 +227,53 @@ describe('drop sets (integration, real test DB)', { skip }, () => {
     assert.strictEqual((await pool.query('SELECT 1 FROM sets WHERE id = $1', [ID('pd')])).rows.length, 0);
   });
 
+  test('finish: an untouched planned set whose drop has reps typed is done as planned (not pruned)', async () => {
+    const sid = await newSession('ann');
+    const ex = ID('kx');
+    await post('ann', `/api/sessions/${sid}/exercises?live=1`, { id: ex, name: L('keep') });
+    const s1 = ID('k1'), d = ID('kd');
+    await post('ann', `/api/sessions/${sid}/exercises/${ex}/sets?live=1`, { id: s1, targetReps: 8, targetWeight: 160 });
+    await post('ann', `/api/sessions/${sid}/exercises/${ex}/sets?live=1`, { id: d, parentSetId: s1, targetReps: 4, targetWeight: 135 });
+    await patch('ann', `/api/sessions/${sid}/exercises/${ex}/sets/${d}?live=1`, { reps: 5 });
+    assert.strictEqual((await patch('ann', `/api/sessions/${sid}/finish`)).status, 200);
+    const sets = await setsOf('ann', sid, ex);
+    assert.deepStrictEqual(sets.map(s => [s.reps, s.weight, s.drops.map(x => [x.reps, x.weight])]), [[8, 160, [[5, 135]]]]);
+  });
+
+  test('concurrent drop adds never 500: the cap holds, a doubled request is one drop', async () => {
+    const { sid, ex, set } = await benchWithSet('ann');
+    const many = await Promise.all([1, 2, 3, 4, 5].map(k => post('ann', `/api/sessions/${sid}/exercises/${ex}/sets?live=1`, { id: ID('cc' + k), parentSetId: set })));
+    assert.deepStrictEqual(many.map(r => r.status).sort(), [200, 200, 200, 400, 400]);
+    assert.ok(many.filter(r => r.status === 400).every(r => r.body.code === 'too_many_drops'));
+    const firstDrop = (await setsOf('ann', sid, ex))[0].drops[0].id;
+    await request(app).delete(`/api/sessions/${sid}?discard=1`).set(H('ann'));
+    const two = await benchWithSet('ann');
+    const same = await Promise.all([1, 2, 3].map(() => post('ann', `/api/sessions/${two.sid}/exercises/${two.ex}/sets?live=1`, { id: ID('same'), parentSetId: two.set })));
+    assert.ok(same.every(r => r.status === 200), JSON.stringify(same.map(r => r.status)));
+    assert.strictEqual((await setsOf('ann', two.sid, two.ex))[0].drops.length, 1);
+    // The id already used elsewhere: 409, never a 500.
+    const used = ID('used');
+    await post('ann', `/api/sessions/${two.sid}/exercises/${two.ex}/sets?live=1`, { id: used });
+    const other = await post('ann', `/api/sessions/${two.sid}/exercises/${two.ex}/sets?live=1`, { id: used, parentSetId: two.set });
+    assert.strictEqual(other.status, 409, `${firstDrop}: an id already used is a 409`);
+    await request(app).delete(`/api/sessions/${two.sid}?discard=1`).set(H('ann'));
+  });
+
+  test('plans: drops refused where the started exercise logs no weight (library time-only / cardio)', async () => {
+    const plank = (await post('ann', '/api/exercises', { name: L('plank'), tracks: 'time' })).body.name;
+    const tread = (await post('ann', '/api/exercises', { name: L('tread'), tracks: 'cardio' })).body.name;
+    let r = await post('ann', '/api/plans', { kind: 'routine', name: 'x' + tag, exercises: [{ name: plank, sets: 3, duration: 30, drops: [{ duration: 20 }] }] });
+    assert.deepStrictEqual([r.status, r.body.code], [400, 'no_drops']);
+    r = await post('ann', '/api/plans', { kind: 'routine', name: 'x' + tag, exercises: [{ name: tread, sets: 2, reps: 8, drops: [{ reps: 4 }] }] });
+    assert.deepStrictEqual([r.status, r.body.code], [400, 'no_drops'], 'a reps target on a cardio exercise starts timed: no drops');
+    // With a weight the plank starts time + lb: drops are fine.
+    r = await post('ann', '/api/plans', { kind: 'routine', name: 'y' + tag, exercises: [{ name: plank, sets: 2, duration: 30, weight: 10, drops: [{ duration: 20, weight: 5 }] }] });
+    assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+    const put = await request(app).put(`/api/plans/${r.body.id}`).set(H('ann')).send({ name: 'y' + tag, exercises: [{ name: plank, sets: 2, duration: 30, drops: [{ duration: 20 }] }] });
+    assert.deepStrictEqual([put.status, put.body.code], [400, 'no_drops'], 'PUT too');
+    await request(app).delete(`/api/plans/${r.body.id}`).set(H('ann'));
+  });
+
   test('edit mode: add, edit and remove a drop of a finished workout (marks it edited)', async () => {
     const { sid, ex, set } = await benchWithSet('ann');
     assert.strictEqual((await patch('ann', `/api/sessions/${sid}/finish`)).status, 200);
@@ -320,6 +368,42 @@ describe('drop sets (integration, real test DB)', { skip }, () => {
     const sets = await setsOf('ann', sid, ex);
     assert.ok(!('drops' in sets[0]));
     await del('ann', `/api/sessions/${sid}?discard=1`);
+  });
+
+  test('points board: a drop is never a lift, for this period or for "done before"', async () => {
+    // An old workout (before the baseline window) where only a DROP had a weight.
+    const old = await newSession('ben');
+    const ex = ID('pbx'), name = L('rowing');
+    await post('ben', `/api/sessions/${old}/exercises?live=1`, { id: ex, name });
+    await post('ben', `/api/sessions/${old}/exercises/${ex}/sets?live=1`, { id: ID('pb1') });
+    await patch('ben', `/api/sessions/${old}/exercises/${ex}/sets/${ID('pb1')}?live=1`, { reps: 10, weight: 0, savedAt: now() });
+    await post('ben', `/api/sessions/${old}/exercises/${ex}/sets?live=1`, { id: ID('pbd'), parentSetId: ID('pb1') });
+    await patch('ben', `/api/sessions/${old}/exercises/${ex}/sets/${ID('pbd')}?live=1`, { reps: 8, weight: 100, savedAt: now() });
+    assert.strictEqual((await patch('ben', `/api/sessions/${old}/finish`)).status, 200);
+    await pool.query("UPDATE sessions SET started_at = NOW() - interval '40 weeks', finished_at = NOW() - interval '40 weeks' WHERE id = $1", [old]);
+    // This week: the same exercise, bodyweight set + a heavy drop only.
+    const now1 = await newSession('ben');
+    const ex2 = ID('pbx2');
+    await post('ben', `/api/sessions/${now1}/exercises?live=1`, { id: ex2, name });
+    await post('ben', `/api/sessions/${now1}/exercises/${ex2}/sets?live=1`, { id: ID('pc1') });
+    await patch('ben', `/api/sessions/${now1}/exercises/${ex2}/sets/${ID('pc1')}?live=1`, { reps: 10, weight: 0, savedAt: now() });
+    await post('ben', `/api/sessions/${now1}/exercises/${ex2}/sets?live=1`, { id: ID('pcd'), parentSetId: ID('pc1') });
+    await patch('ben', `/api/sessions/${now1}/exercises/${ex2}/sets/${ID('pcd')}?live=1`, { reps: 8, weight: 300, savedAt: now() });
+    assert.strictEqual((await patch('ben', `/api/sessions/${now1}/finish`)).status, 200);
+    const exOf = async () => ((await get('ben', '/api/leaderboard/weekly')).body.entries.find(e => e.isYou).exercises || [])
+      .find(e => e.name.toLowerCase() === name.toLowerCase());
+    assert.strictEqual(await exOf(), undefined, 'a drop-only exercise is not a lift this week');
+    // A real lift this week: it is "new" — the old drop never counted as "done before".
+    const now2 = await newSession('ben');
+    const ex3 = ID('pbx3');
+    await post('ben', `/api/sessions/${now2}/exercises?live=1`, { id: ex3, name });
+    await post('ben', `/api/sessions/${now2}/exercises/${ex3}/sets?live=1`, { id: ID('pe1') });
+    await patch('ben', `/api/sessions/${now2}/exercises/${ex3}/sets/${ID('pe1')}?live=1`, { reps: 8, weight: 100, savedAt: now() });
+    assert.strictEqual((await patch('ben', `/api/sessions/${now2}/finish`)).status, 200);
+    const e = await exOf();
+    assert.ok(e, 'the real lift counts');
+    assert.strictEqual(e.status, 'new', `not "returning": ${JSON.stringify(e)}`);
+    assert.strictEqual(e.best, Math.round(100 * (1 + 8 / 30) * 10) / 10, 'best from the set, not the 300 lb drop');
   });
 
   test('strength board: a drop is never a lift', async () => {

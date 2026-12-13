@@ -36,8 +36,8 @@ test('dropSaveValues: blanks take the targets; reps (or a time) required', async
   assert.strictEqual(dropSaveValues({ duration: '', weight: '50' }, 'time_weight'), null);
 });
 
-test('fmtDrop / dropHeavier / dropCount / dropVolume', async () => {
-  const { fmtDrop, dropHeavier, dropCount, dropVolume } = await mod('drops.js');
+test('fmtDrop / dropHeavier / dropCount', async () => {
+  const { fmtDrop, dropHeavier, dropCount } = await mod('drops.js');
   assert.strictEqual(fmtDrop({ reps: 4, weight: 135 }), '4 × 135');
   assert.strictEqual(fmtDrop({ reps: 6, weight: 0 }), '6');
   assert.strictEqual(fmtDrop({ duration: 30, weight: 50 }, 'time_weight'), '0:30 × 50');
@@ -49,7 +49,6 @@ test('fmtDrop / dropHeavier / dropCount / dropVolume', async () => {
     { reps: 8, weight: 160, drops: [{ reps: null, weight: 95 }] },   // never logged
   ] };
   assert.strictEqual(dropCount(ex), 2);
-  assert.strictEqual(dropVolume(ex.sets), 540 + 460);
 });
 
 test('typed plan lines: drop words, repeats, bare drop, every set, "+ drop", supersets, limits', async () => {
@@ -73,6 +72,9 @@ test('typed plan lines: drop words, repeats, bare drop, every set, "+ drop", sup
   assert.strictEqual(p('Bench 3x8 @ 160 drop 4 drop 4 drop 4 drop 4'), null, 'max 3');
   assert.strictEqual(p('Bench 3x8 @ 160 drop 0 @ 135'), null, 'reps 1–100');
   assert.deepStrictEqual(p('Drop Push-Up 3x10').exercises[0], { name: 'Drop Push-Up', sets: 3, reps: 10, weight: null }, 'a name with the word');
+  // "@ 25 + bw" (a superset's weights) is never split as a "+ name".
+  const bw = p('Dips + Push-Up 3x10 @ 25 + bw drop 6');
+  assert.deepStrictEqual(bw.exercises.map(e => [e.name, e.weight, e.drops || null]), [['Dips', 25, null], ['Push-Up', null, [{ reps: 6, weight: null }]]]);
   assert.deepStrictEqual(p('Squat 5x5 @ 225'), { exercises: [{ name: 'Squat', sets: 5, reps: 5, weight: 225 }], superset: false }, 'no drops: unchanged');
   // Lines + the add button's echo.
   const bench = p('Bench 3x8 @ 160 drop 4 @ 135 drop 4 @ 115').exercises[0];
@@ -80,6 +82,25 @@ test('typed plan lines: drop words, repeats, bare drop, every set, "+ drop", sup
   assert.strictEqual(parsedDropsText([bench]), ' ↓ 4 @ 135 ↓ 4 @ 115 on the last set');
   assert.strictEqual(planLines([{ ...bench, dropsOn: 'every' }])[0].dropsWhere, 'on every set');
   assert.match(planLines(ss.exercises.map(e => ({ ...e, superset: 1 })))[0].target, /10 @ 60 ↓ 6 @ 45 \+ 12 @ 40/);
+});
+
+test('typed lines: a short reason when drops are the problem', async () => {
+  const { dropLineProblem } = await mod('plans.js');
+  const tracks = (n) => (/plank/i.test(n) ? 'time' : /treadmill/i.test(n) ? 'cardio' : undefined);
+  assert.strictEqual(dropLineProblem('Side Plank 3x0:30 drop', [], tracks), 'drops need a weight (reps + lb or time + lb)');
+  assert.strictEqual(dropLineProblem('Bench 3x8 @ 160 drop 4 drop 4 drop 4 drop 4', [], tracks), 'max 3 drops per set');
+  assert.strictEqual(dropLineProblem('Bench 3x8 @ 160 drop 4 @ 135', [], tracks), '');
+  assert.strictEqual(dropLineProblem('Squat 5x5', [], tracks), '');
+});
+
+test('finishedCopy: an untouched planned set with a typed drop is done as planned (server step 1e)', async () => {
+  const { finishedCopy } = await mod('plans.js');
+  const sess = { exercises: [{ id: 'e', tracks: 'reps_weight', sets: [
+    { id: 's1', reps: '', weight: '', savedAt: null, targetReps: 8, targetWeight: 160, drops: [{ id: 'd1', reps: '4', weight: '', targetWeight: 135 }] },
+    { id: 's2', reps: '', weight: '', savedAt: null, targetReps: 8, targetWeight: 160, drops: [{ id: 'd2', reps: '', weight: '', targetReps: 4, targetWeight: 135 }] },
+  ] }] };
+  const out = finishedCopy(sess).exercises[0].sets;
+  assert.deepStrictEqual(out.map(s => [s.id, s.reps, s.weight, s.drops.map(d => [d.reps, d.weight])]), [['s1', 8, 160, [['4', 135]]]]);
 });
 
 test('finishedCopy: drops follow their set; typed drops take the target weight; empty ones go', async () => {
@@ -93,11 +114,12 @@ test('finishedCopy: drops follow their set; typed drops take the target weight; 
     { id: 's2', reps: '', weight: '', savedAt: null, targetReps: 8, targetWeight: 160, drops: [{ id: 'd4', reps: '4', weight: '' }] },
   ] }] };
   const out = finishedCopy(sess).exercises[0].sets;
-  assert.deepStrictEqual(out.map(s => s.id), ['s1']);
+  assert.deepStrictEqual(out.map(s => s.id), ['s1', 's2'], 's2 is kept: its drop has reps typed (done as planned)');
   assert.deepStrictEqual(out[0].drops.map(d => [d.id, d.reps, d.weight]), [['d1', 4, 135], ['d2', '4', 115]]);
+  assert.deepStrictEqual([out[1].reps, out[1].weight], [8, 160]);
 });
 
-test('edit draft: drops copied, changes patched, a drop without reps is invalid', async () => {
+test('edit draft: drops copied, changes patched, a drop without reps is removed (never blocks done)', async () => {
   const { makeDraft, draftChanges } = await mod('editDraft.js');
   const orig = { exercises: [{ id: 'e', tracks: 'reps_weight', sets: [
     { id: 's1', reps: 8, weight: 160, drops: [{ id: 'd1', reps: 4, weight: 135 }, { id: 'd2', reps: null, weight: null }] },
@@ -108,11 +130,19 @@ test('edit draft: drops copied, changes patched, a drop without reps is invalid'
   d.exercises[0].sets[0].drops[1].weight = '115';
   let r = draftChanges(orig, d);
   assert.deepStrictEqual(r.patches, [{ exId: 'e', setId: 'd1', fields: { weight: 125 } }]);
-  assert.deepStrictEqual(r.invalid.map(x => [x.setId, x.message]), [['d2', "Enter the drop's reps or delete it."]]);
+  assert.deepStrictEqual(r.invalid, [], 'an empty drop never blocks "done"');
+  assert.deepStrictEqual(r.removes, [{ exId: 'e', setId: 'd2' }], '...it is deleted instead');
+  // An orphan already on the server (both blank) is removed too, and isn't "a change" to discard.
+  const { hasDraftChanges } = await mod('editDraft.js');
+  assert.strictEqual(hasDraftChanges(orig, makeDraft(orig)), false);
+  assert.deepStrictEqual(draftChanges(orig, makeDraft(orig)).removes, [{ exId: 'e', setId: 'd2' }]);
   d.exercises[0].sets[0].drops[1].reps = '4';
   r = draftChanges(orig, d);
   assert.deepStrictEqual(r.patches.map(x => [x.setId, x.fields]), [['d1', { weight: 125 }], ['d2', { reps: 4, weight: 115 }]]);
   assert.deepStrictEqual(r.invalid, []);
+  assert.ok(!('removes' in r));
+  d.exercises[0].sets[0].drops[1].reps = '99999';
+  assert.strictEqual(draftChanges(orig, d).invalid[0].setId, 'd2', 'a bad value is still invalid, not removed');
 });
 
 const measure = (t, font, spacing = 0) => {
@@ -162,6 +192,12 @@ test('share card: volume includes drops, set count / best / PR never do; drops s
   const col3 = ld.items.find(i => i.kind === 'text' && i.text === '160').x;
   const d135 = ld.items.find(i => i.kind === 'text' && i.text === '135');
   assert.ok(Math.abs((d135.left + d135.w / 2) - col3) < 60, 'under its set');
+});
+
+test('index.html: a discarded edit deletes the drops it added; done deletes empty drops', () => {
+  assert.match(html, /stopEditing\(\{ discard: true \}\)/, 'leaving edit mode without done discards');
+  assert.match(html, /editNewDrops\.push\(\{ exId, setId, id \}\)/, 'editAddDrop remembers what it added');
+  assert.match(html, /for \(const r of removes\)/, 'done deletes the removes');
 });
 
 test('index.html: drop handlers are exposed and drops.js is imported (stamped)', () => {

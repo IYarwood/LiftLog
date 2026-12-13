@@ -44,6 +44,28 @@ async function insertExercises(client, id, exercises) {
   }
 }
 
+// What a plan exercise logs once started (see POST /:id/start): cardio for
+// intervals, reps + lb for a reps target (unless the library times it), else
+// the library's timed type — never one that would hide a planned weight.
+function startTracks({ intervals, duration, weight }, libTracks) {
+  const timed = duration != null || isTimed(libTracks) || !!intervals;
+  return intervals ? 'cardio'
+    : !timed ? 'reps_weight'
+    : isTimed(libTracks) && !(libTracks === 'time' && weight != null) && !(isCardio(libTracks) && weight != null) ? libTracks
+    : 'time_weight';
+}
+// Drop sets only where the started exercise logs a weight (db/drops.js): a
+// plan's drops on what the library makes time-only or cardio are refused.
+// Returns an error message or ''.
+async function dropsError(exercises) {
+  const withDrops = exercises.filter(e => e.drops && e.drops.length);
+  if (!withDrops.length) return '';
+  const r = await pool.query('SELECT lower(name) AS k, tracks FROM exercises WHERE lower(name) = ANY($1)', [withDrops.map(e => e.name.toLowerCase())]);
+  const lib = new Map(r.rows.map(x => [x.k, x.tracks]));
+  const bad = withDrops.find(e => !canDrop(startTracks(e, lib.get(e.name.toLowerCase()))));
+  return bad ? `${bad.name}: drop sets are for exercises that log a weight (reps + lb, time + lb)` : '';
+}
+
 // Run fn(client) in a transaction; ROLLBACK on any error.
 async function tx(fn) {
   const client = await pool.connect();
@@ -99,6 +121,8 @@ router.post('/', async (req, res) => {
   const { plan, error } = parsePlan(req.body);
   if (error) return res.status(400).json({ error });
   try {
+    const dErr = await dropsError(plan.exercises);
+    if (dErr) return res.status(400).json({ error: dErr, code: 'no_drops' });
     const id = await tx(async (client) => {
       // Serialise this user's creates so the cap can't be raced past.
       await client.query('SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE', [req.userId]);
@@ -128,6 +152,8 @@ router.put('/:id', async (req, res) => {
     if (!cur.rows.length) return res.status(404).json({ error: 'Not found' });
     const { plan, error } = parsePlan(req.body, cur.rows[0].kind);
     if (error) return res.status(400).json({ error });
+    const dErr = await dropsError(plan.exercises);
+    if (dErr) return res.status(400).json({ error: dErr, code: 'no_drops' });
     const ok = await tx(async (client) => {
       const u = await client.query(
         `UPDATE plans SET name = $1, planned_for = $2, updated_at = NOW()
@@ -239,10 +265,7 @@ router.post('/:id/start', async (req, res) => {
         // in the library's unit.
         const intervals = Array.isArray(e.target_intervals) ? e.target_intervals : null;
         const timed = e.target_duration != null || isTimed(e.lib_tracks) || !!intervals;
-        const tracks = intervals ? 'cardio'
-          : !timed ? 'reps_weight'
-          : isTimed(e.lib_tracks) && !(e.lib_tracks === 'time' && e.target_weight != null) && !(isCardio(e.lib_tracks) && e.target_weight != null) ? e.lib_tracks
-          : 'time_weight';
+        const tracks = startTracks({ intervals, duration: e.target_duration, weight: e.target_weight }, e.lib_tracks);
         // The workout's unit is the library's (else the plan's); planned
         // distances in another unit are converted (mi / km / m all convert).
         const planUnit = unitOf(e.distance_unit || e.lib_unit);

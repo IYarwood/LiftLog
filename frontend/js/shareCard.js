@@ -462,10 +462,12 @@ export function layoutCard(model, measure) {
     items.push({ kind: 'line', x1: cx - COL_W / 2 + 18, x2: cx + COL_W / 2 - 18, y: ruleY, color: COLORS.dash });
     ds.forEach((d, k) => {
       const big = ex.timed ? fmtSecs(d.duration) : fmtWeight(d.weight);
-      const small = ex.timed ? (d.weight > 0 ? `·${fmtWeight(d.weight)}` : '') : `×${d.reps}`;
-      const segs = [['↓ ', DROP_FONTS.arrow, COLORS.text2], [big, DROP_FONTS.weight, COLORS.text], [small, DROP_FONTS.reps, COLORS.text2]].filter(x => x[0]);
+      const mk = (small) => [['↓ ', DROP_FONTS.arrow, COLORS.text2], [big, DROP_FONTS.weight, COLORS.text], [small, DROP_FONTS.reps, COLORS.text2]].filter(x => x[0]);
+      const wOf = (sc, sg = segs) => sg.reduce((a, [t, f]) => a + measure(t, withSize(f, Math.round(sizeOf(f) * sc))), 0);
+      // Timed: "↓ 0:30 · 50 lb" when it fits the column, else "↓ 0:30·50".
+      let segs = mk(ex.timed ? (d.weight > 0 ? ` · ${fmtWeight(d.weight)} lb` : '') : `×${d.reps}`);
+      if (ex.timed && d.weight > 0 && wOf(1) > COL_W - 4) segs = mk(`·${fmtWeight(d.weight)}`);
       let scale = 1;
-      const wOf = (sc) => segs.reduce((a, [t, f]) => a + measure(t, withSize(f, Math.round(sizeOf(f) * sc))), 0);
       while (scale > 0.5 && wOf(scale) > COL_W - 4) scale -= 0.05;
       let x = cx - wOf(scale) / 2;
       const base = ruleY + 8 + (k + 1) * DROP_LINE_H - 8;

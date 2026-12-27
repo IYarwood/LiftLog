@@ -953,7 +953,7 @@
 <script type="module">
 import { api, GET, POST, PUT, PATCH, DELETE, getToken, clearToken, LONG_TIMEOUT_MS } from './js/api.js?v=dev';
 import { createSaveQueue, saveNow } from './js/saveQueue.js?v=dev';
-import { SET_LIMITS_MSG, setFieldError, setErrorText, setFieldNumber, queueSetFields } from './js/setFields.js?v=dev';
+import { SET_LIMITS_MSG, setFieldError, setErrorText, setFieldNumber, queueSetFields, savedPlaceholder } from './js/setFields.js?v=dev';
 import { isCardio, UNITS, UNIT_KEYS, unitOf, unitsFrom, guessUnit, fmtDistance, fmtDistUnit, fmtPace, fmtIncline, paceSecs, cardioTotals, cardioStats, cardioPrs, toMiles } from './js/timed.js?v=dev';
 import { TRACKING, TRACKS, tracksOf, fieldsOf, isTimed, hasWeight, fmtSecs, parseDuration, timeInputText, normalizeTimeText, guessTracks, guessWord, tracksFrom, timedStats, fmtTimedSet, timerElapsed, timerView, loadTimer, saveTimer, clearTimer, stepDuration, targetDurationError, DEFAULT_DURATION } from './js/timed.js?v=dev';
 import { makeDraft, draftChanges, hasDraftChanges } from './js/editDraft.js?v=dev';
@@ -2067,10 +2067,17 @@ function markSetSaved(target, fields) {
 function markRowSaved(setId, st) {
   const row = el('setrow-' + setId);
   if (row) {
-    row.querySelector('.set-num')?.classList.add('saved');
+    const num = row.querySelector('.set-num');
+    if (num) {
+      num.classList.add('saved');
+      if (num.dataset.n) num.textContent = num.dataset.n;   // a saved row is never "next" (›)
+    }
     row.querySelectorAll('.set-input').forEach(inp => {
       inp.classList.add('saved');
-      inp.classList.remove('invalid', 'target');
+      // As a re-render would draw it: no target / carried-weight placeholder
+      // (a bodyweight row would keep showing last round's weight otherwise).
+      inp.classList.remove('invalid', 'target', 'prefill', 'ph-sm', 'ph-xs');
+      inp.placeholder = savedPlaceholder(inp.dataset.field);
       inp.readOnly = true;
       if (inp !== document.activeElement) {
         const v = st[inp.dataset.field] ?? '';
@@ -2904,7 +2911,7 @@ function setRowHtml(ex, s, si, { flashSetId, next = false, carry = null } = {}) 
   const note = !err && filled ? 'filled from the timer · check it, then save' : err;
   return `
     <div class="set-row ${!hasWeight(tracks) ? 't1' : ''} ${cardio ? 'cv' : ''} ${flash} ${next ? 'next' : ''}" id="setrow-${esc(s.id)}">
-      <div class="set-num ${saved ? 'saved' : ''}">${next ? '›' : si + 1}</div>
+      <div class="set-num ${saved ? 'saved' : ''}" data-n="${si + 1}">${next ? '›' : si + 1}</div>
       ${main}${weight}
       ${saved
         ? `<div class="set-saved-check">✓</div>`

@@ -222,3 +222,24 @@ test('edit draft: a comma decimal is a change to 225.5, not a blank', async () =
   const draft = { exercises: [{ id: 'e', sets: [{ id: 's', reps: 5, weight: '225,5' }] }] };
   assert.deepStrictEqual(draftChanges(orig, draft), { patches: [{ exId: 'e', setId: 's', fields: { weight: 225.5 } }], invalid: [] });
 });
+
+test('savedPlaceholder: a saved row never shows a target / carried weight placeholder', async () => {
+  const { savedPlaceholder } = await import(require('node:url').pathToFileURL(require('node:path').resolve(__dirname, '../../frontend/js/setFields.js')).href);
+  assert.strictEqual(savedPlaceholder('weight'), '—');
+  assert.strictEqual(savedPlaceholder('reps'), '—');
+  assert.strictEqual(savedPlaceholder('distance'), '—');
+  assert.strictEqual(savedPlaceholder('duration'), '0:00');
+});
+
+test('index.html: a row marked saved in place (retried save) drops its placeholder and target classes', () => {
+  const html = require('node:fs').readFileSync(require('node:path').resolve(__dirname, '../../frontend/index.html'), 'utf8');
+  const i = html.indexOf('function markRowSaved(setId, st)');
+  assert.ok(i > 0);
+  const body = html.slice(i, html.indexOf('\n}\n', i));
+  assert.match(body, /inp\.placeholder = savedPlaceholder\(inp\.dataset\.field\)/);
+  assert.match(body, /classList\.remove\('invalid', 'target', 'prefill', 'ph-sm', 'ph-xs'\)/);
+  assert.match(body, /num\.textContent = num\.dataset\.n/, 'a saved row is never "next"');
+  // the same placeholders setRowHtml draws for a saved row
+  assert.match(html, /const wPh = wSug != null \? esc\(wSug\) : '—';/);
+  assert.match(html, /const wSug = saved \? null :/);
+});

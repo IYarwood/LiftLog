@@ -13,6 +13,11 @@ export const SET_LIMITS_MSG = `Reps: whole number 0–${MAX_REPS}. Weight: 0–$
 const isBlank = (val) => val === '' || val === null || val === undefined ||
   (typeof val === 'string' && !val.trim());
 
+// Placeholder a SAVED row's box shows (index.html setRowHtml / dropRowHtml):
+// never a target or carried weight, just "0:00" for a time and "—" otherwise.
+// A row marked saved in place (a retried save landing) gets the same.
+export const savedPlaceholder = (field) => (field === 'duration' ? '0:00' : '—');
+
 // A typed value as the server should get it. The set inputs are type="text"
 // (inputmode numeric/decimal), so this sees exactly what was typed — a
 // type="number" input reports "" for text it can't parse (e.g. "225," on an

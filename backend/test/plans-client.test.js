@@ -113,3 +113,29 @@ test('plural and "in N days"', async () => {
   assert.strictEqual(relativeDay('2026-12-07', '2026-12-01'), 'in 6 days');
   assert.strictEqual(relativeDay('2026-12-08', '2026-12-01'), '');
 });
+
+test('index.html: finishing keeps the one-off plan and asks Keep this plan / Delete it (keep is the default)', () => {
+  const html = require('node:fs').readFileSync(path.resolve(__dirname, '../../frontend/index.html'), 'utf8');
+  // FINISH reads keptPlanId from PATCH /finish and puts the question on "workout saved".
+  assert.match(html, /const fr = await PATCH\(`\/sessions\/\$\{sess\.id\}\/finish`\);\n\s*keptPlanId = fr && Number\.isInteger\(fr\.keptPlanId\)/);
+  assert.match(html, /keptPlan = keptPlanId \? \{ id: keptPlanId, sessionId: sess\.id, state: 'ask' \} : null;/);
+  const card = html.slice(html.indexOf('function keptPlanHtml('), html.indexOf('async function deleteFinishedPlan('));
+  assert.match(card, />Keep this plan</);
+  assert.match(card, />Delete it</);
+  // Keep sends nothing (the server already kept it); Delete it deletes the plan.
+  const keep = card.slice(card.indexOf('function keepFinishedPlan('));
+  assert.doesNotMatch(keep, /DELETE|PATCH|POST/);
+  const del = html.slice(html.indexOf('async function deleteFinishedPlan('), html.indexOf('async function deleteFinishedPlan(') + 800);
+  assert.match(del, /await DELETE\(`\/plans\/\$\{Number\(kp\.id\)\}`\)/);
+  assert.match(html, /dismissFinished, keepFinishedPlan, deleteFinishedPlan,/, 'handlers exposed on window');
+  // Dismissing the card (×) keeps the plan.
+  assert.match(html, /function dismissFinished\(\) \{ justFinishedId = null; keptPlan = null; renderFinishedCard\(\); \}/);
+});
+
+test('index.html: done plans are marked done, sink below upcoming, and are not on Home', () => {
+  const html = require('node:fs').readFileSync(path.resolve(__dirname, '../../frontend/index.html'), 'utf8');
+  assert.match(html, /const tag = isRoutine \? 'routine' : done \? 'done' :/);
+  assert.match(html, /const startBtn = start && !\(done && !friend\)/, 'no start on your own done plan; friends can still copy it');
+  assert.match(html, /myPlans\.plans\.filter\(p => p\.plannedFor >= today && !p\.done\)/, 'Home: upcoming to-dos only');
+  assert.match(html, /const todo = \(p\) => p\.plannedFor >= today && !p\.done;/);
+});

@@ -450,6 +450,12 @@
   /* Share workout as image */
   .actions-row { display: flex; gap: 6px; align-items: flex-start; }
   #finished-card { border-color: rgba(74,240,176,0.3); margin-bottom: 16px; }
+  /* "Keep this plan?" under WORKOUT SAVED: a light question, keep is the default. */
+  .kept-plan { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+  .kept-plan-q { font-size: 13px; color: var(--text); }
+  .kept-plan-q span { display: block; font-size: 11px; color: var(--text-d); margin-top: 2px; }
+  .kept-plan-btns { display: flex; gap: 8px; margin-top: 10px; }
+  .kept-plan-btns .mini-btn { flex: 1; }
   #share-overlay {
     display: none; position: fixed; top: 0; left: 0; right: 0; height: 100%; z-index: 210;
     background: rgba(0,0,0,0.92); flex-direction: column; align-items: center; justify-content: center;
@@ -479,6 +485,7 @@
     line-height: 15px; vertical-align: middle; white-space: nowrap; margin-right: 6px;
   }
   .plan-tag.soon { color: var(--warn); border-color: rgba(240,160,48,0.45); }
+  .plan-tag.done { color: var(--accent-t); border-color: rgba(74,240,176,0.35); }
   .plan-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
   .plan-title { font-family: var(--disp); font-size: 18px; letter-spacing: 1px; overflow-wrap: anywhere; word-break: break-word; }
   .plan-lines { margin-top: 8px; }
@@ -1004,6 +1011,9 @@ let manageDraft = '';         // text in the rename input (survives re-renders)
 let manageRowMsg = null;
 let me = '';                  // my username (from /auth/me), shown on share images
 let justFinishedId = null;    // workout finished this visit: home offers to share it
+// The one-off plan that workout was started from, kept by the server (done):
+// the "workout saved" card asks Keep this plan / Delete it. Ignoring it keeps it.
+let keptPlan = null;          // { id, sessionId, state: 'ask' | 'deleting' }
 
 // Friends state
 let friendsData = { friends: [], incoming: [], outgoing: [] };
@@ -1325,8 +1335,10 @@ async function finishSession() {
     locked = true;
     let outcome = 'finished';   // | 'failed' | 'gone' | 'empty'
     let serverCopy = null;      // the finished workout, when we had to ask for it
+    let keptPlanId = null;      // the one-off plan it came from, kept (done) by the server
     try {
-      await PATCH(`/sessions/${sess.id}/finish`);
+      const fr = await PATCH(`/sessions/${sess.id}/finish`);
+      keptPlanId = fr && Number.isInteger(fr.keptPlanId) ? fr.keptPlanId : null;
     } catch (err) {
       outcome = err.status === 409 && err.body && err.body.code === 'empty_workout' ? 'empty' : 'failed';
       // No answer (timeout / dropped connection): the finish may still have
@@ -1381,6 +1393,7 @@ async function finishSession() {
     dropTimer();
     reorderMode = false;
     justFinishedId = sess.id;   // home shows "workout saved" with a share button
+    keptPlan = keptPlanId ? { id: keptPlanId, sessionId: sess.id, state: 'ask' } : null;
     loadPlans();
     showView('home');
     el('main').scrollTop = 0;   // the FINISH button is at the bottom: bring the card into view
@@ -3681,9 +3694,47 @@ function renderFinishedCard() {
         ${canShare ? `<button class="mini-btn accent" onclick="shareWorkout(${jsArg(s.id)})">share</button>` : ''}
         <button class="mini-btn" aria-label="dismiss" onclick="dismissFinished()">×</button>
       </div>
+      ${keptPlanHtml(s.id)}
     </div>`;
 }
-function dismissFinished() { justFinishedId = null; renderFinishedCard(); }
+function dismissFinished() { justFinishedId = null; keptPlan = null; renderFinishedCard(); }
+// Under "workout saved": the plan this workout came from is kept (friends can
+// still see it, marked done). One light question; doing nothing keeps it.
+function keptPlanHtml(sessionId) {
+  if (!keptPlan || keptPlan.sessionId !== sessionId) return '';
+  const busy = keptPlan.state === 'deleting';
+  return `
+      <div class="kept-plan" id="kept-plan">
+        <div class="kept-plan-q">Keep this plan?<span>it stays on your plans list, marked done, and friends can still see it</span></div>
+        <div class="kept-plan-btns">
+          <button class="mini-btn accent" onclick="keepFinishedPlan()" ${busy ? 'disabled' : ''}>Keep this plan</button>
+          <button class="mini-btn danger" onclick="deleteFinishedPlan()" ${busy ? 'disabled' : ''}>Delete it</button>
+        </div>
+      </div>`;
+}
+function keepFinishedPlan() {
+  if (!keptPlan || keptPlan.state !== 'ask') return;
+  keptPlan = null;   // kept already (server side): just stop asking
+  renderFinishedCard();
+}
+async function deleteFinishedPlan() {
+  if (!keptPlan || keptPlan.state !== 'ask') return;
+  const kp = keptPlan;
+  kp.state = 'deleting';
+  renderFinishedCard();
+  try {
+    await DELETE(`/plans/${Number(kp.id)}`);
+  } catch (err) {
+    if (err.status !== 404) {   // 404: deleted already (another device)
+      if (keptPlan === kp) { kp.state = 'ask'; renderFinishedCard(); }
+      alert('Could not delete the plan — check your connection and try again.');
+      return;
+    }
+  }
+  if (keptPlan === kp) keptPlan = null;
+  renderFinishedCard();
+  loadPlans();
+}
 
 // ─── Editing a finished workout (mine, within the edit window) ───────────────
 // The server enforces the window (403 after it) and ownership (404); this is
@@ -4877,22 +4928,26 @@ function planCard(p, { who = false, open = '', start = false, friend = false, to
   const rel = isRoutine ? '' : relativeDay(p.plannedFor, today);
   const past = !isRoutine && p.plannedFor < today;
   const isToday = rel === 'today';
-  // A tag only when it says something: today, past, or "this is a routine".
-  const tag = isRoutine ? 'routine' : isToday ? 'today' : past ? 'past' : '';
+  // Done: a kept one-off plan whose workout was finished (server: p.done).
+  const done = !isRoutine && !!p.done;
+  // A tag only when it says something: done, today, past, or "this is a routine".
+  const tag = isRoutine ? 'routine' : done ? 'done' : isToday ? 'today' : past ? 'past' : '';
   const title = isRoutine ? esc(p.name)
-    : `<span class="nowrap">${esc(fmtDate(planDate(p.plannedFor)))}</span>` + (rel && !isToday && !past ? `<span class="plan-rel">${esc(rel)}</span>` : '');
+    : `<span class="nowrap">${esc(fmtDate(planDate(p.plannedFor)))}</span>` + (rel && !isToday && !past && !done ? `<span class="plan-rel">${esc(rel)}</span>` : '');
   const sub = !isRoutine && p.name ? `<div class="text-d">${esc(p.name)}</div>` : '';
   // A superset is one line: "Dips + Push-Up   3 × 10 + 10".
   const lines = planLines(p.exercises).map(l =>
     `<div class="plan-line ${l.superset ? 'ss' : ''} ${l.drops || l.target.includes('↓') ? 'wd' : ''}"><span class="n">${esc(l.name)}</span><span class="t">${planTargetHtml(l.target)}${l.drops
       ? ` <span class="d">${planTargetHtml(l.drops)}${l.dropsWhere ? ` ${esc(l.dropsWhere)}` : ''}</span>` : ''}</span></div>`).join('');
-  const startBtn = start
+  // Your own done plan is a record, not a to-do: no start on the card (the
+  // editor still has START NOW). A friend's done plan can still be copied.
+  const startBtn = start && !(done && !friend)
     ? `<button class="mini-btn ${isToday && !friend ? 'accent' : ''}" onclick="event.stopPropagation(); startPlan(${Number(p.id)}${friend ? ', true' : ''})">start</button>` : '';
   return `
-    <div class="plan-card ${open ? 'clickable' : ''} ${past ? 'past' : ''}" ${open ? `onclick="${open}"` : ''}>
+    <div class="plan-card ${open ? 'clickable' : ''} ${past || (done && !friend) ? 'past' : ''}" ${open ? `onclick="${open}"` : ''}>
       ${who ? `<div class="who">@${esc(p.username)}</div>` : ''}
       <div class="plan-head">
-        <div class="flex-fill">${tag ? `<span class="plan-tag ${isToday ? 'soon' : ''}">${tag}</span>` : ''}<span class="plan-title">${title}</span>${sub}</div>
+        <div class="flex-fill">${tag ? `<span class="plan-tag ${done ? 'done' : isToday ? 'soon' : ''}">${tag}</span>` : ''}<span class="plan-title">${title}</span>${sub}</div>
         ${startBtn}
       </div>
       <div class="plan-lines">${lines}</div>
@@ -4902,7 +4957,7 @@ function planCard(p, { who = false, open = '', start = false, friend = false, to
 // Home: the next few upcoming plans, each with start.
 function renderHomePlans() {
   const today = localISODate();
-  const upcoming = myPlans.plans.filter(p => p.plannedFor >= today).slice(0, 3);
+  const upcoming = myPlans.plans.filter(p => p.plannedFor >= today && !p.done).slice(0, 3);
   el('home-plans').innerHTML = upcoming.map(p =>
     planCard(p, { open: `editPlan(${Number(p.id)})`, start: true, today })).join('') +
     `<button class="btn-ghost plan-ghost" onclick="newPlan('plan')">+ plan ${upcoming.length ? 'another' : 'a'} workout</button>`;
@@ -4924,9 +4979,9 @@ function renderPlans() {
     ? 'a plan becomes today\'s workout when you tap start. Friends can see your upcoming plans.'
     : 'reusable templates: starting one keeps it for next time. Only you see your routines.';
   let items = isPlan ? myPlans.plans : myPlans.routines;
-  if (isPlan) {   // upcoming soonest first, then past ones (most recent first)
-    items = items.filter(p => p.plannedFor >= today)
-      .concat(items.filter(p => p.plannedFor < today).reverse());
+  if (isPlan) {   // upcoming soonest first, then done and past ones (most recent first)
+    const todo = (p) => p.plannedFor >= today && !p.done;
+    items = items.filter(todo).concat(items.filter(p => !todo(p)).reverse());
   }
   el('plans-list').innerHTML =
     `<button class="btn-secondary" onclick="newPlan('${isPlan ? 'plan' : 'routine'}')">${isPlan ? '+ PLAN A WORKOUT' : '+ NEW ROUTINE'}</button>` +
@@ -6083,7 +6138,7 @@ Object.assign(window, {
   openFriendHistory, loadMoreFriendHistory, openFhItem, loadMoreFeed, openFeedItem,
   renderLeaderboard,
   startEditing, doneEditing, editSetField, editAddSet, editRemoveSet, editRemoveExercise, deleteWorkout,
-  shareWorkout, closeSharePreview, sharePreviewAgain, dismissFinished,
+  shareWorkout, closeSharePreview, sharePreviewAgain, dismissFinished, keepFinishedPlan, deleteFinishedPlan,
   openPlans, setPlansTab, newPlan, editPlan, startPlan, savePlan, deletePlan, saveAsRoutine,
   planStep, planField, planMeta, planDateQuick, removePlanExercise, startFromEditor, planFromRoutine,
   discardWorkout,

@@ -128,9 +128,10 @@ CREATE INDEX IF NOT EXISTS idx_plan_exercises_plan ON plan_exercises(plan_id);
 -- Supersets in a plan/routine: contiguous exercises with the same number.
 ALTER TABLE plan_exercises ADD COLUMN IF NOT EXISTS superset_group INTEGER;
 
--- A one-off plan that was started is soft-consumed: it points at the live
--- session it became and is hidden everywhere. Finishing that workout deletes
--- the plan; deleting/discarding the workout sets this back to NULL (FK
+-- A one-off plan that was started points at the session it became and is
+-- hidden everywhere while that session is live. Finishing the workout keeps
+-- the plan ("done": it points at a finished session; the user may delete
+-- it); deleting/discarding the workout sets this back to NULL (FK
 -- ON DELETE SET NULL), so a mistaken start -> discard gives the plan back.
 ALTER TABLE plans ADD COLUMN IF NOT EXISTS started_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS idx_plans_started_session ON plans(started_session_id) WHERE started_session_id IS NOT NULL;

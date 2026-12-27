@@ -315,7 +315,9 @@ router.post('/', async (req, res) => {
 //     either), and so is an exercise left with no sets by that. Such rows must
 //     never count in history, set counts, PRs, volume, the share card or the
 //     leaderboard;
-//  3. the one-off plan this workout was started from is deleted for good.
+//  3. the one-off plan this workout was started from is KEPT (it is "done"
+//     now: db/plans.js) and its id is sent back as keptPlanId, so the client
+//     can offer "Keep this plan" / "Delete it" (DELETE /api/plans/:id).
 // A workout with nothing logged (after that prune, no set with reps > 0,
 // weight > 0 or a time > 0) is not finished: 409 { code: 'empty_workout' } and the whole
 // transaction is rolled back, so the planned rows are still there. The client
@@ -444,9 +446,9 @@ router.patch('/:id/finish', async (req, res) => {
       await client.query('ROLLBACK');
       return res.status(409).json({ error: 'nothing logged in this workout', code: 'empty_workout' });
     }
-    await client.query('DELETE FROM plans WHERE started_session_id = $1 AND user_id = $2', [req.params.id, req.userId]);
+    const kept = await client.query('SELECT id FROM plans WHERE started_session_id = $1 AND user_id = $2', [req.params.id, req.userId]);
     await client.query('COMMIT');
-    res.json({ ok: true });
+    res.json({ ok: true, ...(kept.rows.length ? { keptPlanId: kept.rows[0].id } : {}) });
   } catch (err) {
     if (client) {
       try { await client.query('ROLLBACK'); } catch (rbErr) { brokenErr = rbErr; }

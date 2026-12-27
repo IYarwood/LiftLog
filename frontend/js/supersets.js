@@ -142,6 +142,25 @@ export function supersetRounds(exs) {
   }
   return rounds;
 }
+// Rows to add when exercise `joinerId` joins a superset (the group `exs`,
+// joiner included), so the superset starts with whole rounds:
+//  - the joiner gets the rounds the rest of the group already has (at least
+//    one), so its rounds never show "—" for it;
+//  - any member with no rows at all (an exercise with 0 sets, "+ superset"
+//    tapped on it) gets every round: never a half round holding only the
+//    exercise just added.
+// -> [{ id, add }] with add > 0, in group order.
+const rowsOf = (e) => offsetOf(e) + (e.sets || []).length;
+export function joinTopUps(exs, joinerId) {
+  const rest = exs.filter(e => e.id !== joinerId);
+  const forJoiner = Math.max(1, supersetRoundCount(rest));
+  const all = Math.max(forJoiner, supersetRoundCount(exs));
+  return exs.map(e => {
+    const want = e.id === joinerId ? forJoiner : rowsOf(e) === 0 ? all : 0;
+    return { id: e.id, add: Math.max(0, want - rowsOf(e)) };
+  }).filter(x => x.add > 0);
+}
+
 // A round is done when every set in it is saved.
 export const roundDone = (r) => r.cells.every(c => !c || !!c.set.savedAt);
 

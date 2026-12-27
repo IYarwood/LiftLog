@@ -961,7 +961,7 @@ import { buildShareModel, shareCaption, shareFileName, shareCacheKey, hasShareab
 import { PLAN_LIMITS, DEFAULT_TARGET, finishedCopy, setSaveValues, hasLoggedSet, plural, targetError, stepTarget, fmtTarget, localISODate, addDays, planDate, relativeDay, planLines, parsePlanLine, fmtSupersetTarget, supersetParts, fmtIntervals, fmtInterval, parsedDropsText, dropLineProblem } from './js/plans.js?v=dev';
 import { MUSCLE_GROUPS, CHIPS, libraryFrom, groupFor, sheetView, chipCounts, manageSections, workoutGroups, loadChip, saveChip } from './js/muscleGroups.js?v=dev';
 import { MAX_DROPS, canDrop, dropsOf, nextDropWeight, suggestDrop, rowWeight, dropSaveValues, fmtDrop, dropHeavier, loggedDrops, dropCount, fmtPlanDrops, dropSetIndexes } from './js/drops.js?v=dev';
-import { supersetUnits, normalizeGroups, supersetTitle, linkWithNext, unlinkBefore, splitGroup, moveUnit, insertAfterUnit, supersetMap, supersetRounds, supersetRoundCount, roundDone, carryWeight, carryFills, setGroup } from './js/supersets.js?v=dev';
+import { supersetUnits, normalizeGroups, supersetTitle, linkWithNext, unlinkBefore, splitGroup, moveUnit, insertAfterUnit, supersetMap, supersetRounds, supersetRoundCount, roundDone, carryWeight, carryFills, setGroup, joinTopUps } from './js/supersets.js?v=dev';
 
 // ─── State ────────────────────────────────────────────────────────────────────
 let exercises = [];   // string[] — library names, A to Z
@@ -1832,14 +1832,12 @@ async function supersetWith(name) {
     renderWorkout();
     saveOrder();
     // Blank rows up to the superset's round count, so its rounds don't show
-    // "—" (and count as done) for this exercise.
+    // "—" (and count as done) for this exercise; an exercise with no sets
+    // (either side) gets every round (js/supersets.js joinTopUps).
     const unit = supersetOf(existing);
-    const want = unit ? supersetRoundCount(unit.exercises) : 0;
     ssBusy = true;
     try {
-      while (existing.sets.length + (existing.roundOffset > 0 ? existing.roundOffset : 0) < want) {
-        if (!(await postSet(existing.id))) break;
-      }
+      if (unit) await topUpRounds(joinTopUps(unit.exercises, existing.id));
     } finally { ssBusy = false; }
     renderWorkout();
     focusExerciseCard(existing.id);
@@ -1877,15 +1875,26 @@ async function supersetWith(name) {
     const gid = (res && res.supersetId) || want;
     const unit = supersetOf(anchor);
     for (const e of unit ? unit.exercises : [anchor]) setGroup(e, gid);
-    const rows = Math.max(1, supersetRoundCount(unit ? unit.exercises : [anchor]));
     const tk = tracksOf((res && res.tracks) || tracks);
-    insertAfterUnit(active.exercises, anchor.id, { id, name: (res && res.name) || name, tracks: tk,
-      ...(isCardio(tk) ? { unit: unitOf((res && res.unit) || exUnitOf(name)) } : {}), supersetId: gid, sets: [] });
-    // Same number of rounds as the exercise(s) it was linked to.
-    for (let k = 0; k < rows; k++) if (!(await postSet(id))) break;
+    const added = { id, name: (res && res.name) || name, tracks: tk,
+      ...(isCardio(tk) ? { unit: unitOf((res && res.unit) || exUnitOf(name)) } : {}), supersetId: gid, sets: [] };
+    insertAfterUnit(active.exercises, anchor.id, added);
+    // Same number of rounds as the exercise(s) it was linked to (at least
+    // one); an anchor with no sets gets them too, so round 1 holds both.
+    const joined = supersetOf(added);
+    await topUpRounds(joinTopUps(joined ? joined.exercises : [added], id));
     renderWorkout();
     focusExerciseCard(id);
   } finally { ssBusy = false; }
+}
+
+// POST the blank rows joinTopUps() asked for, one exercise after another;
+// stops at the first failure (postSet has said why).
+async function topUpRounds(plan) {
+  for (const { id, add } of plan) {
+    for (let k = 0; k < add; k++) if (!(await postSet(id))) return false;
+  }
+  return true;
 }
 
 // A typed line in the live workout's ADD EXERCISE ("Dips 3x10 + Push-Up 3x10"):

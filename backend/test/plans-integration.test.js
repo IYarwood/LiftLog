@@ -375,14 +375,73 @@ describe('plans + routines (integration, real test DB)', { skip }, () => {
     assert.strictEqual((await get('ann', '/api/sessions/active')).body, null);
   });
 
-  test('finishing a workout started from a one-off plan deletes the plan for good', async () => {
-    const p = await post('ann', '/api/plans', { kind: 'plan', plannedFor: await dayOffset(0), exercises: [{ name: 'Squat', sets: 1, reps: 5 }] });
+  test('finishing a workout started from a one-off plan keeps the plan (done), friends still see it; "Delete it" removes it', async () => {
+    const p = await post('ann', '/api/plans', { kind: 'plan', name: 'Kept', plannedFor: await dayOffset(0), exercises: [{ name: 'Squat', sets: 1, reps: 5 }] });
     const s = await post('ann', `/api/plans/${p.body.id}/start`);
     const ex = s.body.exercises[0];
     await patch('ann', `/api/sessions/${s.body.id}/exercises/${ex.id}/sets/${ex.sets[0].id}`, { reps: 5, weight: 50 });
-    assert.strictEqual((await patch('ann', `/api/sessions/${s.body.id}/finish`)).status, 200);
-    const r = await pool.query('SELECT 1 FROM plans WHERE id = $1', [p.body.id]);
-    assert.strictEqual(r.rows.length, 0);
+    const fin = await patch('ann', `/api/sessions/${s.body.id}/finish`);
+    assert.strictEqual(fin.status, 200);
+    assert.strictEqual(fin.body.keptPlanId, p.body.id, 'finish says which plan was kept');
+    // A retried finish is a no-op and says nothing about the plan.
+    assert.deepStrictEqual((await patch('ann', `/api/sessions/${s.body.id}/finish`)).body, { ok: true });
+
+    // Owner: back in the list, marked done; readable, editable.
+    const mine = (await get('ann', '/api/plans')).body.plans;
+    assert.deepStrictEqual(mine.map(x => [x.id, x.done]), [[p.body.id, true]]);
+    assert.strictEqual((await get('ann', `/api/plans/${p.body.id}`)).body.done, true);
+    // Friends: still in their friend's plans and the feed, marked done.
+    const fp = (await get('ben', `/api/friends/${names.ann}/plans`)).body.items;
+    assert.deepStrictEqual(fp.map(x => [x.name, x.done]), [['Kept', true]]);
+    assert.deepStrictEqual((await get('ben', '/api/feed/planned')).body.items.map(x => [x.name, x.done]), [['Kept', true]]);
+    // A friend can still start their own copy of it; ann's plan is untouched.
+    const copy = await post('ben', `/api/plans/${p.body.id}/start`);
+    assert.strictEqual(copy.status, 200, JSON.stringify(copy.body));
+    assert.strictEqual((await del('ben', `/api/sessions/${copy.body.id}?discard=1`)).status, 200);
+    assert.strictEqual((await get('ann', `/api/plans/${p.body.id}`)).body.done, true);
+    // Not done = never had a workout, or its workout is still live: no done key.
+    const fresh = await post('ann', '/api/plans', { kind: 'plan', plannedFor: await dayOffset(1), exercises: squatBench });
+    assert.strictEqual(fresh.body.done, undefined);
+    assert.strictEqual((await del('ann', `/api/plans/${fresh.body.id}`)).status, 200);
+
+    // "Delete it": the plan goes; the workout stays.
+    assert.strictEqual((await del('ann', `/api/plans/${p.body.id}`)).status, 200);
+    assert.strictEqual((await pool.query('SELECT 1 FROM plans WHERE id = $1', [p.body.id])).rows.length, 0);
+    assert.strictEqual((await get('ann', `/api/sessions/${s.body.id}`)).status, 200);
+    assert.deepStrictEqual((await get('ben', `/api/friends/${names.ann}/plans`)).body.items, []);
+  });
+
+  test('a done plan: deleting its workout makes it not done; it can be started again', async () => {
+    const p = await post('ann', '/api/plans', { kind: 'plan', plannedFor: await dayOffset(0), exercises: [{ name: 'Squat', sets: 1, reps: 5 }] });
+    const run = async () => {
+      const s = await post('ann', `/api/plans/${p.body.id}/start`);
+      assert.strictEqual(s.status, 200, JSON.stringify(s.body));
+      const ex = s.body.exercises[0];
+      await patch('ann', `/api/sessions/${s.body.id}/exercises/${ex.id}/sets/${ex.sets[0].id}`, { reps: 5, weight: 50 });
+      assert.strictEqual((await patch('ann', `/api/sessions/${s.body.id}/finish`)).body.keptPlanId, p.body.id);
+      return s.body.id;
+    };
+    const first = await run();
+    const second = await run();   // started again from done: hidden while live, done again after
+    assert.notStrictEqual(first, second);
+    assert.strictEqual((await get('ann', `/api/plans/${p.body.id}`)).body.done, true);
+    assert.strictEqual((await del('ann', `/api/sessions/${second}`)).status, 200);
+    const back = await get('ann', `/api/plans/${p.body.id}`);
+    assert.strictEqual(back.status, 200);
+    assert.strictEqual(back.body.done, undefined, 'its workout is gone: not done any more');
+    await del('ann', `/api/sessions/${first}`);
+    assert.strictEqual((await del('ann', `/api/plans/${p.body.id}`)).status, 200);
+  });
+
+  test('done plans do not count toward the plan cap', async () => {
+    const r = await pool.query("INSERT INTO sessions (id, started_at, finished_at, user_id) VALUES ($1, NOW(), NOW(), $2) RETURNING id", [`_cap_${tag}`, U.dan.id]);
+    await pool.query(
+      `INSERT INTO plans (user_id, kind, planned_for, started_session_id)
+       SELECT $1, 'plan', CURRENT_DATE, $2 FROM generate_series(1, 200)`, [U.dan.id, r.rows[0].id]);
+    const c = await post('dan', '/api/plans', { kind: 'plan', plannedFor: await dayOffset(1), exercises: squatBench });
+    assert.strictEqual(c.status, 200, JSON.stringify(c.body));
+    await pool.query('DELETE FROM plans WHERE user_id = $1', [U.dan.id]);
+    await pool.query('DELETE FROM sessions WHERE user_id = $1', [U.dan.id]);
   });
 
   test('delete a routine; deleting twice is 404', async () => {

@@ -450,6 +450,12 @@
   /* Share workout as image */
   .actions-row { display: flex; gap: 6px; align-items: flex-start; }
   #finished-card { border-color: rgba(74,240,176,0.3); margin-bottom: 16px; }
+  /* "Keep this plan?" under WORKOUT SAVED: a light question, keep is the default. */
+  .kept-plan { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+  .kept-plan-q { font-size: 13px; color: var(--text); }
+  .kept-plan-q span { display: block; font-size: 11px; color: var(--text-d); margin-top: 2px; }
+  .kept-plan-btns { display: flex; gap: 8px; margin-top: 10px; }
+  .kept-plan-btns .mini-btn { flex: 1; }
   #share-overlay {
     display: none; position: fixed; top: 0; left: 0; right: 0; height: 100%; z-index: 210;
     background: rgba(0,0,0,0.92); flex-direction: column; align-items: center; justify-content: center;
@@ -479,6 +485,10 @@
     line-height: 15px; vertical-align: middle; white-space: nowrap; margin-right: 6px;
   }
   .plan-tag.soon { color: var(--warn); border-color: rgba(240,160,48,0.45); }
+  .plan-tag.done { color: var(--accent-t); border-color: rgba(74,240,176,0.35); }
+  /* Your own done plan: a record, so dimmed like a past one, but the DONE tag
+     stays full strength (0.55 on the whole card put it at 3.8:1). */
+  .plan-card.done .plan-title, .plan-card.done .plan-lines { opacity: 0.6; }
   .plan-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
   .plan-title { font-family: var(--disp); font-size: 18px; letter-spacing: 1px; overflow-wrap: anywhere; word-break: break-word; }
   .plan-lines { margin-top: 8px; }
@@ -953,7 +963,7 @@
 <script type="module">
 import { api, GET, POST, PUT, PATCH, DELETE, getToken, clearToken, LONG_TIMEOUT_MS } from './js/api.js?v=dev';
 import { createSaveQueue, saveNow } from './js/saveQueue.js?v=dev';
-import { SET_LIMITS_MSG, setFieldError, setErrorText, setFieldNumber, queueSetFields } from './js/setFields.js?v=dev';
+import { SET_LIMITS_MSG, setFieldError, setErrorText, setFieldNumber, queueSetFields, savedPlaceholder } from './js/setFields.js?v=dev';
 import { isCardio, UNITS, UNIT_KEYS, unitOf, unitsFrom, guessUnit, fmtDistance, fmtDistUnit, fmtPace, fmtIncline, paceSecs, cardioTotals, cardioStats, cardioPrs, toMiles } from './js/timed.js?v=dev';
 import { TRACKING, TRACKS, tracksOf, fieldsOf, isTimed, hasWeight, fmtSecs, parseDuration, timeInputText, normalizeTimeText, guessTracks, guessWord, tracksFrom, timedStats, fmtTimedSet, timerElapsed, timerView, loadTimer, saveTimer, clearTimer, stepDuration, targetDurationError, DEFAULT_DURATION } from './js/timed.js?v=dev';
 import { makeDraft, draftChanges, hasDraftChanges } from './js/editDraft.js?v=dev';
@@ -961,7 +971,7 @@ import { buildShareModel, shareCaption, shareFileName, shareCacheKey, hasShareab
 import { PLAN_LIMITS, DEFAULT_TARGET, finishedCopy, setSaveValues, hasLoggedSet, plural, targetError, stepTarget, fmtTarget, localISODate, addDays, planDate, relativeDay, planLines, parsePlanLine, fmtSupersetTarget, supersetParts, fmtIntervals, fmtInterval, parsedDropsText, dropLineProblem } from './js/plans.js?v=dev';
 import { MUSCLE_GROUPS, CHIPS, libraryFrom, groupFor, sheetView, chipCounts, manageSections, workoutGroups, loadChip, saveChip } from './js/muscleGroups.js?v=dev';
 import { MAX_DROPS, canDrop, dropsOf, nextDropWeight, suggestDrop, rowWeight, dropSaveValues, fmtDrop, dropHeavier, loggedDrops, dropCount, fmtPlanDrops, dropSetIndexes } from './js/drops.js?v=dev';
-import { supersetUnits, normalizeGroups, supersetTitle, linkWithNext, unlinkBefore, splitGroup, moveUnit, insertAfterUnit, supersetMap, supersetRounds, supersetRoundCount, roundDone, carryWeight, carryFills, setGroup } from './js/supersets.js?v=dev';
+import { supersetUnits, normalizeGroups, supersetTitle, linkWithNext, unlinkBefore, splitGroup, moveUnit, insertAfterUnit, supersetMap, supersetRounds, supersetRoundCount, roundDone, carryWeight, carryFills, setGroup, joinTopUps } from './js/supersets.js?v=dev';
 
 // ─── State ────────────────────────────────────────────────────────────────────
 let exercises = [];   // string[] — library names, A to Z
@@ -1004,6 +1014,9 @@ let manageDraft = '';         // text in the rename input (survives re-renders)
 let manageRowMsg = null;
 let me = '';                  // my username (from /auth/me), shown on share images
 let justFinishedId = null;    // workout finished this visit: home offers to share it
+// The one-off plan that workout was started from, kept by the server (done):
+// the "workout saved" card asks Keep this plan? keep / delete. Ignoring it keeps it.
+let keptPlan = null;          // { id, sessionId, state: 'ask' | 'deleting' }
 
 // Friends state
 let friendsData = { friends: [], incoming: [], outgoing: [] };
@@ -1325,8 +1338,10 @@ async function finishSession() {
     locked = true;
     let outcome = 'finished';   // | 'failed' | 'gone' | 'empty'
     let serverCopy = null;      // the finished workout, when we had to ask for it
+    let keptPlanId = null;      // the one-off plan it came from, kept (done) by the server
     try {
-      await PATCH(`/sessions/${sess.id}/finish`);
+      const fr = await PATCH(`/sessions/${sess.id}/finish`);
+      keptPlanId = fr && Number.isInteger(fr.keptPlanId) ? fr.keptPlanId : null;
     } catch (err) {
       outcome = err.status === 409 && err.body && err.body.code === 'empty_workout' ? 'empty' : 'failed';
       // No answer (timeout / dropped connection): the finish may still have
@@ -1381,6 +1396,7 @@ async function finishSession() {
     dropTimer();
     reorderMode = false;
     justFinishedId = sess.id;   // home shows "workout saved" with a share button
+    keptPlan = keptPlanId ? { id: keptPlanId, sessionId: sess.id, state: 'ask' } : null;
     loadPlans();
     showView('home');
     el('main').scrollTop = 0;   // the FINISH button is at the bottom: bring the card into view
@@ -1832,14 +1848,12 @@ async function supersetWith(name) {
     renderWorkout();
     saveOrder();
     // Blank rows up to the superset's round count, so its rounds don't show
-    // "—" (and count as done) for this exercise.
+    // "—" (and count as done) for this exercise; an exercise with no sets
+    // (either side) gets every round (js/supersets.js joinTopUps).
     const unit = supersetOf(existing);
-    const want = unit ? supersetRoundCount(unit.exercises) : 0;
     ssBusy = true;
     try {
-      while (existing.sets.length + (existing.roundOffset > 0 ? existing.roundOffset : 0) < want) {
-        if (!(await postSet(existing.id))) break;
-      }
+      if (unit) await topUpRounds(joinTopUps(unit.exercises, existing.id));
     } finally { ssBusy = false; }
     renderWorkout();
     focusExerciseCard(existing.id);
@@ -1877,15 +1891,26 @@ async function supersetWith(name) {
     const gid = (res && res.supersetId) || want;
     const unit = supersetOf(anchor);
     for (const e of unit ? unit.exercises : [anchor]) setGroup(e, gid);
-    const rows = Math.max(1, supersetRoundCount(unit ? unit.exercises : [anchor]));
     const tk = tracksOf((res && res.tracks) || tracks);
-    insertAfterUnit(active.exercises, anchor.id, { id, name: (res && res.name) || name, tracks: tk,
-      ...(isCardio(tk) ? { unit: unitOf((res && res.unit) || exUnitOf(name)) } : {}), supersetId: gid, sets: [] });
-    // Same number of rounds as the exercise(s) it was linked to.
-    for (let k = 0; k < rows; k++) if (!(await postSet(id))) break;
+    const added = { id, name: (res && res.name) || name, tracks: tk,
+      ...(isCardio(tk) ? { unit: unitOf((res && res.unit) || exUnitOf(name)) } : {}), supersetId: gid, sets: [] };
+    insertAfterUnit(active.exercises, anchor.id, added);
+    // Same number of rounds as the exercise(s) it was linked to (at least
+    // one); an anchor with no sets gets them too, so round 1 holds both.
+    const joined = supersetOf(added);
+    await topUpRounds(joinTopUps(joined ? joined.exercises : [added], id));
     renderWorkout();
     focusExerciseCard(id);
   } finally { ssBusy = false; }
+}
+
+// POST the blank rows joinTopUps() asked for, one exercise after another;
+// stops at the first failure (postSet has said why).
+async function topUpRounds(plan) {
+  for (const { id, add } of plan) {
+    for (let k = 0; k < add; k++) if (!(await postSet(id))) return false;
+  }
+  return true;
 }
 
 // A typed line in the live workout's ADD EXERCISE ("Dips 3x10 + Push-Up 3x10"):
@@ -2067,10 +2092,17 @@ function markSetSaved(target, fields) {
 function markRowSaved(setId, st) {
   const row = el('setrow-' + setId);
   if (row) {
-    row.querySelector('.set-num')?.classList.add('saved');
+    const num = row.querySelector('.set-num');
+    if (num) {
+      num.classList.add('saved');
+      if (num.dataset.n) num.textContent = num.dataset.n;   // a saved row is never "next" (›)
+    }
     row.querySelectorAll('.set-input').forEach(inp => {
       inp.classList.add('saved');
-      inp.classList.remove('invalid', 'target');
+      // As a re-render would draw it: no target / carried-weight placeholder
+      // (a bodyweight row would keep showing last round's weight otherwise).
+      inp.classList.remove('invalid', 'target', 'prefill', 'ph-sm', 'ph-xs');
+      inp.placeholder = savedPlaceholder(inp.dataset.field);
       inp.readOnly = true;
       if (inp !== document.activeElement) {
         const v = st[inp.dataset.field] ?? '';
@@ -2904,7 +2936,7 @@ function setRowHtml(ex, s, si, { flashSetId, next = false, carry = null } = {}) 
   const note = !err && filled ? 'filled from the timer · check it, then save' : err;
   return `
     <div class="set-row ${!hasWeight(tracks) ? 't1' : ''} ${cardio ? 'cv' : ''} ${flash} ${next ? 'next' : ''}" id="setrow-${esc(s.id)}">
-      <div class="set-num ${saved ? 'saved' : ''}">${next ? '›' : si + 1}</div>
+      <div class="set-num ${saved ? 'saved' : ''}" data-n="${si + 1}">${next ? '›' : si + 1}</div>
       ${main}${weight}
       ${saved
         ? `<div class="set-saved-check">✓</div>`
@@ -3665,9 +3697,47 @@ function renderFinishedCard() {
         ${canShare ? `<button class="mini-btn accent" onclick="shareWorkout(${jsArg(s.id)})">share</button>` : ''}
         <button class="mini-btn" aria-label="dismiss" onclick="dismissFinished()">×</button>
       </div>
+      ${keptPlanHtml(s.id)}
     </div>`;
 }
-function dismissFinished() { justFinishedId = null; renderFinishedCard(); }
+function dismissFinished() { justFinishedId = null; keptPlan = null; renderFinishedCard(); }
+// Under "workout saved": the plan this workout came from is kept (friends can
+// still see it, marked done). One light question; doing nothing keeps it.
+function keptPlanHtml(sessionId) {
+  if (!keptPlan || keptPlan.sessionId !== sessionId) return '';
+  const busy = keptPlan.state === 'deleting';
+  return `
+      <div class="kept-plan" id="kept-plan">
+        <div class="kept-plan-q">Keep this plan?<span>it stays on your plans list, marked done. Friends can still see it.</span></div>
+        <div class="kept-plan-btns">
+          <button class="mini-btn" onclick="keepFinishedPlan()" ${busy ? 'disabled' : ''}>keep</button>
+          <button class="mini-btn danger" onclick="deleteFinishedPlan()" ${busy ? 'disabled' : ''}>delete</button>
+        </div>
+      </div>`;
+}
+function keepFinishedPlan() {
+  if (!keptPlan || keptPlan.state !== 'ask') return;
+  keptPlan = null;   // kept already (server side): just stop asking
+  renderFinishedCard();
+}
+async function deleteFinishedPlan() {
+  if (!keptPlan || keptPlan.state !== 'ask') return;
+  const kp = keptPlan;
+  kp.state = 'deleting';
+  renderFinishedCard();
+  try {
+    await DELETE(`/plans/${Number(kp.id)}`);
+  } catch (err) {
+    if (err.status !== 404) {   // 404: deleted already (another device)
+      if (keptPlan === kp) { kp.state = 'ask'; renderFinishedCard(); }
+      alert('Could not delete the plan — check your connection and try again.');
+      return;
+    }
+  }
+  if (keptPlan === kp) keptPlan = null;
+  renderFinishedCard();
+  loadPlans();
+}
 
 // ─── Editing a finished workout (mine, within the edit window) ───────────────
 // The server enforces the window (403 after it) and ownership (404); this is
@@ -4861,22 +4931,26 @@ function planCard(p, { who = false, open = '', start = false, friend = false, to
   const rel = isRoutine ? '' : relativeDay(p.plannedFor, today);
   const past = !isRoutine && p.plannedFor < today;
   const isToday = rel === 'today';
-  // A tag only when it says something: today, past, or "this is a routine".
-  const tag = isRoutine ? 'routine' : isToday ? 'today' : past ? 'past' : '';
+  // Done: a kept one-off plan whose workout was finished (server: p.done).
+  const done = !isRoutine && !!p.done;
+  // A tag only when it says something: done, today, past, or "this is a routine".
+  const tag = isRoutine ? 'routine' : done ? 'done' : isToday ? 'today' : past ? 'past' : '';
   const title = isRoutine ? esc(p.name)
-    : `<span class="nowrap">${esc(fmtDate(planDate(p.plannedFor)))}</span>` + (rel && !isToday && !past ? `<span class="plan-rel">${esc(rel)}</span>` : '');
+    : `<span class="nowrap">${esc(fmtDate(planDate(p.plannedFor)))}</span>` + (rel && !isToday && !past && !done ? `<span class="plan-rel">${esc(rel)}</span>` : '');
   const sub = !isRoutine && p.name ? `<div class="text-d">${esc(p.name)}</div>` : '';
   // A superset is one line: "Dips + Push-Up   3 × 10 + 10".
   const lines = planLines(p.exercises).map(l =>
     `<div class="plan-line ${l.superset ? 'ss' : ''} ${l.drops || l.target.includes('↓') ? 'wd' : ''}"><span class="n">${esc(l.name)}</span><span class="t">${planTargetHtml(l.target)}${l.drops
       ? ` <span class="d">${planTargetHtml(l.drops)}${l.dropsWhere ? ` ${esc(l.dropsWhere)}` : ''}</span>` : ''}</span></div>`).join('');
-  const startBtn = start
+  // Your own done plan is a record, not a to-do: no start on the card (the
+  // editor still has START NOW). A friend's done plan can still be copied.
+  const startBtn = start && !(done && !friend)
     ? `<button class="mini-btn ${isToday && !friend ? 'accent' : ''}" onclick="event.stopPropagation(); startPlan(${Number(p.id)}${friend ? ', true' : ''})">start</button>` : '';
   return `
-    <div class="plan-card ${open ? 'clickable' : ''} ${past ? 'past' : ''}" ${open ? `onclick="${open}"` : ''}>
+    <div class="plan-card ${open ? 'clickable' : ''} ${done ? (friend ? '' : 'done') : past ? 'past' : ''}" ${open ? `onclick="${open}"` : ''}>
       ${who ? `<div class="who">@${esc(p.username)}</div>` : ''}
       <div class="plan-head">
-        <div class="flex-fill">${tag ? `<span class="plan-tag ${isToday ? 'soon' : ''}">${tag}</span>` : ''}<span class="plan-title">${title}</span>${sub}</div>
+        <div class="flex-fill">${tag ? `<span class="plan-tag ${done ? 'done' : isToday ? 'soon' : ''}">${tag}</span>` : ''}<span class="plan-title">${title}</span>${sub}</div>
         ${startBtn}
       </div>
       <div class="plan-lines">${lines}</div>
@@ -4886,7 +4960,7 @@ function planCard(p, { who = false, open = '', start = false, friend = false, to
 // Home: the next few upcoming plans, each with start.
 function renderHomePlans() {
   const today = localISODate();
-  const upcoming = myPlans.plans.filter(p => p.plannedFor >= today).slice(0, 3);
+  const upcoming = myPlans.plans.filter(p => p.plannedFor >= today && !p.done).slice(0, 3);
   el('home-plans').innerHTML = upcoming.map(p =>
     planCard(p, { open: `editPlan(${Number(p.id)})`, start: true, today })).join('') +
     `<button class="btn-ghost plan-ghost" onclick="newPlan('plan')">+ plan ${upcoming.length ? 'another' : 'a'} workout</button>`;
@@ -4908,9 +4982,9 @@ function renderPlans() {
     ? 'a plan becomes today\'s workout when you tap start. Friends can see your upcoming plans.'
     : 'reusable templates: starting one keeps it for next time. Only you see your routines.';
   let items = isPlan ? myPlans.plans : myPlans.routines;
-  if (isPlan) {   // upcoming soonest first, then past ones (most recent first)
-    items = items.filter(p => p.plannedFor >= today)
-      .concat(items.filter(p => p.plannedFor < today).reverse());
+  if (isPlan) {   // upcoming soonest first, then done and past ones (most recent first)
+    const todo = (p) => p.plannedFor >= today && !p.done;
+    items = items.filter(todo).concat(items.filter(p => !todo(p)).reverse());
   }
   el('plans-list').innerHTML =
     `<button class="btn-secondary" onclick="newPlan('${isPlan ? 'plan' : 'routine'}')">${isPlan ? '+ PLAN A WORKOUT' : '+ NEW ROUTINE'}</button>` +
@@ -6067,7 +6141,7 @@ Object.assign(window, {
   openFriendHistory, loadMoreFriendHistory, openFhItem, loadMoreFeed, openFeedItem,
   renderLeaderboard,
   startEditing, doneEditing, editSetField, editAddSet, editRemoveSet, editRemoveExercise, deleteWorkout,
-  shareWorkout, closeSharePreview, sharePreviewAgain, dismissFinished,
+  shareWorkout, closeSharePreview, sharePreviewAgain, dismissFinished, keepFinishedPlan, deleteFinishedPlan,
   openPlans, setPlansTab, newPlan, editPlan, startPlan, savePlan, deletePlan, saveAsRoutine,
   planStep, planField, planMeta, planDateQuick, removePlanExercise, startFromEditor, planFromRoutine,
   discardWorkout,

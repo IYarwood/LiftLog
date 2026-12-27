@@ -2,7 +2,7 @@ const crypto = require('node:crypto');
 const router = require('express').Router();
 const pool = require('../db/pool');
 const { hydrateSessions } = require('../db/hydrate');
-const { PLAN_COLS, TODAY_SQL, hydratePlans, planOwnerName } = require('../db/plans');
+const { PLAN_COLS, NOT_LIVE_SQL, TODAY_SQL, hydratePlans, planOwnerName } = require('../db/plans');
 const { TIMEZONE } = require('../leaderboard/points');
 const { parsePlan } = require('../validation/plan');
 const { isTimed, isCardio, unitOf, convertDistance } = require('../validation/tracking');
@@ -25,7 +25,7 @@ function planId(raw) {
 }
 
 async function fetchOwnPlan(id, userId, client = pool) {
-  const r = await client.query(`SELECT ${PLAN_COLS} FROM plans p WHERE p.id = $1 AND p.user_id = $2 AND p.started_session_id IS NULL`, [id, userId]);
+  const r = await client.query(`SELECT ${PLAN_COLS} FROM plans p WHERE p.id = $1 AND p.user_id = $2 AND ${NOT_LIVE_SQL()}`, [id, userId]);
   if (!r.rows.length) return null;
   return (await hydratePlans(r.rows))[0];
 }
@@ -87,7 +87,7 @@ async function tx(fn) {
 router.get('/', async (req, res) => {
   try {
     const r = await pool.query(
-      `SELECT ${PLAN_COLS} FROM plans p WHERE p.user_id = $1 AND p.started_session_id IS NULL
+      `SELECT ${PLAN_COLS} FROM plans p WHERE p.user_id = $1 AND ${NOT_LIVE_SQL()}
         ORDER BY p.planned_for ASC NULLS LAST, lower(p.name) ASC, p.id ASC`,
       [req.userId]
     );
@@ -126,7 +126,12 @@ router.post('/', async (req, res) => {
     const id = await tx(async (client) => {
       // Serialise this user's creates so the cap can't be raced past.
       await client.query('SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE', [req.userId]);
-      const n = await client.query('SELECT count(*)::int AS n FROM plans WHERE user_id = $1', [req.userId]);
+      // Done plans (kept after their workout) don't count: they pile up
+      // with history, as workouts do, and would otherwise block new plans.
+      const n = await client.query(
+        `SELECT count(*)::int AS n FROM plans p WHERE p.user_id = $1
+            AND NOT EXISTS (SELECT 1 FROM sessions ds WHERE ds.id = p.started_session_id AND ds.finished_at IS NOT NULL)`,
+        [req.userId]);
       if (n.rows[0].n >= MAX_PLANS_PER_USER) return null;
       const ins = await client.query(
         'INSERT INTO plans (user_id, kind, name, planned_for) VALUES ($1, $2, $3, $4) RETURNING id',
@@ -148,7 +153,7 @@ router.put('/:id', async (req, res) => {
   const id = planId(req.params.id);
   if (!id) return res.status(404).json({ error: 'Not found' });
   try {
-    const cur = await pool.query('SELECT kind FROM plans WHERE id = $1 AND user_id = $2 AND started_session_id IS NULL', [id, req.userId]);
+    const cur = await pool.query(`SELECT kind FROM plans p WHERE p.id = $1 AND p.user_id = $2 AND ${NOT_LIVE_SQL()}`, [id, req.userId]);
     if (!cur.rows.length) return res.status(404).json({ error: 'Not found' });
     const { plan, error } = parsePlan(req.body, cur.rows[0].kind);
     if (error) return res.status(400).json({ error });
@@ -156,8 +161,8 @@ router.put('/:id', async (req, res) => {
     if (dErr) return res.status(400).json({ error: dErr, code: 'no_drops' });
     const ok = await tx(async (client) => {
       const u = await client.query(
-        `UPDATE plans SET name = $1, planned_for = $2, updated_at = NOW()
-          WHERE id = $3 AND user_id = $4 AND started_session_id IS NULL`,
+        `UPDATE plans p SET name = $1, planned_for = $2, updated_at = NOW()
+          WHERE p.id = $3 AND p.user_id = $4 AND ${NOT_LIVE_SQL()}`,
         [plan.name, plan.plannedFor, id, req.userId]
       );
       if (!u.rowCount) return false;   // deleted (or started) meanwhile
@@ -178,7 +183,7 @@ router.delete('/:id', async (req, res) => {
   const id = planId(req.params.id);
   if (!id) return res.status(404).json({ error: 'Not found' });
   try {
-    const r = await pool.query('DELETE FROM plans WHERE id = $1 AND user_id = $2 AND started_session_id IS NULL', [id, req.userId]);
+    const r = await pool.query(`DELETE FROM plans p WHERE p.id = $1 AND p.user_id = $2 AND ${NOT_LIVE_SQL()}`, [id, req.userId]);
     if (!r.rowCount) return res.status(404).json({ error: 'Not found' });
     res.json({ ok: true });
   } catch (err) {
@@ -193,8 +198,10 @@ router.delete('/:id', async (req, res) => {
 // (sets.target_reps / target_weight) for the UI to show as placeholders. Their
 // reps/weight stay NULL until the user types them; rows still empty when the
 // workout is finished are deleted then (sessions.js PATCH /:id/finish).
-// A one-off plan is used up (hidden until the workout is finished, then
-// deleted; back if the workout is discarded); a routine stays.
+// A one-off plan is hidden while its workout is live, and kept (marked done)
+// once the workout is finished — the owner may delete it then; back as it
+// was if the workout is discarded. A routine stays. A done plan can be
+// started again (it is hidden again while that workout is live).
 // A FRIEND's plan can be started too, if it is one they can see (an accepted
 // friend's upcoming one-off plan, as in GET /api/feed/planned and
 // /api/friends/:username/plans; never a routine): the caller gets their own
@@ -214,7 +221,7 @@ router.post('/:id/start', async (req, res) => {
       await client.query('SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE', [req.userId]);
       const p = await client.query(
         `SELECT p.id, p.kind, p.user_id FROM plans p
-          WHERE p.id = $1 AND p.started_session_id IS NULL
+          WHERE p.id = $1 AND ${NOT_LIVE_SQL()}
             AND (p.user_id = $2
               OR (p.kind = 'plan' AND p.planned_for >= ${TODAY_SQL(3)}
                   AND EXISTS (SELECT 1 FROM friendships f
@@ -300,9 +307,9 @@ router.post('/:id/start', async (req, res) => {
           }
         }
       }
-      // A one-off plan is used up, but only soft: it points at the workout and
-      // is hidden. Finishing the workout deletes it; discarding the workout
-      // brings it back (FK ON DELETE SET NULL).
+      // A one-off plan points at the workout and is hidden while it is live.
+      // Finishing the workout keeps it (done); discarding the workout brings
+      // it back (FK ON DELETE SET NULL).
       // Only ever your OWN plan: a friend's plan is copied, never used up.
       if (own && p.rows[0].kind === 'plan') {
         await client.query('UPDATE plans SET started_session_id = $1 WHERE id = $2', [sessionId, id]);

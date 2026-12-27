@@ -249,6 +249,36 @@ test('round 2 #1: "+ superset" on an existing exercise sets its group via setGro
   const i = html.indexOf('async function supersetWith(name)');
   const body = html.slice(i, html.indexOf('ssBusy = true;\n  try {\n    // A reorder', i));
   assert.match(body, /setGroup\(existing, gid\)/);
-  assert.ok(body.indexOf('setGroup(existing, gid)') < body.indexOf('existing.roundOffset'), 'offset cleared before the top-up reads it');
+  assert.ok(body.indexOf('joinTopUps(') > 0, 'top-up via joinTopUps');
+  assert.ok(body.indexOf('setGroup(existing, gid)') < body.indexOf('joinTopUps('), 'offset cleared before the top-up reads it');
   assert.doesNotMatch(html, /\.supersetId = (gid|g|null);/, 'no direct group writes left');
+});
+
+test('joinTopUps: "+ superset" on an exercise with 0 sets gives a whole round with both, never a half round', async () => {
+  const { joinTopUps, supersetRounds } = await load('supersets.js');
+  const S = (n) => Array.from({ length: n }, () => ({}));
+  // anchor with no sets + the new exercise (no sets yet): one row each
+  assert.deepStrictEqual(joinTopUps([ex('a', 'g'), ex('n', 'g')], 'n'), [{ id: 'a', add: 1 }, { id: 'n', add: 1 }]);
+  // anchor with 3 sets: the new one gets 3, the anchor nothing (as before)
+  assert.deepStrictEqual(joinTopUps([ex('a', 'g', S(3)), ex('n', 'g')], 'n'), [{ id: 'n', add: 3 }]);
+  // an existing exercise with 2 sets joins an empty anchor: the anchor gets 2 (whole rounds)
+  assert.deepStrictEqual(joinTopUps([ex('a', 'g'), ex('x', 'g', S(2))], 'x'), [{ id: 'a', add: 2 }]);
+  // an existing exercise with more rows than the group is left as it is; members with rows are never touched
+  assert.deepStrictEqual(joinTopUps([ex('a', 'g', S(1)), ex('b', 'g', S(2)), ex('x', 'g', S(4))], 'x'), []);
+  // a joiner with a roundOffset counts its offset rounds as covered
+  assert.deepStrictEqual(joinTopUps([ex('a', 'g', S(3)), { ...ex('x', 'g', S(1)), roundOffset: 1 }], 'x'), [{ id: 'x', add: 1 }]);
+  // after the top-up, the first round holds both exercises
+  const list = [ex('a', 'g'), ex('n', 'g')];
+  for (const { id, add } of joinTopUps(list, 'n')) list.find(e => e.id === id).sets.push(...S(add));
+  const r = supersetRounds(list);
+  assert.strictEqual(r.length, 1);
+  assert.strictEqual(r[0].half, false);
+});
+
+test('index.html: "+ superset" (new exercise) tops up the whole joined unit, not only the new exercise', () => {
+  const html = require('node:fs').readFileSync(path.resolve(__dirname, '../../frontend/index.html'), 'utf8');
+  const i = html.indexOf('async function supersetWith(name)');
+  const body = html.slice(i, html.indexOf('\n}\n', i));
+  assert.match(body, /topUpRounds\(joinTopUps\(joined \? joined\.exercises : \[added\], id\)\)/);
+  assert.doesNotMatch(body, /for \(let k = 0; k < rows; k\+\+\) if \(!\(await postSet\(id\)\)\) break;/, 'old new-exercise-only loop gone');
 });

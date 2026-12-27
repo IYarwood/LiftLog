@@ -3,14 +3,20 @@ const { toWeight } = require('./hydrate');
 const { TIMEZONE } = require('../leaderboard/points');
 const { isTimed, isCardio, unitOf } = require('../validation/tracking');
 
-// A started one-off plan (started_session_id set) is "in progress" as a
-// workout: every plan query hides it (started_session_id IS NULL). See
-// routes/plans.js start.
+// A started one-off plan (started_session_id set) is "in progress" while
+// that workout is live: every plan query hides it (NOT_LIVE_SQL). See
+// routes/plans.js start. Once the workout is finished the plan is kept and
+// is "done" (it still points at the finished workout; no extra column): it
+// shows again, for its owner and for friends, marked done. Deleting that
+// workout later sets the pointer back to NULL (FK), so it is not done then.
+const NOT_LIVE_SQL = (a = 'p') =>
+  `NOT EXISTS (SELECT 1 FROM sessions ls WHERE ls.id = ${a}.started_session_id AND ls.finished_at IS NULL)`;
 // Columns to SELECT from `plans p`. planned_for is sent as the 'YYYY-MM-DD'
 // text it was stored as: node-postgres would turn a DATE into a JS Date at
 // the server's local midnight, which can shift the day.
 const PLAN_COLS = `p.id, p.user_id, p.kind, p.name, to_char(p.planned_for, 'YYYY-MM-DD') AS planned_for,
-  p.created_at, p.updated_at`;
+  p.created_at, p.updated_at,
+  EXISTS (SELECT 1 FROM sessions ds WHERE ds.id = p.started_session_id AND ds.finished_at IS NOT NULL) AS done`;
 
 // "Today" for plans, in the same timezone the leaderboard uses. A plan for an
 // earlier day is no longer "upcoming" to friends. $N is the timezone param.
@@ -63,12 +69,16 @@ async function hydratePlans(rows) {
       plannedFor: r.planned_for,
       exercises: byPlan.get(r.id) || [],
     };
+    // A kept one-off plan whose workout was finished (only present when so).
+    if (r.done) out.done = true;
     if (r.username !== undefined) out.username = r.username;
     return out;
   });
 }
 
 // Upcoming one-off plans (today or later) of the given users, soonest first.
+// A done plan (its workout finished, the plan kept) is still included, with
+// done: true, until its date has passed.
 // Routines are templates, not "upcoming workouts", so they're never included.
 // `days` (optional) limits it to the next N days. Returns hydrated plans with
 // `username` and `id` (so an accepted friend can start their own copy:
@@ -81,7 +91,7 @@ async function upcomingPlansOf(userIds, { days = null, limit = 20 } = {}) {
   const r = await pool.query(
     `SELECT ${PLAN_COLS}, u.username
        FROM plans p JOIN users u ON u.id = p.user_id
-      WHERE p.user_id = ANY($1) AND p.kind = 'plan' AND p.started_session_id IS NULL
+      WHERE p.user_id = ANY($1) AND p.kind = 'plan' AND ${NOT_LIVE_SQL()}
         AND p.planned_for >= ${TODAY_SQL(2)} ${range}
       ORDER BY p.planned_for ASC, p.id ASC
       LIMIT $3`,
@@ -97,4 +107,4 @@ async function planOwnerName(ownerId) {
   return r.rows.length ? r.rows[0].username : null;
 }
 
-module.exports = { PLAN_COLS, TODAY_SQL, hydratePlans, upcomingPlansOf, planOwnerName };
+module.exports = { PLAN_COLS, NOT_LIVE_SQL, TODAY_SQL, hydratePlans, upcomingPlansOf, planOwnerName };

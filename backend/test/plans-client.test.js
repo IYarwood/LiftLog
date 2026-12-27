@@ -120,8 +120,8 @@ test('index.html: finishing keeps the one-off plan and asks Keep this plan / Del
   assert.match(html, /const fr = await PATCH\(`\/sessions\/\$\{sess\.id\}\/finish`\);\n\s*keptPlanId = fr && Number\.isInteger\(fr\.keptPlanId\)/);
   assert.match(html, /keptPlan = keptPlanId \? \{ id: keptPlanId, sessionId: sess\.id, state: 'ask' \} : null;/);
   const card = html.slice(html.indexOf('function keptPlanHtml('), html.indexOf('async function deleteFinishedPlan('));
-  assert.match(card, />Keep this plan</);
-  assert.match(card, />Delete it</);
+  assert.match(card, />keep</);
+  assert.match(card, />delete</);
   // Keep sends nothing (the server already kept it); Delete it deletes the plan.
   const keep = card.slice(card.indexOf('function keepFinishedPlan('));
   assert.doesNotMatch(keep, /DELETE|PATCH|POST/);

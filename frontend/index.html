@@ -486,6 +486,9 @@
   }
   .plan-tag.soon { color: var(--warn); border-color: rgba(240,160,48,0.45); }
   .plan-tag.done { color: var(--accent-t); border-color: rgba(74,240,176,0.35); }
+  /* Your own done plan: a record, so dimmed like a past one, but the DONE tag
+     stays full strength (0.55 on the whole card put it at 3.8:1). */
+  .plan-card.done .plan-title, .plan-card.done .plan-lines { opacity: 0.6; }
   .plan-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
   .plan-title { font-family: var(--disp); font-size: 18px; letter-spacing: 1px; overflow-wrap: anywhere; word-break: break-word; }
   .plan-lines { margin-top: 8px; }
@@ -1012,7 +1015,7 @@ let manageRowMsg = null;
 let me = '';                  // my username (from /auth/me), shown on share images
 let justFinishedId = null;    // workout finished this visit: home offers to share it
 // The one-off plan that workout was started from, kept by the server (done):
-// the "workout saved" card asks Keep this plan / Delete it. Ignoring it keeps it.
+// the "workout saved" card asks Keep this plan? keep / delete. Ignoring it keeps it.
 let keptPlan = null;          // { id, sessionId, state: 'ask' | 'deleting' }
 
 // Friends state
@@ -3705,10 +3708,10 @@ function keptPlanHtml(sessionId) {
   const busy = keptPlan.state === 'deleting';
   return `
       <div class="kept-plan" id="kept-plan">
-        <div class="kept-plan-q">Keep this plan?<span>it stays on your plans list, marked done, and friends can still see it</span></div>
+        <div class="kept-plan-q">Keep this plan?<span>it stays on your plans list, marked done. Friends can still see it.</span></div>
         <div class="kept-plan-btns">
-          <button class="mini-btn accent" onclick="keepFinishedPlan()" ${busy ? 'disabled' : ''}>Keep this plan</button>
-          <button class="mini-btn danger" onclick="deleteFinishedPlan()" ${busy ? 'disabled' : ''}>Delete it</button>
+          <button class="mini-btn" onclick="keepFinishedPlan()" ${busy ? 'disabled' : ''}>keep</button>
+          <button class="mini-btn danger" onclick="deleteFinishedPlan()" ${busy ? 'disabled' : ''}>delete</button>
         </div>
       </div>`;
 }
@@ -4944,7 +4947,7 @@ function planCard(p, { who = false, open = '', start = false, friend = false, to
   const startBtn = start && !(done && !friend)
     ? `<button class="mini-btn ${isToday && !friend ? 'accent' : ''}" onclick="event.stopPropagation(); startPlan(${Number(p.id)}${friend ? ', true' : ''})">start</button>` : '';
   return `
-    <div class="plan-card ${open ? 'clickable' : ''} ${past || (done && !friend) ? 'past' : ''}" ${open ? `onclick="${open}"` : ''}>
+    <div class="plan-card ${open ? 'clickable' : ''} ${done ? (friend ? '' : 'done') : past ? 'past' : ''}" ${open ? `onclick="${open}"` : ''}>
       ${who ? `<div class="who">@${esc(p.username)}</div>` : ''}
       <div class="plan-head">
         <div class="flex-fill">${tag ? `<span class="plan-tag ${done ? 'done' : isToday ? 'soon' : ''}">${tag}</span>` : ''}<span class="plan-title">${title}</span>${sub}</div>

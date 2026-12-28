@@ -13,7 +13,11 @@ try {
 const app = require('./app');
 
 const PORT = process.env.PORT || 3001;
+// Loopback only by default: Caddy proxies to 127.0.0.1, and the API must not
+// be reachable directly over plain HTTP from the internet. Set HOST to
+// override (e.g. 0.0.0.0) only if something else needs direct access.
+const HOST = process.env.HOST || '127.0.0.1';
 
-app.listen(PORT, () => {
-  console.log(`LiftLog API running on port ${PORT}`);
+app.listen(PORT, HOST, () => {
+  console.log(`LiftLog API running on port ${PORT} (host ${HOST})`);
 });

@@ -1,0 +1,25 @@
+# Read-only snapshot of the LiftLog site blocks in the live /etc/caddy/Caddyfile
+# (taken 2026-12-28 from lines 11-26). The live file is the source of truth and
+# also holds other sites; edit it there and refresh this copy, never the reverse.
+# Reload after editing the live file:  caddy validate --config /etc/caddy/Caddyfile && systemctl reload caddy
+#
+# The frontend is served straight from each checkout's frontend/ directory, so
+# any file saved there is live immediately. HTML entry pages are no-cache; JS/CSS
+# rely on stamp-assets.sh ?v=<sha> cache-busting. /api/* goes to the PM2 backend.
+
+liftlog.ianyarwood.com {
+    root * /var/work/LiftLog/frontend
+    @html path / /index.html /login.html
+    header @html Cache-Control "no-cache"
+    file_server
+    reverse_proxy /api/* localhost:3001
+}
+
+# Test/staging environment — PR: worktree-user-accounts. Backend on :3099, DB liftlog_test.
+test.liftlog.ianyarwood.com {
+    root * /var/work/LiftLog-test/frontend
+    @html path / /index.html /login.html
+    header @html Cache-Control "no-cache"
+    file_server
+    reverse_proxy /api/* localhost:3099
+}

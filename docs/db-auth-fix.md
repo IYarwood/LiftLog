@@ -28,6 +28,8 @@ env_file: './backend/.env',
 
 The missing dot meant PM2 could never find the env file, so `DATABASE_URL` was `undefined` when the process started.
 
+> **Update (2026-12):** PM2 ignores `env_file` in `ecosystem.config.js`, so this key never had any effect and has been removed. Fix #2 below (the explicit dotenv path in `index.js`) is what actually loads `backend/.env`.
+
 ### 2. `backend/src/index.js` — `dotenv.config()` used wrong working directory
 
 PM2 sets `cwd` to `/var/work/LiftLog`, but the `.env` file lives at `backend/.env`. Without an explicit path, dotenv searched the project root and found nothing.

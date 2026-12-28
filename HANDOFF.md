@@ -26,7 +26,7 @@ liftlog/
 │           └── sessions.js  # All session/exercise/set routes
 ├── ecosystem.config.js     # PM2 config
 ├── deploy.sh               # Run on VPS after git pull
-└── Caddyfile.snippet       # Already applied to /etc/caddy/Caddyfile on VPS
+└── deploy/Caddyfile.liftlog # Read-only copy of the live /etc/caddy/Caddyfile blocks
 ```
 
 ## Stack
@@ -40,7 +40,7 @@ liftlog/
 ## VPS context
 - Hostinger VPS running Ubuntu
 - Deploy path: `/var/work/LiftLog`
-- Caddy config: `/etc/caddy/Caddyfile` — already configured for `liftlog.ianyarwood.com`
+- Caddy config: `/etc/caddy/Caddyfile` — already configured for `liftlog.ianyarwood.com` and `test.liftlog.ianyarwood.com` (snapshot: `deploy/Caddyfile.liftlog`)
 - PM2 and Caddy are installed and running
 
 ---
@@ -73,7 +73,7 @@ pm2 start ecosystem.config.js
 pm2 save
 pm2 startup  # follow the printed command to enable on reboot
 
-# 6. Reload Caddy (Caddyfile.snippet already applied)
+# 6. Reload Caddy (blocks already in /etc/caddy/Caddyfile; copy in deploy/Caddyfile.liftlog)
 sudo systemctl reload caddy
 ```
 

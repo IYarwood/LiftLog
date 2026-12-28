@@ -21,7 +21,7 @@ See `HANDOFF.md` for architecture, the API and deploy history, and `REFACTOR_PLA
   ```
 - **Overrides:** `LIFTLOG_ENV=/path/.env LIFTLOG_BACKUP_DIR=/path KEEP=14 scripts/backup-db.sh`.
 
-The backups live on the same server, so copy one off the server regularly.
+The backups stay on this VPS by design: on-server copies are judged enough for this app, so there is no off-server copy step.
 
 ### Restore
 

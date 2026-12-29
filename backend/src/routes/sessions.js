@@ -114,9 +114,10 @@ async function editGate(res, sessionId, exId, userId) {
 // A set write whose row isn't under :exId any more. If the set is still in
 // this workout (a swap moved it to another exercise), say so: 409
 // { code: 'moved', exId } so the client reloads instead of thinking it saved.
-// Otherwise 404.
-async function setMovedOr404(res, sessionId, setId, userId) {
-  const r = await pool.query(
+// Otherwise 404. Inside a transaction pass its client as `db` (see
+// db/transaction.js: never a second pool connection while holding one).
+async function setMovedOr404(res, sessionId, setId, userId, db = pool) {
+  const r = await db.query(
     `SELECT se.id FROM sets st
        JOIN session_exercises se ON se.id = st.session_exercise_id
        JOIN sessions s ON s.id = se.session_id
@@ -138,10 +139,10 @@ async function setMovedOr404(res, sessionId, setId, userId) {
 const isLive = (req) => req.query.live === '1' || req.get('X-Live') === '1';
 // True (and the 409 sent) if this is a live write to a finished workout of
 // the caller. Checked before anything else, so a pruned exercise/set still
-// says "finished", not 404 / moved.
-async function liveWriteToFinished(req, res) {
+// says "finished", not 404 / moved. `db`: as for setMovedOr404.
+async function liveWriteToFinished(req, res, db = pool) {
   if (!isLive(req)) return false;
-  const r = await pool.query('SELECT 1 FROM sessions WHERE id = $1 AND user_id = $2 AND finished_at IS NOT NULL', [
+  const r = await db.query('SELECT 1 FROM sessions WHERE id = $1 AND user_id = $2 AND finished_at IS NOT NULL', [
     req.params.id,
     req.userId,
   ]);
@@ -160,9 +161,10 @@ const LIVE_SQL = (l, sid) =>
      SELECT 1 FROM sessions s WHERE s.id = $${sid} AND s.finished_at IS NULL FOR SHARE))`;
 // After a live write changed nothing: 409 if the workout is finished now (sent,
 // returns true), else false and the route answers as it normally would.
-async function liveZeroRows(req, res) {
+// `db`: as for setMovedOr404.
+async function liveZeroRows(req, res, db = pool) {
   if (!isLive(req)) return false;
-  return liveWriteToFinished(req, res);
+  return liveWriteToFinished(req, res, db);
 }
 
 // Stamp a FINISHED session as edited (no-op for an in-progress one).
@@ -388,7 +390,7 @@ router.patch('/:id/finish', async (req, res) => {
       );
       if (result.rowCount === 0) {
         await rollback();
-        const exists = await pool.query('SELECT 1 FROM sessions WHERE id = $1 AND user_id = $2', [
+        const exists = await client.query('SELECT 1 FROM sessions WHERE id = $1 AND user_id = $2', [
           req.params.id,
           req.userId,
         ]);
@@ -644,9 +646,10 @@ router.post('/:id/exercises', async (req, res) => {
         const same = dup.rows.find((r) => r.id === id);
         if (same && same.session_id === req.params.id && same.name.toLowerCase() === name.toLowerCase()) {
           // replay of an add that already succeeded
-          const g = await pool.query('SELECT superset_id, tracks, distance_unit FROM session_exercises WHERE id = $1', [
-            id,
-          ]);
+          const g = await client.query(
+            'SELECT superset_id, tracks, distance_unit FROM session_exercises WHERE id = $1',
+            [id],
+          );
           const stored = g.rows[0] || {};
           return res.json({
             ok: true,
@@ -1162,7 +1165,7 @@ async function addDrop(req, res, id, parentId) {
       );
       if (!par.rows.length) {
         await rollback();
-        return setMovedOr404(res, req.params.id, parentId, req.userId);
+        return setMovedOr404(res, req.params.id, parentId, req.userId, client);
       }
       const parent = par.rows[0];
       if (parent.parent_set_id) return fail(400, { error: "a drop can't have drops of its own", code: 'drop_of_drop' });
@@ -1200,7 +1203,7 @@ async function addDrop(req, res, id, parentId) {
       );
       if (!ins.rowCount) {
         await rollback();
-        if (await liveZeroRows(req, res)) return;
+        if (await liveZeroRows(req, res, client)) return;
         return res.status(404).json(NOT_FOUND);
       }
       return { dropIndex };

@@ -32,7 +32,9 @@ const REST_KEY = 'liftlog.rest';
 const PREFS_KEY = 'liftlog.restPrefs';
 const PLAN_KEY = 'liftlog.restPlan';
 
-const key = (name) => String(name || '').trim().toLowerCase();
+// How an exercise name is looked up in the stored rests (trimmed, lower case).
+export const restKey = (name) => String(name || '').trim().toLowerCase();
+const key = restKey;
 const okSecs = (n) => Number.isInteger(n) && n >= REST_LIMITS[0] && n <= REST_LIMITS[1];
 
 // 90 → "1:30", 5 → "0:05", 600 → "10:00".
@@ -196,4 +198,36 @@ export function loadPlanRests(storage, sessionId) {
 export function savePlanRests(storage, sessionId, rests) {
   if (rests && Object.keys(rests).length) writeJson(storage, PLAN_KEY, { sessionId, rests });
   else remove(storage, PLAN_KEY);
+}
+
+// ── Screen wake lock (shared by the timed-set timer and the rest timer) ──
+// keep() asks for the lock once: a second call while the first request is
+// still out returns that same request instead of asking again (two requests
+// in one tick would leave the first lock held with nothing pointing at it,
+// so the screen would never be let go). When the request lands and `want()`
+// is false by then (released or stopped meanwhile), the lock goes straight
+// back. Not supported / refused / hidden page: nothing happens.
+export function createWakeLock({ nav, isVisible, want }) {
+  let lock = null;
+  let pending = null;
+  function keep() {
+    if (lock || pending) return pending || Promise.resolve();
+    if (!nav || !nav.wakeLock || !isVisible()) return Promise.resolve();
+    pending = (async () => {
+      try {
+        const l = await nav.wakeLock.request('screen');
+        if (!want()) { l.release().catch(() => {}); return; }
+        lock = l;
+        if (l.addEventListener) l.addEventListener('release', () => { if (lock === l) lock = null; });
+      } catch { lock = null; }   // low battery, not allowed: the timers still work
+      finally { pending = null; }
+    })();
+    return pending;
+  }
+  function release() {
+    const l = lock;
+    lock = null;
+    if (l) l.release().catch(() => {});
+  }
+  return { keep, release, held: () => !!lock };
 }

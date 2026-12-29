@@ -48,6 +48,16 @@ test('what each kind of exercise logs, and the distance units', async () => {
   }
 });
 
+test('plans: rest between sets (rest timer)', async () => {
+  const restC = await client('rest.js');
+  assert.deepStrictEqual(restC.REST_LIMITS, [planS.MIN_REST, planS.MAX_REST], 'REST_LIMITS vs MIN_REST / MAX_REST');
+  // The DB CHECK on plan_exercises.rest_seconds says the same.
+  const schema = fs.readFileSync(path.resolve(__dirname, '../schema.sql'), 'utf8');
+  assert.match(schema, new RegExp(`rest_seconds BETWEEN ${planS.MIN_REST} AND ${planS.MAX_REST}`));
+  // Every preset chip is a rest the server accepts.
+  for (const p of restC.PRESETS) assert.ok(p >= planS.MIN_REST && p <= planS.MAX_REST, `preset ${p}`);
+});
+
 test('plans: sets, reps, drops; drop sets', async () => {
   const plansC = await client('plans.js');
   const dropsC = await client('drops.js');

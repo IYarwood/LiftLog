@@ -198,3 +198,71 @@ test('storage: rest, prefs (sound + auto on by default) and plan rests; blocked 
   assert.deepStrictEqual(r.loadPrefs(blocked), { sound: true, auto: true, byExercise: {} });
   assert.strictEqual(r.loadPlanRests(null, 's'), null);
 });
+
+// A fake navigator.wakeLock: request() resolves when the test says so.
+function fakeNav() {
+  const requests = [];
+  const nav = { wakeLock: { request: () => new Promise((resolve) => {
+    const lock = { released: false, listeners: [], release() { this.released = true; return Promise.resolve(); },
+      addEventListener(_, f) { this.listeners.push(f); } };
+    requests.push({ lock, grant: () => resolve(lock) });
+  }) } };
+  return { nav, requests };
+}
+
+test('wake lock: two keep() calls in one tick make ONE request (no orphaned lock)', async () => {
+  const { createWakeLock } = await load();
+  const { nav, requests } = fakeNav();
+  const w = createWakeLock({ nav, isVisible: () => true, want: () => true });
+  const a = w.keep(), b = w.keep();
+  assert.strictEqual(requests.length, 1, 'one request in flight');
+  requests[0].grant();
+  await Promise.all([a, b]);
+  assert.ok(w.held());
+  w.keep();
+  assert.strictEqual(requests.length, 1, 'already held: no new request');
+  w.release();
+  assert.ok(requests[0].lock.released, 'the one lock is the one let go');
+  assert.ok(!w.held());
+});
+
+test('wake lock: released while the request is out -> handed straight back', async () => {
+  const { createWakeLock } = await load();
+  const { nav, requests } = fakeNav();
+  let want = true;
+  const w = createWakeLock({ nav, isVisible: () => true, want: () => want });
+  const p = w.keep();
+  want = false;            // the rest was skipped meanwhile
+  w.release();
+  requests[0].grant();
+  await p;
+  assert.ok(requests[0].lock.released);
+  assert.ok(!w.held());
+  // the system taking the lock away (page hidden) forgets it; keep() asks again
+  want = true;
+  const q = w.keep(); requests[1].grant(); await q;
+  assert.ok(w.held());
+  requests[1].lock.listeners.forEach((f) => f());
+  assert.ok(!w.held());
+  w.keep();
+  assert.strictEqual(requests.length, 3);
+});
+
+test('wake lock: no support, hidden page, or a refusal does nothing', async () => {
+  const { createWakeLock } = await load();
+  await createWakeLock({ nav: {}, isVisible: () => true, want: () => true }).keep();
+  const { nav, requests } = fakeNav();
+  const hidden = createWakeLock({ nav, isVisible: () => false, want: () => true });
+  await hidden.keep();
+  assert.strictEqual(requests.length, 0);
+  const refusing = createWakeLock({ nav: { wakeLock: { request: () => Promise.reject(new Error('NotAllowed')) } }, isVisible: () => true, want: () => true });
+  await refusing.keep();
+  assert.ok(!refusing.held());
+});
+
+test('restKey trims and lower-cases like the stored keys', async () => {
+  const { restKey, restFor, rememberRest, loadPrefs } = await load();
+  assert.strictEqual(restKey('  Bench Press '), 'bench press');
+  const prefs = rememberRest(loadPrefs(null), ' Bench Press ', 120);
+  assert.strictEqual(restFor('bench press', { byExercise: prefs.byExercise }), 120);
+});

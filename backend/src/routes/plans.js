@@ -35,11 +35,11 @@ async function insertExercises(client, id, exercises) {
     const e = exercises[i];
     await client.query(
       `INSERT INTO plan_exercises (plan_id, position, name, target_sets, target_reps, target_weight, superset_group, target_duration, target_intervals, distance_unit,
-                                   target_drops, drops_every)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11::jsonb, $12)`,
+                                   target_drops, drops_every, rest_seconds)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11::jsonb, $12, $13)`,
       [id, i, e.name, e.sets, e.reps, e.weight, e.superset ?? null, e.duration ?? null, e.intervals ? JSON.stringify(e.intervals) : null,
        e.intervals ? e.unit ?? null : null,
-       e.drops ? JSON.stringify(e.drops) : null, e.drops && e.dropsOn === 'every' ? true : null]
+       e.drops ? JSON.stringify(e.drops) : null, e.drops && e.dropsOn === 'every' ? true : null, e.rest ?? null]
     );
   }
 }

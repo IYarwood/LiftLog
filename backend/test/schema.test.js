@@ -58,6 +58,7 @@ for (const [file, minStmts] of [
   ['2026-12-08-timed-sets.sql', 7],
   ['2026-12-11-cardio.sql', 10],
   ['2026-12-12-drop-sets.sql', 7],
+  ['2026-12-29-plan-rest.sql', 1],
 ]) {
   test(`${file} matches schema.sql and is idempotent`, () => {
     const mig = fs.readFileSync(path.resolve(__dirname, '../migrations', file), 'utf8');

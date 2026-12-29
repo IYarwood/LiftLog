@@ -26,6 +26,8 @@
     --text-m: #7d93a3;   /* secondary labels that must pass 4.5:1 (group tags, chips) */
     --danger: #ff4455;
     --warn: #f0a030;
+    --warn-dim: #1a150d;                 /* overtime surface (rest timer) */
+    --warn-line: rgba(240,160,48,0.45);  /* overtime border / flash */
     /* Supersets: a cool hue no other state uses (accent = saved/done, warn = target/PR). */
     --link: #9db4ff;
     --link-dim: #1a2238;
@@ -766,6 +768,136 @@
     .pe-iv .w-input.col { width: 56px; }
   }
   .unit-row[hidden] { display: none; }
+
+  /* ── Rest timer (js/rest.js): a peek bar above the tabs that expands to a
+     sheet with a big ring. Neutral while counting down (rest is not an
+     achievement: green means saved); amber (--warn, as a timed set past its
+     target) once the time is up and it counts over. Barlow Condensed with
+     tabular figures so the digits don't jitter. While the keyboard is up the
+     peek folds into a pill in the nav, so it never covers the set inputs. */
+  .rt-digits {
+    background: none; border: 0; padding: 0 2px; min-height: 44px; min-width: 44px; text-align: left;
+    font-family: var(--disp); font-weight: 600; font-size: 36px; line-height: 1; letter-spacing: 0.5px;
+    font-variant-numeric: tabular-nums; color: var(--text); min-width: 66px;
+  }
+  .rt-digits:focus-visible, .rt-b:focus-visible, .rtb-c:focus-visible, .nav-pill:focus-visible, .rtb-grab:focus-visible, .rtb-bigbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .rt-sub { flex: 1; min-width: 0; font-size: 11px; line-height: 1.45; color: var(--text-m); letter-spacing: 0.3px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  @media (max-width: 359px) { .rt-sub { display: none; } }
+  .rt-sub b { font-weight: 400; color: var(--warn); }
+  .rt-btns { display: flex; gap: 4px; flex-shrink: 0; }
+  .rt-b {
+    height: 44px; min-width: 44px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--border-h);
+    background: var(--bg); color: var(--text); font-size: 12px; letter-spacing: 0.3px; font-variant-numeric: tabular-nums;
+  }
+  .rt-b:active { background: var(--surface); }
+  .rt-b.rt-skip { color: var(--text-m); border-style: dashed; }
+  .ring-track { stroke: var(--border); }
+  .ring-fill { stroke: var(--text-m); }
+  .over .ring-fill { stroke: var(--warn); }
+  .over .rt-digits, .over .rtb-big, .over .np-t { color: var(--warn); }
+
+  #rest-peek {
+    display: none; position: fixed; left: 0; right: 0; z-index: 120; bottom: calc(var(--safe-bot) + var(--tabbar-h));
+    background: var(--surface); border-top: 1px solid var(--border-h); border-radius: 16px 16px 0 0;
+    padding: 0 16px 10px;
+  }
+  body.has-rest #rest-peek { display: block; }
+  body.has-rest.rest-kb #rest-peek { display: none; }
+  #rest-peek.over { background: var(--warn-dim); border-top-color: var(--warn-line); }
+  .rtb-grab { display: block; width: 100%; height: 16px; background: none; border: 0; padding: 6px 0 0; margin: 0 0 0; }
+  .rtb-grab::before { content: ''; display: block; width: 36px; height: 4px; border-radius: 2px; background: var(--border-h); margin: 0 auto; }
+  #rest-peek .rtb-grab { height: 16px; }
+  .rtb-row { display: flex; align-items: center; gap: 10px; }
+  .rtb-mini { flex-shrink: 0; width: 40px; height: 40px; background: none; border: 0; padding: 0; }
+  .rtb-mini svg { display: block; }
+  body.has-rest:not(.rest-kb) #main { padding-bottom: calc(var(--safe-bot) + 24px + var(--tabbar-h) + 72px); }
+
+  /* keyboard up: one pill in the nav instead of the peek */
+  .nav-pill {
+    display: none; align-items: center; gap: 8px; height: 44px; padding: 0 12px 0 14px; position: relative; overflow: hidden;
+    background: var(--surface); border: 1px solid var(--border-h); border-radius: 22px; color: var(--text); flex-shrink: 0;
+  }
+  body.has-rest.rest-kb .nav-pill { display: flex; }
+  body.has-rest.rest-kb #nav .nav-btn { display: none !important; }
+  .nav-pill.over { background: var(--warn-dim); border-color: var(--warn-line); }
+  .np-t { font-family: var(--disp); font-weight: 600; font-size: 24px; letter-spacing: 0.5px; font-variant-numeric: tabular-nums; }
+  .np-l { font-size: 11px; color: var(--text-m); }
+  .np-bar { position: absolute; left: 14px; right: 14px; bottom: 6px; height: 2px; background: var(--border); border-radius: 1px; }
+  .np-bar b { display: block; height: 100%; background: var(--text-m); border-radius: 1px; }
+  .nav-pill.over .np-bar b { background: var(--warn); }
+
+  /* expanded: the big ring */
+  #rest-dim { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.7); z-index: 210; }
+  #rest-sheet {
+    display: none; position: fixed; left: 0; right: 0; bottom: 0; z-index: 211; background: var(--surface);
+    border-top: 1px solid var(--border); border-radius: 16px 16px 0 0;
+    padding: 0 20px calc(var(--safe-bot) + 16px); max-height: 100%; overflow-y: auto;
+    animation: slideUp 0.25s ease;
+  }
+  body.rest-open #rest-dim, body.rest-open #rest-sheet { display: block; }
+  #rest-sheet.over { border-top-color: var(--warn-line); }
+  .rtb-top { position: relative; }
+  .rtb-sound { position: absolute; right: -6px; top: 4px; color: var(--text-m); padding: 0 6px; min-width: 44px; }
+  .rtb-sound[aria-pressed="false"] { color: var(--text-m); text-decoration: none; }
+  .rtb-title { font-family: var(--disp); font-size: 22px; letter-spacing: 1px; margin: 6px 0 2px; padding-right: 70px; overflow-wrap: anywhere; }
+  .rtb-ringwrap { position: relative; width: 248px; height: 248px; margin: 14px auto 0; }
+  .rtb-ringwrap svg { display: block; }
+  .rtb-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  .rtb-bigbtn { background: none; border: 0; padding: 0; color: inherit; display: flex; flex-direction: column; align-items: center; border-radius: 50%; width: 200px; height: 200px; justify-content: center; }
+  .rtb-big { font-family: var(--disp); font-weight: 600; font-size: 92px; line-height: 0.9; letter-spacing: 1px; font-variant-numeric: tabular-nums; color: var(--text); }
+  .rtb-of { font-size: 12px; color: var(--text-m); margin-top: 8px; font-family: var(--mono); }
+  .rtb-next { text-align: center; font-size: 13px; color: var(--text); margin: 18px 0 0; overflow-wrap: anywhere; }
+  .rtb-next b { font-weight: 400; color: var(--warn); }
+  .rtb-next span { display: block; font-size: 11px; color: var(--text-m); margin-top: 4px; }
+  .rtb-ctrls { display: flex; gap: 8px; margin-top: 20px; }
+  .rtb-c {
+    flex: 1; min-width: 0; height: 56px; border-radius: 10px; border: 1px solid var(--border-h); background: var(--card);
+    color: var(--text); font-family: var(--disp); font-size: 22px; letter-spacing: 1.5px;
+  }
+  .rtb-c:active { background: var(--bg); }
+  .rtb-c.go { flex: 2.2; background: var(--warn); border-color: var(--warn); color: var(--bg); font-weight: 700; }
+  /* adjust: presets remember per exercise */
+  .rt-adj { padding: 10px 0 2px; }
+  .rt-presets { gap: 0 6px; }
+  .rt-presets .chip { height: 52px; }
+  .rt-presets .chip > span { height: 40px; font-size: 15px; padding: 0 14px; font-variant-numeric: tabular-nums; }
+  .rt-note { font-size: 12px; line-height: 1.5; color: var(--text-m); margin: 6px 0 0; }
+  .rt-adj-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .rt-adj-foot .seg-mini { margin-top: 10px; }
+  .rt-adj-foot .seg-mini button { padding: 0 10px; }
+  .rt-adj-foot .link-btn { margin-top: 10px; font-size: 12px; padding: 0 6px; }
+
+  /* manual start, on the workout's "N sets saved" line */
+  /* The link sits over the right end of the line (44px tap area) without
+     making the line taller: the cards below never move when it comes or goes. */
+  .wk-sub { position: relative; margin-bottom: 20px; }
+  .wk-sub #workout-sub { padding-right: 100px; }
+  .rest-link { position: absolute; right: 0; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 2px 0 12px; background: none; border: 0;
+    font-family: var(--mono); font-size: 11px; letter-spacing: .5px; color: var(--text-m); }
+  .rest-link span { border-bottom: 1px dashed var(--border-h); padding-bottom: 1px; }
+  .rest-link .ic { width: 14px; height: 14px; }
+  body.has-rest .rest-link { display: none; }
+
+  /* plan editor: optional rest per exercise */
+  .pe-rest-k { margin-top: 10px; }
+  .pe-rest { display: flex; align-items: center; gap: 0 6px; flex-wrap: wrap; }
+  .pe-rest .chip > span { font-variant-numeric: tabular-nums; }
+  /* drawn 32px tall like the chips; the label around it is the 44px tap area */
+  .pe-rest-box { display: flex; align-items: center; height: 44px; }
+  /* mono like the chips; 16px, not 13: iOS zooms the page when a smaller input takes focus */
+  .pe-rest-box .w-input { width: 64px; height: 32px; font-family: var(--mono); font-size: 16px; border-radius: 6px; }
+  .pe-rest-box .w-input::placeholder { font-size: 13px; }
+
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+  /* one flash at zero; no motion at all when the phone asks for less */
+  @keyframes restflash { 0%,100% { box-shadow: none; } 30%,60% { box-shadow: 0 0 0 3px var(--warn-line); } }
+  @media (prefers-reduced-motion: no-preference) {
+    #rest-peek.flash, #rest-sheet.flash .rtb-ringwrap, .nav-pill.flash { animation: restflash 1.2s ease; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #rest-sheet { animation: none; }
+  }
 </style>
 </head>
 <body>
@@ -773,6 +905,7 @@
 <nav id="nav">
   <span class="nav-logo">LIFTLOG</span>
   <span class="nav-spacer"></span>
+  <button class="nav-pill" id="rest-pill" onmousedown="event.preventDefault()" onclick="restPillTap()" aria-label="rest timer"><span class="np-t" id="rest-pill-t" aria-hidden="true"></span><span class="np-l" aria-hidden="true">rest</span><span class="np-bar" aria-hidden="true"><b id="rest-pill-bar"></b></span></button>
   <button class="nav-btn" id="btn-back" onclick="goBack()" style="display:none">← back</button>
   <button class="nav-btn" id="btn-exercises" onclick="openManage()">exercises</button>
   <button class="nav-btn" id="btn-logout" onclick="logout()">log out</button>
@@ -813,7 +946,10 @@
       <div class="disp-lg" id="workout-title"></div>
       <span class="text-d" id="workout-time"></span>
     </div>
-    <div class="text-d" id="workout-sub" style="margin-bottom:20px;"></div>
+    <div class="wk-sub">
+      <div class="text-d" id="workout-sub"></div>
+      <button class="rest-link" id="rest-start" onclick="startRestByHand()"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="9" r="5.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 6v3l2 1.5M6.5 1.8h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span id="rest-start-t">rest 1:30</span></button>
+    </div>
     <div id="exercises-list"></div>
     <button class="btn-secondary" id="add-ex-btn" onclick="openOverlay()">+ ADD EXERCISE</button>
     <button class="btn-primary" id="finish-btn" onclick="finishSession()" style="margin-top:4px; background:var(--accent);">FINISH WORKOUT</button>
@@ -936,6 +1072,22 @@
   <button class="tab-btn" id="tab-leaderboard" onclick="showView('leaderboard')" aria-label="leaderboard">ranks</button>
 </nav>
 
+<!-- REST TIMER (js/rest.js): peek bar above the tabs; tap it for the big ring -->
+<div id="rest-peek" role="region" aria-label="rest timer">
+  <button class="rtb-grab" onclick="restExpand()" tabindex="-1" aria-hidden="true"></button>
+  <div class="rtb-row">
+    <button class="rtb-mini" onclick="restExpand()" tabindex="-1" aria-hidden="true"><svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true">
+      <circle cx="20" cy="20" r="18" class="ring-track" stroke-width="4" fill="none"/>
+      <circle cx="20" cy="20" r="18" class="ring-fill" id="rest-mini-ring" stroke-width="4" fill="none" stroke-dasharray="113.1" stroke-dashoffset="0" stroke-linecap="round" transform="rotate(-90 20 20)"/></svg></button>
+    <button class="rt-digits" id="rest-peek-t" onclick="restExpand()"></button>
+    <div class="rt-sub" id="rest-peek-sub" onclick="restExpand()"></div>
+    <div class="rt-btns" id="rest-peek-btns"></div>
+  </div>
+</div>
+<div id="rest-dim" onclick="restCollapse()"></div>
+<div id="rest-sheet" role="dialog" aria-modal="true" aria-label="rest timer"></div>
+<div class="sr-only" id="rest-live" aria-live="polite" aria-atomic="true"></div>
+
 <!-- ADD EXERCISE OVERLAY -->
 <div id="overlay" onclick="overlayBgClick(event)">
   <div id="overlay-sheet">
@@ -971,6 +1123,7 @@ import { buildShareModel, shareCaption, shareFileName, shareCacheKey, hasShareab
 import { PLAN_LIMITS, DEFAULT_TARGET, finishedCopy, setSaveValues, hasLoggedSet, plural, targetError, stepTarget, fmtTarget, localISODate, addDays, planDate, relativeDay, planLines, parsePlanLine, fmtSupersetTarget, supersetParts, fmtIntervals, fmtInterval, parsedDropsText, dropLineProblem } from './js/plans.js?v=dev';
 import { MUSCLE_GROUPS, CHIPS, libraryFrom, groupFor, sheetView, chipCounts, manageSections, workoutGroups, loadChip, saveChip } from './js/muscleGroups.js?v=dev';
 import { MAX_DROPS, canDrop, dropsOf, nextDropWeight, suggestDrop, rowWeight, dropSaveValues, fmtDrop, dropHeavier, loggedDrops, dropCount, fmtPlanDrops, dropSetIndexes } from './js/drops.js?v=dev';
+import { createWakeLock, restKey, DEFAULT_REST, PRESETS, AWAKE_OVER_SECS, REST_MSG, fmtRest, parseRest, restError, restFor, newRest, restView, adjustRest, presetRest, beepDue, signedLeft, restAnnouncement, spokenSecs, restLabel, loadRest, saveRest, clearRest, loadPrefs, savePrefs, rememberRest, planRestsOf, loadPlanRests, savePlanRests } from './js/rest.js?v=dev';
 import { supersetUnits, normalizeGroups, supersetTitle, linkWithNext, unlinkBefore, splitGroup, moveUnit, insertAfterUnit, supersetMap, supersetRounds, supersetRoundCount, roundDone, carryWeight, carryFills, setGroup, joinTopUps } from './js/supersets.js?v=dev';
 
 // ─── State ────────────────────────────────────────────────────────────────────
@@ -993,7 +1146,9 @@ let manageDraftUnit = null;   // exercises page: unit in the open edit block
 // background tab still shows the real time: { sessionId, setId, startedAt }.
 let timer = null;
 let timerTick = null;         // interval that redraws the running count
-let wakeLock = null;          // screen wake lock while it runs (where supported)
+// Screen wake lock while a timer runs (where supported); js/rest.js keeps one
+// request in flight at a time.
+const awake = createWakeLock({ nav: navigator, isVisible: () => document.visibilityState === 'visible', want: () => wantAwake() });
 let timerFilledId = null;     // set whose TIME the timer just filled ("check it, then save")
 let timerFlash = false;       // flash that TIME box once, on the next render
 let booted = false;           // init() has loaded the live workout (the timer can be checked against it)
@@ -1217,6 +1372,7 @@ async function init() {
     setLibrary(lib);
     booted = true;
     resumeTimer();
+    resumeRest();
     renderHome();
     refreshFriendsBadge();
     loadPlans();
@@ -2185,6 +2341,7 @@ function setRowLocked(setId, locked) {
   if (row) row.querySelectorAll('.set-input').forEach(inp => { inp.readOnly = locked; });
 }
 async function saveSet(exId, setId) {
+  unlockAudio();   // inside the tap: the rest timer's beep may play later (iOS)
   const ex = active.exercises.find(e => e.id === exId);
   if (!ex) return;
   const s = ex.sets.find(s => s.id === setId);
@@ -2244,6 +2401,8 @@ async function saveSet(exId, setId) {
         if (s[f] === '' || s[f] == null) s[f] = v[f];
         if (inp) inp.value = f === 'duration' ? fmtSecs(parseDuration(s[f])) : s[f] ?? '';
       }
+      // Bad signal: the set is in the queue as tapped, so rest now anyway.
+      if (!finishAwaitingSaves) restAfterSave(exId, setId, { queued: true });
     } else {
       // Put the typed values back in the queue so FINISH still sends them.
       queueSetFields(setSaves, setId, target, Object.fromEntries(fieldsOf(tracks).map(f => [f, s[f]])), cu(ex));
@@ -2263,6 +2422,7 @@ async function saveSet(exId, setId) {
   dropOpenFor = setId;
   openDrops.clear();
   renderKeepingRow(setId, setId);
+  restAfterSave(exId, setId);
 }
 // Re-render with row `rowId` kept where it is on screen (drops above it may
 // fold or unfold): the row under the thumb doesn't jump.
@@ -2538,6 +2698,7 @@ function addDrop(exId, setId) {
 // Save a drop. Its set is saved first if it isn't yet (a planned set + its
 // planned drops: tapping the drop's save logs both, as placeholders say).
 async function saveDrop(exId, setId, dropId) {
+  unlockAudio();
   if (!active) return;
   let f = findDropRow(exId, setId, dropId);
   if (!f) return;
@@ -2584,7 +2745,10 @@ async function saveDrop(exId, setId, dropId) {
     }
     const retryable = !err.status || err.status >= 500;
     const v = retryable && setExists(target) && dropSaveValues(d, tracks);
-    if (v) setSaves.schedule(dropId, target, { ...v, savedAt: new Date().toISOString() });
+    if (v) {
+      setSaves.schedule(dropId, target, { ...v, savedAt: new Date().toISOString() });
+      if (!finishAwaitingSaves) restAfterSave(exId, setId, { queued: true });
+    }
     if (finishAwaitingSaves && retryable) return;
     if (err.status === 400) alert(`Not saved: ${(err.body && err.body.error) || 'invalid value'}.`);
     else alertCoalesced('Could not save the drop — check your connection and try again.');
@@ -2594,6 +2758,7 @@ async function saveDrop(exId, setId, dropId) {
   Object.assign(d, vals);
   dropOpenFor = setId;
   renderKeepingRow(dropId, dropId);
+  restAfterSave(exId, setId);   // the rest starts again after the drop
 }
 // × on a drop: only that drop.
 async function removeDrop(exId, setId, dropId) {
@@ -2698,7 +2863,7 @@ function dropTimer() {
   timer = null;
   clearTimer(storage());
   if (timerTick) { clearInterval(timerTick); timerTick = null; }
-  releaseAwake();
+  if (!wantAwake()) releaseAwake();   // a rest may still be counting
 }
 function ensureTimerTick() {
   if (timerTick) return;
@@ -2744,20 +2909,17 @@ function timerSubHtml(f, v) {
   if (f.s.targetDuration > 0) return `target ${esc(fmtSecs(f.s.targetDuration))}${lb}`;
   return `timing set ${f.ex.sets.indexOf(f.s) + 1}${lb}`;
 }
-async function keepAwake() {
-  try {
-    if (wakeLock || !('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
-    const lock = await navigator.wakeLock.request('screen');
-    if (!timer) { lock.release().catch(() => {}); return; }   // stopped meanwhile
-    wakeLock = lock;
-    lock.addEventListener('release', () => { if (wakeLock === lock) wakeLock = null; });
-  } catch { wakeLock = null; }   // not allowed (low battery, no support): the timer still works
+// Keep the screen on while a timed set's timer runs or a rest counts (and
+// for a while into its overtime: js/rest.js AWAKE_OVER_SECS).
+function wantAwake() {
+  if (timer) return true;
+  const r = restLive();
+  if (!r) return false;
+  const v = restView(r);
+  return !v.over || v.secs < AWAKE_OVER_SECS;
 }
-function releaseAwake() {
-  const lock = wakeLock;
-  wakeLock = null;
-  if (lock) lock.release().catch(() => {});
-}
+function keepAwake() { return awake.keep(); }
+function releaseAwake() { awake.release(); }
 // The running row (replaces the set row while it counts).
 function timerRunHtml(f, si) {
   const v = timerView(timerElapsed(timer.startedAt), f.s.targetDuration);
@@ -2774,6 +2936,437 @@ const needsTime = (s) => !s.savedAt && !(parseDuration(s.duration) > 0);
 function timerBtnHtml(ex, s, si) {
   return `<button class="btn-ghost timer" id="tbtn-${esc(s.id)}" onclick="startTimer(${jsArg(ex.id)},${jsArg(s.id)})"><span class="tri"></span>start timer · ${isCardio(ex.tracks) ? 'interval' : 'set'} ${si + 1}</button>`;
 }
+
+// ── Rest timer between sets (js/rest.js) ──
+// Starts by itself when a set is saved (unless set to "by hand"), and by hand
+// from "rest 1:30" on the workout's first line. It counts down from the plan's
+// rest for that exercise, else the exercise's remembered rest, else 1:30; at
+// zero it beeps once (if the app is in front), turns amber and counts over.
+// Timing is a stored end timestamp, so a locked phone, a background tab or a
+// reload shows the true time. While it runs the screen is kept awake (the
+// timed-set wake lock), up to AWAKE_OVER_SECS into overtime.
+// UI: a peek bar above the tabs → tap → a sheet with the big ring; tap the
+// digits there to pick a preset. While the keyboard is up (a set being typed)
+// the peek folds into a pill in the nav, so it never covers the inputs.
+let rest = null;              // the running rest (js/rest.js), or null
+let restTick = null;          // interval that redraws it
+let restMode = 'ring';        // the open sheet shows: 'ring' | 'adjust'
+let restPrevLeft = null;      // signed seconds left at the last tick (screen-reader announcements)
+let restSheetKey = '';        // what the sheet was last drawn for (redrawn only when that changes)
+let restBtnsKey = '';
+let restAria = '';
+let restPeekName = '';
+let audioCtx = null;          // one AudioContext, unlocked by a tap (iOS plays nothing otherwise)
+
+function restLive() { return rest && active && rest.sessionId === active.id ? rest : null; }
+function resumeRest() {
+  rest = loadRest(storage());
+  if (!rest) return;
+  if (!restLive()) { dropRest(); return; }
+  restPrevLeft = null;
+  ensureRestTick();
+  keepAwake();
+}
+function ensureRestTick() {
+  if (!restTick) restTick = setInterval(drawRest, 250);
+  drawRest();
+}
+function dropRest() {
+  rest = null;
+  clearRest(storage());
+  if (restTick) { clearInterval(restTick); restTick = null; }
+  restPrevLeft = null;
+  document.body.classList.remove('has-rest', 'rest-open');
+  if (!wantAwake()) releaseAwake();
+  drawRestStart();
+}
+// The rest length for an exercise now (plan → remembered → 1:30).
+function restSecsFor(name) {
+  return restFor(name, { planRests: active ? loadPlanRests(storage(), active.id) : null, byExercise: loadPrefs(storage()).byExercise });
+}
+function startRest(ex, setId) {
+  if (!active) return;
+  const secs = restSecsFor(ex ? ex.name : '');
+  rest = newRest({ sessionId: active.id, exId: ex ? ex.id : '', name: ex ? ex.name : '', setId: setId || '' }, secs);
+  saveRest(storage(), rest);
+  restPrevLeft = null;
+  restMode = 'ring';
+  announceRest(`Rest started, ${spokenSecs(secs)}.`);
+  ensureRestTick();
+  keepAwake();
+}
+// After a "save" tap landed. In a superset only once the round is done
+// (no rest between its exercises). Cardio has no rest timer.
+// `queued`: the save didn't reach the server (no signal) and waits in the save
+// queue; the row reads as saved, so the rest starts all the same.
+// A superset's rest is its non-cardio members' (they all carry the round's
+// rest), so a cardio member finishing the round starts it too.
+function restAfterSave(exId, setId, { queued = false } = {}) {
+  if (!active || !loadPrefs(storage()).auto) return;
+  const ex = active.exercises.find(e => e.id === exId);
+  if (!ex) return;
+  const u = supersetUnits(active.exercises).find(x => x.exercises.includes(ex));
+  if (u && u.group) {
+    const r = supersetRounds(u.exercises).find(x => x.cells.some(c => c && c.set.id === setId));
+    if (r && !r.cells.every(c => !c || c.set.savedAt || (queued && c.set.id === setId))) return;
+    const restEx = isCardio(trk(ex)) ? u.exercises.find(e => !isCardio(trk(e))) : ex;
+    if (restEx) startRest(restEx, setId);
+    return;
+  }
+  if (isCardio(trk(ex))) return;
+  startRest(ex, setId);
+}
+// The set saved last in this workout: { ex, s } or null.
+function lastSavedSet() {
+  let best = null;
+  for (const ex of active?.exercises || []) for (const s of ex.sets) {
+    if (s.savedAt && (!best || s.savedAt > best.s.savedAt)) best = { ex, s };
+  }
+  return best;
+}
+// "rest 1:30": by hand, for the exercise of the set saved last (else the next one).
+function startRestByHand() {
+  unlockAudio();
+  if (!active) return;
+  const last = lastSavedSet();
+  const ex = last ? last.ex : (restNextFrom(null)?.ex || null);
+  startRest(ex && !isCardio(trk(ex)) ? ex : null, last ? last.s.id : '');
+  restExpand();
+}
+function drawRestStart() {
+  const b = el('rest-start');
+  if (!b || !active) return;
+  const last = lastSavedSet();
+  const ex = last ? last.ex : restNextFrom(null)?.ex;
+  el('rest-start-t').textContent = `rest ${fmtRest(restSecsFor(ex && !isCardio(trk(ex)) ? ex.name : ''))}`;
+  b.setAttribute('aria-label', `start a rest timer, ${el('rest-start-t').textContent.slice(5)}`);
+}
+
+// What comes next: the first unsaved set from the rested exercise on
+// (a superset: its current round), in workout order. { ex, s, n, round } or null.
+function restNextFrom(exId) {
+  const units = supersetUnits(active?.exercises || []);
+  let ui = exId ? units.findIndex(u => u.exercises.some(e => e.id === exId)) : 0;
+  if (ui < 0) ui = 0;
+  for (let k = ui; k < units.length; k++) {
+    const u = units[k];
+    if (u.group) {
+      for (const r of supersetRounds(u.exercises)) {
+        const c = r.cells.find(x => x && !x.set.savedAt);
+        if (c) return { ex: c.ex, s: c.set, n: r.index + 1, round: true };
+      }
+    } else {
+      const ex = u.exercises[0], i = ex.sets.findIndex(s => !s.savedAt);
+      if (i >= 0) return { ex, s: ex.sets[i], n: i + 1, round: false };
+    }
+  }
+  return null;
+}
+const restNext = () => (restLive() ? restNextFrom(rest.exId) : null);
+const nextWord = (n) => `${n.round ? 'round' : 'set'} ${n.n}`;
+// "last set 7 × 185" (or "0:45 × 25", "8 reps") from the set the rest follows.
+function restLastText() {
+  const f = rest && rest.setId ? findSet(rest.setId) : null;
+  if (!f || !f.s.savedAt) return '';
+  const w = setFieldNumber(f.s.weight);
+  const main = isTimed(trk(f.ex)) ? fmtSecs(parseDuration(f.s.duration) || 0) : f.s.reps ?? 0;
+  return `last set ${main}${w > 0 ? ` × ${w}` : isTimed(trk(f.ex)) ? '' : ' reps'}`;
+}
+
+// ── Sound + vibration ──
+// iOS only plays Web Audio that a tap unlocked: called first thing in the
+// save tap (and the timer's own buttons). Vibration where it exists (not iOS).
+function unlockAudio() {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    if (!audioCtx) audioCtx = new AC();
+    if (audioCtx.state !== 'running') audioCtx.resume().catch(() => {});
+    const src = audioCtx.createBufferSource();     // a silent blip inside the gesture
+    src.buffer = audioCtx.createBuffer(1, 1, 22050);
+    src.connect(audioCtx.destination);
+    src.start(0);
+  } catch { /* no audio: the timer still works */ }
+}
+function restBeep() {
+  try { if (navigator.vibrate) navigator.vibrate([180, 90, 180]); } catch { /* ignore */ }
+  if (!loadPrefs(storage()).sound || !audioCtx) return;
+  try {
+    if (audioCtx.state !== 'running') audioCtx.resume().catch(() => {});
+    const t0 = audioCtx.currentTime + 0.02;
+    for (const [f, dt] of [[880, 0], [1320, 0.17]]) {     // short two-tone beep
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.type = 'sine';
+      o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t0 + dt);
+      g.gain.exponentialRampToValueAtTime(0.35, t0 + dt + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dt + 0.14);
+      o.connect(g);
+      g.connect(audioCtx.destination);
+      o.start(t0 + dt);
+      o.stop(t0 + dt + 0.15);
+    }
+  } catch { /* ignore */ }
+}
+function announceRest(text) {
+  const live = el('rest-live');
+  if (!live) return;
+  live.textContent = '';
+  setTimeout(() => { live.textContent = text; }, 30);   // same text twice is still read
+}
+
+// ── Drawing (every 250 ms; only text, classes and the ring change) ──
+const MINI_C = 113.1, BIG_C = 754.0;   // ring circumferences (r 18, r 120)
+function drawRest() {
+  const r = restLive();
+  if (!r) {
+    if (rest && booted) dropRest();
+    document.body.classList.remove('has-rest', 'rest-open');
+    return;
+  }
+  document.body.classList.add('has-rest');
+  const now = Date.now();
+  if (beepDue(r, now)) {
+    r.beeped = true;
+    saveRest(storage(), r);
+    restBeep();
+    for (const id of ['rest-peek', 'rest-sheet', 'rest-pill']) {
+      const x = el(id);
+      if (x) { x.classList.remove('flash'); void x.offsetWidth; x.classList.add('flash'); setTimeout(() => x.classList.remove('flash'), 1300); }
+    }
+  } else if (!r.beeped && now - r.endsAt >= 3000) {
+    r.beeped = true;           // came back to it late: no beep, the screen shows the overtime
+    saveRest(storage(), r);
+  }
+  const v = restView(r, now);
+  const next = restNext();
+  const left = signedLeft(r, now);
+  const said = restAnnouncement(restPrevLeft, left, v.total, next ? `Next: ${next.ex.name}, ${nextWord(next)}.` : '');
+  restPrevLeft = left;
+  if (said) announceRest(said);
+  // The screen stays on while resting, but not forever into overtime.
+  if (v.over && v.secs >= AWAKE_OVER_SECS && !timer && awake.held()) releaseAwake();
+
+  const label = restLabel(v);
+  const peek = el('rest-peek');
+  peek.classList.toggle('over', v.over);
+  el('rest-peek-t').textContent = v.text;
+  el('rest-mini-ring').setAttribute('stroke-dashoffset', (MINI_C * (1 - (v.over ? 1 : v.frac))).toFixed(1));
+  const same = next && next.ex.id === r.exId;
+  // One line ("set 3 next"), cut with … when narrow; hidden under 360px. The
+  // digits' accessible name says "Rest, …".
+  el('rest-peek-sub').innerHTML = v.over
+    ? `<b>${next ? esc(same ? `${nextWord(next)} is up` : `${next.ex.name.toLowerCase()} is up`) : 'time is up'}</b>`
+    : esc(next ? (same ? `${nextWord(next)} next` : `${next.ex.name.toLowerCase()} next`) : 'all done');
+  const bk = v.over ? 'over' : 'run';
+  if (bk !== restBtnsKey) {
+    restBtnsKey = bk;
+    el('rest-peek-btns').innerHTML = v.over
+      ? `<button class="rt-b" onclick="restAdjust(15)" aria-label="15 seconds more">+15</button><button class="rt-b rt-skip" onclick="restSkip()" aria-label="dismiss the rest timer">dismiss</button>`
+      : `<button class="rt-b" onclick="restAdjust(-15)" aria-label="15 seconds less">−15</button><button class="rt-b" onclick="restAdjust(15)" aria-label="15 seconds more">+15</button><button class="rt-b rt-skip" onclick="restSkip()" aria-label="skip the rest">skip</button>`;
+  }
+  const pill = el('rest-pill');
+  pill.classList.toggle('over', v.over);
+  el('rest-pill-t').textContent = v.text;
+  el('rest-pill-bar').style.width = `${Math.round((v.over ? 1 : v.frac) * 100)}%`;
+  // The visible line ("set 3 next") is in the name too (it's hidden under 360px).
+  const named = `${label}${next ? `, ${same ? nextWord(next) : next.ex.name} next` : ''}. Open the rest timer`;
+  restAria = label;   // the sheet's big digits use the bare label
+  if (named !== restPeekName) {
+    restPeekName = named;
+    el('rest-peek-t').setAttribute('aria-label', named);
+    pill.setAttribute('aria-label', named);
+  }
+  if (document.body.classList.contains('rest-open')) drawRestSheet(r, v, next);
+}
+function drawRestSheet(r, v, next) {
+  const sheet = el('rest-sheet');
+  const prefs = loadPrefs(storage());
+  const name = r.name || 'this rest';
+  const key = restMode === 'adjust'
+    ? `adj|${v.total}|${prefs.auto}|${r.name}|${JSON.stringify(prefs.byExercise)}`
+    : `ring|${v.over}|${v.totalText}|${next ? next.ex.id + next.n : ''}|${prefs.sound}|${restAria}`;
+  sheet.classList.toggle('over', v.over && restMode === 'ring');
+  if (key === restSheetKey) {
+    if (restMode === 'ring') {
+      const big = el('rest-big');
+      if (big) big.textContent = v.text;
+      const ring = el('rest-big-ring');
+      if (ring) ring.setAttribute('stroke-dashoffset', (BIG_C * (1 - (v.over ? 1 : v.frac))).toFixed(1));
+    }
+    return;
+  }
+  // Keep keyboard focus on the same control across a redraw.
+  const focusedId = document.activeElement && sheet.contains(document.activeElement) ? document.activeElement.dataset.f : null;
+  restSheetKey = key;
+  if (restMode === 'adjust') {
+    const remembered = prefs.byExercise[restKey(r.name)];
+    const others = Object.keys(prefs.byExercise).some(k => k !== restKey(r.name));
+    const note = !r.name ? 'Picks this rest only.'
+      : remembered ? `${r.name} rests ${fmtRest(remembered)} from now on. ${others ? 'Other exercises keep their own.' : `Other exercises use ${fmtRest(DEFAULT_REST)}.`}`
+      : `Pick one and ${r.name} rests that long from now on.`;
+    sheet.innerHTML = `
+      <button class="rtb-grab" data-f="grab" onclick="restCollapse()" aria-label="close the rest timer"></button>
+      <div class="rtb-title">Rest for ${esc(name)}</div>
+      <div class="rt-adj">
+        <div class="chips wrap rt-presets" role="group" aria-label="rest length">${PRESETS.map(p =>
+          `<button class="chip ${v.total === p ? 'on' : ''}" data-f="p${p}" aria-pressed="${v.total === p}" onclick="restPreset(${p})"><span>${fmtRest(p)}</span></button>`).join('')}</div>
+        <div class="rt-note">${esc(note)}</div>
+        <div class="rt-adj-foot">
+          <div class="seg-mini" role="group" aria-label="start the rest timer">
+            <button class="${prefs.auto ? 'on' : ''}" data-f="auto" aria-pressed="${prefs.auto}" onclick="restAuto(true)">after each set</button>
+            <button class="${prefs.auto ? '' : 'on'}" data-f="hand" aria-pressed="${!prefs.auto}" onclick="restAuto(false)">by hand</button>
+          </div>
+          <button class="link-btn" data-f="done" onclick="restShowRing()">done</button>
+        </div>
+      </div>`;
+  } else {
+    const same = next && next.ex.id === r.exId;
+    const last = restLastText();
+    const nextHtml = v.over
+      ? `<b>${next ? esc(same ? `${nextWord(next).replace(/^./, c => c.toUpperCase())} is up.` : `${next.ex.name}, ${nextWord(next)} is up.`) : 'Time is up.'}</b>`
+      : next ? `Next: ${esc(next.ex.name)}, ${esc(nextWord(next))}` : 'No sets left: add one, or finish.';
+    sheet.innerHTML = `
+      <div class="rtb-top">
+        <button class="rtb-grab" data-f="grab" onclick="restCollapse()" aria-label="close the rest timer"></button>
+        <button class="link-btn rtb-sound" data-f="sound" aria-pressed="${prefs.sound}" onclick="restSound()" aria-label="beep at zero">${prefs.sound ? 'sound on' : 'sound off'}</button>
+      </div>
+      <div class="rtb-ringwrap">
+        <svg width="248" height="248" viewBox="0 0 248 248" aria-hidden="true">
+          <circle cx="124" cy="124" r="120" class="ring-track" stroke-width="8" fill="none"/>
+          <circle cx="124" cy="124" r="120" class="ring-fill" id="rest-big-ring" stroke-width="8" fill="none"
+            stroke-dasharray="${BIG_C}" stroke-dashoffset="${(BIG_C * (1 - (v.over ? 1 : v.frac))).toFixed(1)}" stroke-linecap="round" transform="rotate(-90 124 124)"/></svg>
+        <div class="rtb-center">
+          <button class="rtb-bigbtn" data-f="big" onclick="restShowAdjust()" aria-label="${esc(restAria)}. Change the rest length">
+            <span class="rtb-big" id="rest-big" aria-hidden="true">${esc(v.text)}</span>
+            <span class="rtb-of" aria-hidden="true">${v.over ? 'over' : 'of'} ${esc(v.totalText)}</span>
+          </button>
+        </div>
+      </div>
+      <div class="rtb-next">${nextHtml}${last ? `<span>${esc(last)}</span>` : ''}</div>
+      <div class="rtb-ctrls">${v.over
+        ? `<button class="rtb-c" data-f="plus" onclick="restAdjust(15)" aria-label="15 seconds more">+15</button>
+           <button class="rtb-c go" data-f="go" onclick="restBackToSet()">${next ? `back to ${esc(nextWord(next))}` : 'done'}</button>`
+        : `<button class="rtb-c" data-f="minus" onclick="restAdjust(-15)" aria-label="15 seconds less">−15</button>
+           <button class="rtb-c" data-f="skip" onclick="restSkip()" aria-label="skip the rest">skip</button>
+           <button class="rtb-c" data-f="plus" onclick="restAdjust(15)" aria-label="15 seconds more">+15</button>`}</div>`;
+  }
+  const back = focusedId && sheet.querySelector(`[data-f="${focusedId}"]`);
+  if (back) back.focus();
+}
+
+// ── Controls ──
+function restAdjust(delta) {
+  unlockAudio();
+  if (!restLive()) return;
+  rest = adjustRest(rest, delta);
+  saveRest(storage(), rest);
+  restPrevLeft = null;
+  keepAwake();
+  drawRest();
+}
+// A preset: this rest lasts that long, and the exercise rests that long from
+// now on (also over the plan's rest for the rest of this workout).
+function restPreset(secs) {
+  unlockAudio();
+  if (!restLive()) return;
+  rest = presetRest(rest, secs);
+  saveRest(storage(), rest);
+  if (rest.name) {
+    savePrefs(storage(), rememberRest(loadPrefs(storage()), rest.name, secs));
+    const pr = loadPlanRests(storage(), active.id), k = restKey(rest.name);
+    if (pr && pr[k] != null) savePlanRests(storage(), active.id, { ...pr, [k]: secs });
+  }
+  restPrevLeft = null;
+  announceRest(`Rest ${spokenSecs(secs)}.`);
+  drawRest();
+  drawRestStart();
+}
+function restSkip() {
+  if (!rest) return;
+  const back = document.body.classList.contains('rest-open');
+  dropRest();
+  announceRest('Rest timer closed.');
+  if (back) restFocusAfterClose();
+}
+// "back to set 3": close it and bring that row into view (no focus: the
+// keyboard would come up before the lifter is ready).
+function restBackToSet() {
+  const n = restNext();
+  dropRest();
+  if (!n) return;
+  if (currentView !== 'workout') showView('workout');
+  const row = el('setrow-' + n.s.id);
+  if (row) {
+    row.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    const inp = row.querySelector('.set-input:not([readonly])');
+    if (inp) {
+      inp.classList.add('tflash');
+      setTimeout(() => inp.classList.remove('tflash'), 1300);
+    }
+  }
+}
+function restSound() {
+  const p = loadPrefs(storage());
+  savePrefs(storage(), { ...p, sound: !p.sound });
+  if (!p.sound) unlockAudio();
+  drawRest();
+}
+function restAuto(on) {
+  savePrefs(storage(), { ...loadPrefs(storage()), auto: !!on });
+  drawRest();
+}
+function restExpand() {
+  unlockAudio();
+  if (!restLive()) return;
+  const a = document.activeElement;
+  if (a && a.blur && a.matches && a.matches('input, textarea')) a.blur();   // drop the keyboard
+  restMode = 'ring';
+  restSheetKey = '';
+  document.body.classList.add('rest-open');
+  drawRest();
+  const sheet = el('rest-sheet');
+  (sheet.querySelector('[data-f="big"]') || sheet).focus({ preventScroll: true });
+}
+function restCollapse() {
+  document.body.classList.remove('rest-open');
+  restMode = 'ring';
+  restSheetKey = '';
+  restFocusAfterClose();
+}
+function restFocusAfterClose() {
+  const t = document.body.classList.contains('has-rest') ? el('rest-peek-t') : el('rest-start');
+  if (t && t.offsetParent) t.focus({ preventScroll: true });
+}
+function restShowAdjust() { restMode = 'adjust'; restSheetKey = ''; drawRest(); el('rest-sheet').querySelector('.chip.on, .chip')?.focus(); }
+function restShowRing() { restMode = 'ring'; restSheetKey = ''; drawRest(); el('rest-sheet').querySelector('[data-f="big"]')?.focus(); }
+function restPillTap() { restExpand(); }
+
+// Keyboard up (a field being typed in, or the visual viewport squeezed by
+// it): the peek folds into the nav pill.
+function syncRestKb() {
+  const a = document.activeElement;
+  // The pill itself taking focus (a mouse press, Tab) must not count as "the
+  // keyboard went down": hiding it mid-tap sends the click to the nav behind.
+  if (a && a.id === 'rest-pill') return;
+  const typing = !!a && !a.readOnly && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && !['button', 'checkbox', 'radio', 'submit'].includes(a.type)));
+  const vv = window.visualViewport;
+  const squeezed = !!vv && vv.scale < 1.05 && vv.height < window.innerHeight * 0.75;
+  document.body.classList.toggle('rest-kb', typing || squeezed);
+}
+document.addEventListener('focusin', (e) => { if (!(e.target && e.target.id === 'rest-pill')) syncRestKb(); });
+document.addEventListener('focusout', () => setTimeout(syncRestKb, 0));
+if (window.visualViewport) visualViewport.addEventListener('resize', syncRestKb);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.body.classList.contains('rest-open')) restCollapse(); });
+// Back from the lock screen / another app / the back-forward cache: redraw
+// from the stored end time at once, and take the wake lock again.
+function resyncRest() {
+  if (!rest) return;
+  restPrevLeft = null;      // no "1:00 left" for time that passed while away
+  if (wantAwake()) keepAwake();
+  drawRest();
+}
+window.addEventListener('pageshow', resyncRest);
 
 // ─── Render: Home ─────────────────────────────────────────────────────────────
 function renderHome() {
@@ -2844,6 +3437,7 @@ function renderWorkout(flashSetId) {
   if (reorderMode) { list.innerHTML = bar + reorderHtml(); return; }
 
   checkTimer();
+  drawRestStart();
   list.innerHTML = bar + supersetUnits(active.exercises).map(u =>
     u.group ? supersetCardHtml(u, flashSetId) : exerciseCardHtml(u.exercises[0], flashSetId)).join('');
   timerFlash = false;   // the TIME box the timer filled flashes once
@@ -5016,6 +5610,7 @@ function draftOf(p) {
         : e.reps == null ? { timed: true, reps: '', duration: fmtSecs(DEFAULT_DURATION) }
         : { reps: String(e.reps) }),
       weight: e.weight == null ? '' : String(e.weight),
+      rest: e.rest == null ? '' : fmtRest(e.rest),   // rest between sets ('' = not set: remembered / 1:30)
       ...planDropsDraft(e),
       group: e.superset != null ? 'g' + e.superset : null })),   // neighbours with one group = a superset
   };
@@ -5209,7 +5804,7 @@ function stepperHtml(i, field, val, label) {
 function planExErr(e) {
   if (e.cardio) return [...new Set(e.intervals.map(iv => ivErr(iv, unitOf(e.unit))).filter(Boolean))].join(' ');
   return [targetError('sets', e.sets), e.timed ? targetDurationError(e.duration) : targetError('reps', e.reps),
-    setFieldError('weight', e.weight), planDropsErr(e)].filter(Boolean).join(' ');
+    setFieldError('weight', e.weight), planDropsErr(e), restError(e.rest)].filter(Boolean).join(' ');
 }
 // '' or what's wrong with a plan exercise's drops (reps 1–100 or blank, a
 // time 0:01–9:59:59 or blank, weight 0–9999.99 or blank).
@@ -5319,6 +5914,61 @@ const targetStepper = (i, e, label) => e.cardio ? '' : e.timed
 // A plan exercise shows an lb box unless it's a time-only exercise (and
 // has no weight to keep).
 const planHasLb = (e) => !e.cardio && (!e.timed || exTracksOf(e.name) !== 'time' || (e.weight != null && e.weight !== ''));
+// Optional rest between sets (js/rest.js): the presets as chips, or a box
+// for anything else (digits fill from the right like a TIME box: 1 3 0 →
+// 1:30). Blank = not set (the exercise's remembered rest, else 1:30). In a
+// superset one rest for the whole round: it goes on every member.
+function planRestHtml(i, e, hint = '') {
+  const secs = parseRest(e.rest);
+  return `
+      <div class="st-k pe-rest-k" aria-hidden="true">rest ${hint ? esc(hint) + ' ' : ''}<span>(optional)</span></div>
+      <div class="pe-rest" role="group" aria-label="rest between ${hint ? 'rounds' : 'sets'} (optional)">
+        ${PRESETS.map(p => `<button class="chip ${secs === p ? 'on' : ''}" aria-pressed="${secs === p}" data-rest="${p}" onclick="planRest(${i},${p})"><span>${fmtRest(p)}</span></button>`).join('')}
+        <label class="pe-rest-box"><input class="w-input ${restError(e.rest) ? 'invalid' : ''}" id="pe-rest-${i}" type="text" inputmode="numeric" autocomplete="off" placeholder="m:ss"
+          aria-label="other rest between ${hint ? 'rounds' : 'sets'}, like 1:30 (blank: automatic)" value="${esc(PRESETS.includes(secs) ? '' : e.rest || '')}" oninput="planRestInput(this,${i})" onblur="planRestBlur(this,${i})"></label>
+      </div>`;
+}
+// The draft exercises a rest change goes on: the whole superset, else just i.
+// (The first of them is the one the row shows: planRestHtml.)
+const planRestTargets = (i) => { const u = planUnitAt(i); return u.length > 1 ? u.filter(e => !e.cardio) : u; };
+function planRestSet(i, txt) {
+  const targets = planRestTargets(i);
+  for (const t of targets) t.rest = txt;
+  // In place (no re-render: the box may have focus and the keyboard be up).
+  const card = el('pe-card-' + i);
+  const secs = parseRest(txt);
+  if (card) card.querySelectorAll('.pe-rest .chip').forEach(c => {
+    const on = Number(c.dataset.rest) === secs;
+    c.classList.toggle('on', on);
+    c.setAttribute('aria-pressed', String(on));
+  });
+  const inp = el('pe-rest-' + i);
+  // A lit chip shows the value; the box is for any other rest (left as typed while focused).
+  if (inp) { if (inp !== document.activeElement) inp.value = PRESETS.includes(secs) ? '' : txt; inp.classList.toggle('invalid', !!restError(txt)); }
+  for (const t of targets) {
+    const m = el('pe-err-' + planDraft.exercises.indexOf(t));
+    if (m) m.textContent = planExErr(t);
+  }
+}
+// A chip: that rest (tapping the one that's on clears it).
+function planRest(i, secs) {
+  const src = planDraft && planRestTargets(i)[0];
+  if (!src) return;
+  planRestSet(i, parseRest(src.rest) === secs ? '' : fmtRest(secs));
+}
+function planRestInput(inp, i) {
+  if (!planDraft || !planDraft.exercises[i]) return;
+  const txt = timeInputText(inp.value);
+  if (inp.value !== txt) inp.value = txt;
+  planRestSet(i, txt);
+}
+function planRestBlur(inp, i) {
+  if (!planDraft || !planDraft.exercises[i]) return;
+  const secs = parseRest(inp.value);
+  const txt = secs > 0 ? fmtRest(secs) : inp.value.trim();   // "0:90" → "1:30"
+  inp.value = PRESETS.includes(secs) ? '' : txt;              // a preset: its chip lights instead
+  planRestSet(i, txt);
+}
 function renderPlanList() {
   const d = planDraft;
   const units = supersetUnits(d.exercises, 'group');
@@ -5373,6 +6023,7 @@ function renderPlanList() {
         ${dropsOf(e).length < MAX_DROPS ? `<button class="link-btn dp" onclick="planDropAdd(${i})">↓ add drop</button>` : ''}
         <button class="link-btn ss" onclick="startPlanSuperset(${i})">+ superset</button>
       </div>` : ''}
+      ${planRestHtml(i, e)}
       <div class="pe-err" id="pe-err-${i}">${esc(planExErr(e))}</div>
     </div>`;
     }
@@ -5397,6 +6048,7 @@ function renderPlanList() {
       </div>
       ${exs.map((e, k) => !e.cardio ? '' : `<div class="pe-ivs"><div class="st-k">${esc(e.name.toLowerCase())}</div>${cardioPlanHtml(idx[k], e, true)}</div>`).join('')}
       ${exs.map((e, k) => planDropsHtml(idx[k], e, e.name.toLowerCase())).join('')}
+      ${exs.some(e => !e.cardio) ? planRestHtml(i, exs.find(e => !e.cardio), 'after each round') : ''}
       ${idx.map(j => `<div class="pe-err" id="pe-err-${j}">${esc(planExErr(d.exercises[j]))}</div>`).join('')}
       ${exs.some(e => planCanDrop(e) && dropsOf(e).length < MAX_DROPS) ? `<div class="link-row pe-links wrap">${exs.map((e, k) => planCanDrop(e) && dropsOf(e).length < MAX_DROPS
         ? `<button class="link-btn dp" onclick="planDropAdd(${idx[k]})">↓ add drop · ${esc(e.name.toLowerCase())}</button>` : '').join('')}</div>` : ''}
@@ -5642,6 +6294,7 @@ function validatePlanDraft() {
   const bad = d.exercises.findIndex(e => planExErr(e));
   if (bad !== -1) {
     (el('pe-err-' + bad)?.closest('.pe-card'))?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (restError(d.exercises[bad].rest)) return `Fix ${d.exercises[bad].name}: ${REST_MSG}`;
     if (d.exercises[bad].cardio) return `Fix ${d.exercises[bad].name}: each interval needs a time (0:01–9:59:59); distance and incline are optional (incline 0–40 %).`;
     return `Fix ${d.exercises[bad].name}: sets ${PLAN_LIMITS.sets.join('–')}, ${d.exercises[bad].timed ? 'time 0:01–9:59:59' : `reps ${PLAN_LIMITS.reps.join('–')}`}, weight 0–9999.99 lb.`;
   }
@@ -5651,6 +6304,7 @@ const planExercisesBody = () => planDraft.exercises.map(e => e.cardio ? {
   name: e.name,
   intervals: e.intervals.map(iv => ({ duration: parseDuration(iv.duration), distance: setFieldNumber(iv.distance), incline: setFieldNumber(iv.incline) })),
   unit: unitOf(e.unit),   // what the distances are in (kept with the plan)
+  ...(parseRest(e.rest) > 0 ? { rest: parseRest(e.rest) } : {}),
   ...(e.group ? { superset: String(e.group) } : {}),
 } : ({
   name: e.name, sets: Number(e.sets),
@@ -5661,6 +6315,7 @@ const planExercisesBody = () => planDraft.exercises.map(e => e.cardio ? {
       : { reps: setFieldNumber(d.reps), weight: setFieldNumber(d.weight) })),
     dropsOn: e.dropsOn === 'every' ? 'every' : 'last',
   } : {}),
+  ...(parseRest(e.rest) > 0 ? { rest: parseRest(e.rest) } : {}),   // seconds; absent = not set
   ...(e.group ? { superset: String(e.group) } : {}),   // neighbours with the same value = a superset
 }));
 
@@ -5715,6 +6370,10 @@ async function startPlan(id, friend = false) {
   planBusy = true;
   try {
     const sess = await POST(`/plans/${Number(id)}/start`);
+    // The plan's rests per exercise, for this workout's rest timer (kept on
+    // this phone: the workout itself doesn't carry them).
+    const plan = [...myPlans.plans, ...myPlans.routines, ...feedPlans, ...fhPlans].find(x => Number(x.id) === Number(id));
+    savePlanRests(storage(), sess.id, planRestsOf(plan));
     active = sess;
     justFinishedId = null;
     reorderMode = false;
@@ -6125,6 +6784,7 @@ document.addEventListener('visibilitychange', () => {
   // A wake lock is let go whenever the page is hidden: take it again, and
   // redraw the count from its start time at once (not at the next tick).
   if (document.visibilityState === 'visible' && timer) { keepAwake(); drawTimer(); }
+  if (document.visibilityState === 'visible') resyncRest();
   if (document.visibilityState !== 'visible' || !active) return;
   if (finishing || swapBusy || ssBusy || orderSending) return;   // they reconcile on their own
   reloadActive();
@@ -6151,6 +6811,8 @@ Object.assign(window, {
   planIvField, planIvTime, planIvStep, planIvAdd, planIvRemove,
   addDrop, saveDrop, removeDrop, toggleDrops, editAddDrop, editRemoveDrop,
   planDropAdd, planDropRemove, planDropsOn, planDropField, planDropTime, planDropStep,
+  startRestByHand, restExpand, restCollapse, restAdjust, restPreset, restSkip, restBackToSet, restSound, restAuto,
+  restShowAdjust, restShowRing, restPillTap, planRest, planRestInput, planRestBlur,
 });
 
 // ─── Boot: require a valid token before loading the app ───────────────────────

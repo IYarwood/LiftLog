@@ -1,5 +1,12 @@
 # Database Auth Fix — June 2026
 
+> **Superseded (2026-12-29):** the apps no longer connect as `postgres`.
+> - Prod uses the least-privilege role `liftlog_app` and staging uses `liftlog_test_app`. Each owns its DB, and both connect over TCP `127.0.0.1:5432` (pg_hba rule `host all all 127.0.0.1/32 scram-sha-256`).
+> - The `postgres` superuser password was rotated.
+> - The `local liftlog postgres scram-sha-256` rule in section 4 still exists. It only matters if someone connects to `liftlog` as `postgres` over the socket, which nothing should do now.
+> - Section 6's `DATABASE_URL` format is outdated; see `backend/.env.example`.
+> - See HANDOFF.md "DB roles" for current practice. This page is kept as history.
+
 ## Problem
 
 The backend was failing on every request to `/api/exercises` (and all other DB-backed routes) with:

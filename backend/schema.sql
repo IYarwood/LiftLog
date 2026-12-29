@@ -375,3 +375,8 @@ BEGIN
       CHECK ((parent_set_id IS NULL) = (drop_index IS NULL) AND (drop_index IS NULL OR drop_index >= 1) AND parent_set_id IS DISTINCT FROM id);
   END IF;
 END $$;
+
+-- Rest timer (migrations/2026-12-29-plan-rest.sql): a plan row's optional rest
+-- between sets, in seconds (NULL = not set).
+ALTER TABLE plan_exercises ADD COLUMN IF NOT EXISTS rest_seconds INTEGER
+  CHECK (rest_seconds BETWEEN 5 AND 600);

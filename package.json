@@ -1,0 +1,16 @@
+{
+  "name": "liftlog",
+  "private": true,
+  "description": "Repo-level dev tooling only (Prettier + ESLint). The app's runtime package is backend/package.json; the e2e suite is e2e/package.json.",
+  "scripts": {
+    "format": "prettier --write \"**/*.js\"",
+    "format:check": "prettier --check \"**/*.js\"",
+    "lint": "eslint ."
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.17.0",
+    "globals": "17.15.1",
+    "prettier": "3.10.3"
+  }
+}

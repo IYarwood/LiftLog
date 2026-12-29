@@ -45,7 +45,7 @@ function canConnect(host, port) {
 // Start src/index.js and resolve once it logs that it is listening.
 function startServer(extraEnv) {
   const env = { ...process.env, ...extraEnv };
-  if (!('HOST' in extraEnv)) delete env.HOST;
+  if (!('LISTEN_HOST' in extraEnv)) delete env.LISTEN_HOST;
   const child = spawn(process.execPath, [ENTRY], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   const ready = new Promise((resolve, reject) => {
     let out = '';
@@ -63,7 +63,8 @@ function startServer(extraEnv) {
 
 test('API listens on 127.0.0.1 by default, not on external interfaces', async (t) => {
   const port = await freePort();
-  const { child, ready } = startServer({ PORT: String(port) });
+  // HOST is deliberately ignored (it is often the machine's hostname).
+  const { child, ready } = startServer({ PORT: String(port), HOST: '0.0.0.0' });
   t.after(() => child.kill());
 
   const listening = await ready;
@@ -78,11 +79,14 @@ test('API listens on 127.0.0.1 by default, not on external interfaces', async (t
   assert.strictEqual(await canConnect(ext, port), false, `external ${ext} must not accept`);
 });
 
-test('HOST env overrides the bind address', async (t) => {
+test('LISTEN_HOST overrides the bind address', async (t) => {
+  // 127.0.0.2 is loopback on Linux but a different address from the default,
+  // so this proves the override is used without ever binding publicly.
   const port = await freePort();
-  const { child, ready } = startServer({ PORT: String(port), HOST: '0.0.0.0' });
+  const { child, ready } = startServer({ PORT: String(port), LISTEN_HOST: '127.0.0.2' });
   t.after(() => child.kill());
 
-  assert.strictEqual(await ready, `0.0.0.0:${port}`);
-  assert.strictEqual(await canConnect('127.0.0.1', port), true);
+  assert.strictEqual(await ready, `127.0.0.2:${port}`);
+  assert.strictEqual(await canConnect('127.0.0.2', port), true, '127.0.0.2 should accept');
+  assert.strictEqual(await canConnect('127.0.0.1', port), false, '127.0.0.1 must not accept');
 });

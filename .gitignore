@@ -30,3 +30,7 @@ mockups/
 *~
 .DS_Store
 Thumbs.db
+
+# e2e screenshot comparison output (baselines themselves are committed)
+e2e/baselines/**/*.actual.png
+e2e/baselines/**/*.diff.png

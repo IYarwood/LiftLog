@@ -4,6 +4,22 @@ A self-hosted workout tracker PWA. The front end is vanilla JS in `frontend/`, s
 
 See `HANDOFF.md` for architecture, the API and deploy history, and `REFACTOR_PLAN.md` for the planned cleanup.
 
+## Tests
+
+All tests run only against a database whose name ends in `_test`, which is `liftlog_test` through `backend/.env`. The shared guard is `backend/test/helpers/db.js`.
+
+- **Backend:** `cd backend && npm test` (`node --test`).
+  - Unit and integration tests.
+  - The golden API contract (`golden-api-contract.test.js`, snapshots in `test/golden/`). After an intended API change, re-record with `UPDATE_GOLDEN=1` and review the diff.
+  - Auth edge cases.
+  - `?v=` stamp consistency.
+  - Client/server limit parity.
+  - Inline-handler parity with the `window` export list.
+- **End to end:** `cd e2e && npm install && npm test`, or `npm run test:e2e` from `backend/`.
+  - Playwright from `/opt/browser-test`, running WebKit as iPhone 13 and as iPhone SE, plus Chromium.
+  - It uses a local server on a random port and never touches staging.
+  - Screenshots are compared with `e2e/baselines/`. After an intended UI change, run `npm run update-baselines` and look at the new PNGs before committing them.
+
 ## Backups
 
 `scripts/backup-db.sh` takes a `pg_dump -Fc` of the live DB. It reads `DATABASE_URL` from `backend/.env` and passes the password through `PGPASSWORD`, never on the command line.

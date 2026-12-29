@@ -1,0 +1,13 @@
+{
+  "name": "liftlog-e2e",
+  "private": true,
+  "description": "Playwright e2e suite (WebKit iPhone 13 / SE + Chromium) with screenshot baselines. Playwright itself comes from /opt/browser-test via NODE_PATH.",
+  "scripts": {
+    "test": "NODE_PATH=${PLAYWRIGHT_NODE_PATH:-/opt/browser-test/node_modules} node --test --test-concurrency=1 liftlog.e2e.js",
+    "update-baselines": "UPDATE_BASELINES=1 npm test"
+  },
+  "devDependencies": {
+    "pixelmatch": "5.3.0",
+    "pngjs": "7.0.0"
+  }
+}

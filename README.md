@@ -25,24 +25,62 @@ The backups stay on this VPS by design: on-server copies are judged enough for t
 
 ### Restore
 
-Always test a restore into a scratch DB first:
+The apps connect as least-privilege roles that own their databases: `liftlog_app` owns `liftlog` (prod), and `liftlog_test_app` owns `liftlog_test` (staging). Both connect over TCP to `127.0.0.1:5432` with the password in `backend/.env`.
+
+**Always restore as the app role.** As `postgres`, everything comes back owned by `postgres`, and the app then gets "permission denied" on every table. Run `dropdb`/`createdb` as `postgres` through peer auth on the maintenance DB. The app role then runs `pg_restore --no-owner --no-acl` over TCP, so it owns every object.
+
+This helper prints the password from an `.env`'s `DATABASE_URL`. It is used as `PGPASSWORD=$(...)`, so the password never appears in `ps` or on screen:
+
+```bash
+pw_from_env() {
+  node -e 'const m=require("fs").readFileSync(process.argv[1],"utf8").match(/^DATABASE_URL=["\x27]?postgres(?:ql)?:\/\/[^:@\/]*:([^@]*)@/m); console.log(decodeURIComponent(m[1]))' "$1"
+}
+```
+
+**1. Check a dump in a scratch DB first.** The scratch DB is owned by the staging role, so the prod role never gets a second database:
 
 ```bash
 DUMP=/var/backups/liftlog/liftlog-YYYYMMDDTHHMMSSZ.dump
-su postgres -c "createdb liftlog_restore_check"
-su postgres -c "pg_restore --no-owner --exit-on-error -d liftlog_restore_check" < "$DUMP"
-su postgres -c "psql -d liftlog_restore_check -c 'select count(*) from users'"   # spot-check
+export PGPASSWORD=$(pw_from_env /var/work/LiftLog-test/backend/.env)
+APP=postgresql://liftlog_test_app@127.0.0.1:5432/liftlog_restore_check
+su postgres -c "createdb -O liftlog_test_app liftlog_restore_check"
+pg_restore --no-owner --no-acl --exit-on-error -d "$APP" "$DUMP"
+psql "$APP" -c "select count(*) from users"          # spot-check as the app role
+psql "$APP" -c "select count(*) from pg_tables where schemaname='public' and tableowner<>'liftlog_test_app'"   # expect 0
 su postgres -c "dropdb liftlog_restore_check"
+unset PGPASSWORD
 ```
 
-To replace prod, first stop the app and take a fresh dump of the current state:
+**2. Restore prod.** Stop the app, then take a fresh dump of the current state in case you need to go back:
 
 ```bash
+DUMP=/var/backups/liftlog/liftlog-YYYYMMDDTHHMMSSZ.dump   # the dump to restore
 pm2 stop liftlog
-/usr/local/sbin/liftlog-backup-db.sh
-su postgres -c "dropdb liftlog && createdb liftlog"
-su postgres -c "pg_restore --no-owner --exit-on-error -d liftlog" < "$DUMP"
+/usr/local/sbin/liftlog-backup-db.sh                      # note the path it prints
+su postgres -c "dropdb liftlog"
+su postgres -c "createdb -O liftlog_app liftlog"
+su postgres -c "psql -d postgres -c 'REVOKE CONNECT ON DATABASE liftlog FROM PUBLIC'"
+PGPASSWORD=$(pw_from_env /var/work/LiftLog/backend/.env) \
+  pg_restore --no-owner --no-acl --exit-on-error \
+  -d postgresql://liftlog_app@127.0.0.1:5432/liftlog "$DUMP"
 pm2 start liftlog
+curl -s http://127.0.0.1:3001/api/health                  # {"ok":true}
+curl -s -o /dev/null -w '%{http_code}\n' https://liftlog.ianyarwood.com/   # 200
 ```
 
-`pg_restore` runs as `postgres` through peer auth, and the dump is fed on stdin, so the `postgres` user doesn't need read access to `/var/backups/liftlog`.
+If `pg_restore` fails partway, repeat from `dropdb` using the fresh dump you just took.
+
+**3. Restore staging** (for example, to refresh it from a prod dump). Use the same steps with the staging names, then give everything back to the staging role:
+
+```bash
+pm2 stop liftlog-test
+su postgres -c "dropdb liftlog_test"
+su postgres -c "createdb -O liftlog_test_app liftlog_test"
+PGPASSWORD=$(pw_from_env /var/work/LiftLog-test/backend/.env) \
+  pg_restore --no-owner --no-acl --exit-on-error \
+  -d postgresql://liftlog_test_app@127.0.0.1:5432/liftlog_test "$DUMP"
+pm2 start liftlog-test
+/root/liftlog-db-rotation.sh reown-staging
+```
+
+`reown-staging` re-checks ownership and revokes PUBLIC CONNECT. It also strips any `liftlog_app` privileges, then runs a health check and the tests. It refuses to run between 03:40 and 04:00, because the backup cron runs at 03:45. The same applies after cloning staging with `createdb liftlog_test --template liftlog`.

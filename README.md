@@ -90,7 +90,7 @@ Then either:
 
 ## Tests
 
-All tests run only against a database whose name ends in `_test`, which is `liftlog_test` through `backend/.env`. The shared guard is `backend/test/helpers/db.js`.
+All tests run only against a database whose name ends in `_test`, which is `liftlog_test` through `backend/.env`. The shared guard is `backend/test/helpers/db.js`. In the staging worktree that is the **same database the staging site uses**: the tests never touch the staging site's process, but the integration tests add (and then delete) throwaway users in `liftlog_test`, and the e2e suite logs in as `zze2e_*` test users there.
 
 - **Backend:** `cd backend && npm test` (`node --test`).
   - Unit and integration tests.
@@ -101,7 +101,7 @@ All tests run only against a database whose name ends in `_test`, which is `lift
   - Inline-handler parity with the `window` export list.
 - **End to end:** `cd e2e && npm install && npm test`, or `npm run test:e2e` from `backend/`.
   - Playwright from `/opt/browser-test`, running WebKit as iPhone 13 and as iPhone SE, plus Chromium.
-  - It uses a local server on a random port and never touches staging.
+  - It starts its own local server on a random port (not the `liftlog-test` PM2 process), using `backend/.env`, so it writes its `zze2e_*` test users and their workouts into `liftlog_test`.
   - Screenshots are compared with `e2e/baselines/`. After an intended UI change, run `npm run update-baselines` and look at the new PNGs before committing them.
 
 ## Formatting and lint
@@ -223,12 +223,21 @@ su postgres -c "dropdb liftlog_restore_check"
 unset PGPASSWORD
 ```
 
-**2. Restore prod.** Never restore between 03:40 and 04:00 server time, because the nightly backup runs at 03:45. Stop the app, then take a fresh safety dump of the current state. **If that dump fails, stop**: the command below restarts the app and goes no further. Continue only if it printed `backup-db: wrote <path>`.
+**2. Restore prod.** Never restore between 03:40 and 04:00 server time, because the nightly backup runs at 03:45. Run it in two parts, and paste them separately: an interactive shell keeps going after a failed command, so pasting everything at once could drop the DB with no fresh backup.
+
+**2a.** Stop the app and take a fresh safety dump of the current state. If the dump fails, this restarts the app:
 
 ```bash
 DUMP=/var/backups/liftlog/liftlog-YYYYMMDDTHHMMSSZ.dump   # the dump to restore
 pm2 stop liftlog
-/usr/local/sbin/liftlog-backup-db.sh || { pm2 start liftlog; false; }   # STOP here on failure; note the path
+/usr/local/sbin/liftlog-backup-db.sh || pm2 start liftlog
+```
+
+**Only continue if 2a printed `backup-db: wrote <path>`** (note that path). If it printed anything else, stop here: prod is running again on its current data.
+
+**2b.** Restore, in the same shell (it uses `$DUMP` and `pw_from_env` from above):
+
+```bash
 su postgres -c "dropdb liftlog"
 su postgres -c "createdb -O liftlog_app liftlog"
 su postgres -c "psql -d postgres -c 'REVOKE CONNECT ON DATABASE liftlog FROM PUBLIC'"

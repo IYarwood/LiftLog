@@ -20,6 +20,8 @@ A friendship is a `friendships` row, `pending` until the other side accepts. Rou
 
 ## Friends migration (one-time, on the VPS)
 
+> **History:** these are one-time steps that are already applied on prod. They are kept for reference; prod is now deployed only with `./deploy.sh` (plus any new migration its feature doc lists).
+
 Adds the `friendships` table + indexes. Idempotent (`IF NOT EXISTS` everywhere), safe to re-run.
 Uses the standalone migration file rather than re-running `schema.sql`, so the
 default-exercise seed doesn't re-add library exercises that were removed.

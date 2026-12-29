@@ -92,6 +92,8 @@ pages themselves are sent `Cache-Control: no-cache` by Caddy.
 
 ## User accounts migration (one-time, on the VPS)
 
+> **History:** these are one-time steps that are already applied on prod. They are kept for reference; prod is now deployed only with `./deploy.sh` (plus any new migration its feature doc lists).
+
 Run these **in order** — the owner account must exist before its sessions can be backfilled:
 
 ```bash

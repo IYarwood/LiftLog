@@ -2,6 +2,8 @@
 
 ## Case-insensitive exercise names migration (one-time, on the VPS)
 
+> **History:** these are one-time steps that are already applied on prod. They are kept for reference; prod is now deployed only with `./deploy.sh` (plus any new migration its feature doc lists).
+
 Adds a unique index on `lower(exercises.name)` so the shared library can't hold
 "Squat" and "squat" side by side (the API returns 409 for both exact and
 case-variant duplicates). Idempotent, safe to re-run. Back up first.

@@ -9,8 +9,8 @@
 //  - PATCH /finish on a missing (and an already-finished) session;
 //  - POST /exercises replaying an add that already succeeded;
 //  - POST .../sets with a parentSetId that doesn't exist (setMovedOr404);
-//  - a live drop whose INSERT changes 0 rows because the workout was
-//    finished meanwhile (liveZeroRows).
+//  - a live drop whose workout was finished meanwhile (found finished inside
+//    its transaction, after the burst has checked out the pool).
 // Every response must be the route's normal answer (never a 500), and the API
 // must still answer a GET afterwards. A test-only connectionTimeoutMillis turns
 // a deadlock into connect timeouts (500s) so a regression fails instead of
@@ -80,8 +80,9 @@ async function assertPoolHealthy() {
 
 const statuses = (rs) => [...new Set(rs.map((r) => r.status))];
 
-// Before a drop INSERT runs, finish its workout on a separate connection (a
-// finish from another device), so the INSERT's live check matches 0 rows.
+// Before a drop's transaction locks its session, finish the workout on a
+// separate connection (a finish from another device), so the drop finds it
+// finished inside the transaction and rolls back (409).
 let finishBeforeDropInsert = false;
 let other;
 const realConnect = pool.connect;
@@ -107,8 +108,8 @@ describe('no second pool connection while holding a transaction client (real tes
         const client = await realConnect.call(pool);
         client.query = async function (text, ...rest) {
           const sql = typeof text === 'string' ? text : text.text;
-          if (finishBeforeDropInsert && /^INSERT INTO sets .*parent_set_id/s.test(sql)) {
-            await other.query('UPDATE sessions SET finished_at = NOW() WHERE id = $1', [rest[0][3]]);
+          if (finishBeforeDropInsert && /^SELECT finished_at FROM sessions .*FOR SHARE/s.test(sql)) {
+            await other.query('UPDATE sessions SET finished_at = NOW() WHERE id = $1', [rest[0][0]]);
           }
           return Object.getPrototypeOf(client).query.call(client, text, ...rest);
         };

@@ -51,12 +51,12 @@ su postgres -c "dropdb liftlog_restore_check"
 unset PGPASSWORD
 ```
 
-**2. Restore prod.** Stop the app, then take a fresh dump of the current state in case you need to go back:
+**2. Restore prod.** Never restore between 03:40 and 04:00 server time, because the nightly backup runs at 03:45. Stop the app, then take a fresh safety dump of the current state. **If that dump fails, stop**: the command below restarts the app and goes no further. Continue only if it printed `backup-db: wrote <path>`.
 
 ```bash
 DUMP=/var/backups/liftlog/liftlog-YYYYMMDDTHHMMSSZ.dump   # the dump to restore
 pm2 stop liftlog
-/usr/local/sbin/liftlog-backup-db.sh                      # note the path it prints
+/usr/local/sbin/liftlog-backup-db.sh || { pm2 start liftlog; false; }   # STOP here on failure; note the path
 su postgres -c "dropdb liftlog"
 su postgres -c "createdb -O liftlog_app liftlog"
 su postgres -c "psql -d postgres -c 'REVOKE CONNECT ON DATABASE liftlog FROM PUBLIC'"
@@ -68,7 +68,7 @@ curl -s http://127.0.0.1:3001/api/health                  # {"ok":true}
 curl -s -o /dev/null -w '%{http_code}\n' https://liftlog.ianyarwood.com/   # 200
 ```
 
-If `pg_restore` fails partway, repeat from `dropdb` using the fresh dump you just took.
+If `pg_restore` fails partway, set `DUMP=` to the safety-dump path that `backup-db: wrote …` printed (not the dump that just failed), then repeat from `dropdb` to put prod back as it was.
 
 **3. Restore staging** (for example, to refresh it from a prod dump). Use the same steps with the staging names, then give everything back to the staging role:
 

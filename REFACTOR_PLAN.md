@@ -11,6 +11,7 @@ Read-only audit, 2026-12-28. **Goal:** readable, hand-editable code with an obvi
 - **Server:** Node/Express in `backend/src/` (`app.js`, `index.js`, `routes/`, `db/`, `middleware/`, `auth/`, `validation/`, `leaderboard/`).
   - `routes/sessions.js` is 1,253 lines, with 7 copies of the `BEGIN`/`COMMIT`/`ROLLBACK`/`release` transaction boilerplate and a 146-line finish handler.
 - **Data:** Postgres, DB `liftlog` (prod) and `liftlog_test` (staging and tests). Schema in `backend/schema.sql` plus `backend/migrations/`.
+  - Each DB is owned by its app role (`liftlog_app` and `liftlog_test_app`, not superusers), which connects over TCP 127.0.0.1.
 - **Tests:** `backend/test/` (`node --test`, about 40 files), mostly integration tests against `liftlog_test`.
 - **Hosting:**
   - Prod: PM2 `liftlog` on :3001, checkout `/var/work/LiftLog`.
@@ -68,6 +69,11 @@ Each step is one PR. [T] = tests first. [WRITE] = touches DB write paths. Work i
    - A nightly root cron.
    - A proven restore into a scratch DB.
    - A README backup and restore section.
+   - **Restores run as the app role** (`liftlog_app` for prod, `liftlog_test_app` for staging):
+     - `createdb -O <role>` as `postgres` through peer auth on the maintenance DB;
+     - then `pg_restore --no-owner --no-acl` as the role over TCP, with `PGPASSWORD` from `backend/.env`.
+     - Restoring as `postgres` leaves every table owned by `postgres`, and the app gets "permission denied".
+     - Staging restores end with `/root/liftlog-db-rotation.sh reown-staging`.
 2. **Git hygiene.**
    - Extend `.gitignore`: credentials, dumps, backups, `mockups/` and editor files.
    - Move the staging worktree onto a branch from `origin/main`.
@@ -96,4 +102,5 @@ Each step is one PR. [T] = tests first. [WRITE] = touches DB write paths. Work i
 - **iOS share must happen inside the user gesture.** Don't add an `await` before `navigator.share` when moving code.
 - **The front end is live from disk.** Any edit on the prod checkout ships immediately. Staging reflects the checked-out branch.
 - **Tests must never touch prod.** Every test helper checks that the DB name ends in `_test`.
+- **DB objects must stay owned by the app role.** Run migrations and restores as `liftlog_app`/`liftlog_test_app`, never as `postgres`.
 - **The remote is public.** Never commit `.env`, `TEST_CREDENTIALS.txt`, dumps or anything with real data.

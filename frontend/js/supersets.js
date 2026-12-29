@@ -46,7 +46,10 @@ export function normalizeGroups(list, makeId, field = 'supersetId') {
   let i = 0;
   while (i < list.length) {
     const g = keyOf(list[i], field);
-    if (g === null) { i++; continue; }
+    if (g === null) {
+      i++;
+      continue;
+    }
     let j = i;
     while (j + 1 < list.length && keyOf(list[j + 1], field) === g) j++;
     let want = g;
@@ -60,11 +63,11 @@ export function normalizeGroups(list, makeId, field = 'supersetId') {
 }
 
 // "Dips + Push-Up"
-export const supersetTitle = (exs) => exs.map(e => e.name).join(' + ');
+export const supersetTitle = (exs) => exs.map((e) => e.name).join(' + ');
 
 // The unit (index into units) holding exercise `id`.
 export function unitIndexOf(units, id) {
-  return units.findIndex(u => u.exercises.some(e => e.id === id));
+  return units.findIndex((u) => u.exercises.some((e) => e.id === id));
 }
 
 // Link the unit holding `leftId` with the unit right after it. The joined
@@ -81,7 +84,7 @@ export function linkWithNext(list, leftId, newId, field = 'supersetId') {
 // Cut a group between exercise `rightId` and the one before it: the part from
 // `rightId` on gets `newId` (a part of one is just an exercise again).
 export function unlinkBefore(list, rightId, newId, field = 'supersetId') {
-  const k = list.findIndex(e => e.id === rightId);
+  const k = list.findIndex((e) => e.id === rightId);
   if (k <= 0) return false;
   const g = keyOf(list[k], field);
   if (g === null || keyOf(list[k - 1], field) !== g) return false;
@@ -99,10 +102,11 @@ export function splitGroup(list, g, field = 'supersetId') {
 // new list (a superset moves as one block), or null if it can't move.
 export function moveUnit(list, id, dir, field = 'supersetId') {
   const units = supersetUnits(list, field);
-  const i = unitIndexOf(units, id), j = i + dir;
+  const i = unitIndexOf(units, id),
+    j = i + dir;
   if (i < 0 || j < 0 || j >= units.length) return null;
   [units[i], units[j]] = [units[j], units[i]];
-  return units.flatMap(u => u.exercises);
+  return units.flatMap((u) => u.exercises);
 }
 
 // Insert `item` right after the unit holding `anchorId` (mutates; returns the index).
@@ -127,18 +131,18 @@ export function supersetMap(list) {
 // (it replaced one mid-superset by a swap) starts at round k + 1.
 const offsetOf = (e) => (e && e.roundOffset > 0 ? e.roundOffset : 0);
 export function supersetRoundCount(exs) {
-  return Math.max(0, ...exs.map(e => offsetOf(e) + (e.sets || []).length));
+  return Math.max(0, ...exs.map((e) => offsetOf(e) + (e.sets || []).length));
 }
 export function supersetRounds(exs) {
   const n = supersetRoundCount(exs);
   const rounds = [];
   for (let i = 0; i < n; i++) {
-    const cells = exs.map(e => {
+    const cells = exs.map((e) => {
       const k = i - offsetOf(e);
       const set = k >= 0 ? (e.sets || [])[k] : null;
       return set ? { ex: e, set, k } : null;
     });
-    rounds.push({ index: i, cells, half: cells.some(c => !c) });
+    rounds.push({ index: i, cells, half: cells.some((c) => !c) });
   }
   return rounds;
 }
@@ -152,17 +156,19 @@ export function supersetRounds(exs) {
 // -> [{ id, add }] with add > 0, in group order.
 const rowsOf = (e) => offsetOf(e) + (e.sets || []).length;
 export function joinTopUps(exs, joinerId) {
-  const rest = exs.filter(e => e.id !== joinerId);
+  const rest = exs.filter((e) => e.id !== joinerId);
   const forJoiner = Math.max(1, supersetRoundCount(rest));
   const all = Math.max(forJoiner, supersetRoundCount(exs));
-  return exs.map(e => {
-    const want = e.id === joinerId ? forJoiner : rowsOf(e) === 0 ? all : 0;
-    return { id: e.id, add: Math.max(0, want - rowsOf(e)) };
-  }).filter(x => x.add > 0);
+  return exs
+    .map((e) => {
+      const want = e.id === joinerId ? forJoiner : rowsOf(e) === 0 ? all : 0;
+      return { id: e.id, add: Math.max(0, want - rowsOf(e)) };
+    })
+    .filter((x) => x.add > 0);
 }
 
 // A round is done when every set in it is saved.
-export const roundDone = (r) => r.cells.every(c => !c || !!c.set.savedAt);
+export const roundDone = (r) => r.cells.every((c) => !c || !!c.set.savedAt);
 
 // Weight to suggest for set `i` of `ex`: the weight of its previous round
 // (typed or saved), when that was > 0. Else null (the row's own target, if
@@ -184,7 +190,7 @@ export function carryFills(list) {
     for (const ex of u.exercises) {
       (ex.sets || []).forEach((s, k) => {
         if (s.savedAt || !hasMain(s) || setFieldNumber(s.weight) !== null) return;
-        if (!hasWeight(ex.tracks)) return;   // logs no weight (time only, cardio)
+        if (!hasWeight(ex.tracks)) return; // logs no weight (time only, cardio)
         const w = carryWeight(ex, k);
         if (w > 0) out.push({ exId: ex.id, setId: s.id, weight: w });
       });
@@ -200,7 +206,8 @@ export function roundCell(set, ex = null) {
   if (!set) return '—';
   if (ex && isCardio(ex.tracks)) return fmtCardioSet(set, ex.unit);
   if (parseDuration(set.duration) > 0) return fmtTimedSet(set);
-  const r = setFieldNumber(set.reps), w = setFieldNumber(set.weight);
+  const r = setFieldNumber(set.reps),
+    w = setFieldNumber(set.weight);
   if (!(r > 0) && !(w > 0)) return '—';
   return w > 0 ? `${r > 0 ? r : 0} × ${Math.round(w * 100) / 100}` : String(r);
 }

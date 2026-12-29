@@ -22,7 +22,10 @@ function supersetFixes(rows, makeId = newGroupId) {
   let i = 0;
   while (i < rows.length) {
     const gid = rows[i].superset_id;
-    if (gid == null) { i++; continue; }
+    if (gid == null) {
+      i++;
+      continue;
+    }
     let j = i;
     while (j + 1 < rows.length && rows[j + 1].superset_id === gid) j++;
     const run = rows.slice(i, j + 1);
@@ -43,7 +46,7 @@ async function normalizeSupersets(db, sessionId) {
   const r = await db.query(
     `SELECT id, superset_id FROM session_exercises WHERE session_id = $1
       ORDER BY position ASC, created_at ASC, id ASC`,
-    [sessionId]
+    [sessionId],
   );
   const fixes = supersetFixes(r.rows);
   for (const [id, gid] of fixes) {
@@ -51,7 +54,8 @@ async function normalizeSupersets(db, sessionId) {
     await db.query(
       `UPDATE session_exercises SET superset_id = $1, round_offset = CASE WHEN $1::text IS NULL THEN NULL ELSE round_offset END
         WHERE id = $2 AND session_id = $3`,
-      [gid, id, sessionId]);
+      [gid, id, sessionId],
+    );
   }
   return fixes.size;
 }
@@ -64,10 +68,9 @@ async function renumberPositions(db, sessionId) {
        FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY position ASC, created_at ASC, id ASC) AS rn
                FROM session_exercises WHERE session_id = $1) o
       WHERE se.id = o.id AND se.position IS DISTINCT FROM o.rn - 1`,
-    [sessionId]
+    [sessionId],
   );
 }
-
 
 // Validate PUT /order's `supersets` ({ exId: groupId } for linked exercises;
 // an exercise not in it is not linked) against the new order `ids`.
@@ -77,9 +80,10 @@ function parseSupersetMap(raw, ids) {
     return { error: 'supersets must be an object of exercise id -> group id' };
   }
   const idSet = new Set(ids);
-  const map = new Map(ids.map(id => [id, null]));
+  const map = new Map(ids.map((id) => [id, null]));
   for (const [exId, gid] of Object.entries(raw)) {
-    if (!idSet.has(exId)) return { error: 'supersets names an exercise that is not in the list', code: 'order_mismatch' };
+    if (!idSet.has(exId))
+      return { error: 'supersets names an exercise that is not in the list', code: 'order_mismatch' };
     if (gid === null) continue;
     if (typeof gid !== 'string' || !GROUP_ID_RE.test(gid)) return { error: 'bad superset group id' };
     map.set(exId, gid);
@@ -91,7 +95,8 @@ function parseSupersetMap(raw, ids) {
     const g = map.get(id);
     if (g !== prev) {
       if (prev !== null) closed.add(prev);
-      if (g !== null && closed.has(g)) return { error: 'a superset must be exercises next to each other', code: 'superset_split' };
+      if (g !== null && closed.has(g))
+        return { error: 'a superset must be exercises next to each other', code: 'superset_split' };
     }
     prev = g;
   }

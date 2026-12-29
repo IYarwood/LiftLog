@@ -7,7 +7,8 @@ const { canDrop } = require('../db/drops');
 
 // A library row as the API sends it: `unit` only for a cardio exercise.
 const libOut = (r) => ({
-  group: r.muscle_group ?? null, tracks: tracksOf(r.tracks),
+  group: r.muscle_group ?? null,
+  tracks: tracksOf(r.tracks),
   ...(isCardio(r.tracks) ? { unit: unitOf(r.distance_unit) } : {}),
 });
 
@@ -47,7 +48,7 @@ async function followTracks(client, name, tracks, unit, userId) {
        target_distance = CASE WHEN $7::boolean AND f.same_unit THEN st.target_distance ELSE NULL END,
        target_incline  = CASE WHEN $7::boolean THEN st.target_incline ELSE NULL END
       FROM f WHERE st.session_exercise_id = f.id`,
-    [name, t, userId, isTimed(t), hasWeightT(t), u, isCardio(t)]
+    [name, t, userId, isTimed(t), hasWeightT(t), u, isCardio(t)],
   );
   // Drop sets are only for exercises that log a weight (db/drops.js): a
   // planned drop row of an exercise that now logs time only / cardio goes.
@@ -58,7 +59,8 @@ async function followTracks(client, name, tracks, unit, userId) {
         WHERE st.session_exercise_id = se.id AND s.id = se.session_id
           AND s.finished_at IS NULL AND s.user_id = $2 AND lower(se.name) = lower($1)
           AND se.tracks = $3 AND st.parent_set_id IS NOT NULL AND st.saved_at IS NULL`,
-      [name, userId, t]);
+      [name, userId, t],
+    );
   }
 }
 const hasWeightT = (t) => fieldsOf(t).includes('weight');
@@ -72,12 +74,14 @@ const hasWeightT = (t) => fieldsOf(t).includes('weight');
 // 'time_weight', 'cardio'. A cardio exercise also has `unit` ('mi' | 'km' | 'm').
 router.get('/', async (req, res) => {
   try {
-    const result = await pool.query('SELECT name, muscle_group, tracks, distance_unit FROM exercises ORDER BY name ASC');
+    const result = await pool.query(
+      'SELECT name, muscle_group, tracks, distance_unit FROM exercises ORDER BY name ASC',
+    );
     const g = String(req.query.groups ?? '').toLowerCase();
     if (g && g !== '0' && g !== 'false') {
-      return res.json(result.rows.map(r => ({ name: r.name, ...libOut(r) })));
+      return res.json(result.rows.map((r) => ({ name: r.name, ...libOut(r) })));
     }
-    res.json(result.rows.map(r => r.name));
+    res.json(result.rows.map((r) => r.name));
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to fetch exercises' });
@@ -112,14 +116,15 @@ router.post('/', async (req, res) => {
        SELECT $1::text, $2::text, $3::text, $4::text WHERE NOT EXISTS (SELECT 1 FROM exercises WHERE lower(name) = lower($1::text))
        ON CONFLICT DO NOTHING
        RETURNING name, muscle_group, tracks, distance_unit`,
-      [name, group ?? null, tracks ?? null, tracks === 'cardio' ? unit ?? null : null]   // a unit only on cardio
+      [name, group ?? null, tracks ?? null, tracks === 'cardio' ? (unit ?? null) : null], // a unit only on cardio
     );
     if (ins.rows.length) {
       const r = ins.rows[0];
       return res.json({ ok: true, name: r.name, ...libOut(r) });
     }
     const existing = await pool.query(
-      'SELECT name, muscle_group, tracks, distance_unit FROM exercises WHERE lower(name) = lower($1) LIMIT 1', [name]
+      'SELECT name, muscle_group, tracks, distance_unit FROM exercises WHERE lower(name) = lower($1) LIMIT 1',
+      [name],
     );
     const ex = existing.rows[0];
     res.status(409).json({
@@ -160,9 +165,16 @@ router.patch('/:name', async (req, res) => {
   if (uErr) return res.status(400).json({ error: uErr });
   // Only the columns whose field was sent: [cols, params], placeholders from $start.
   const setCols = (start) => {
-    const cols = [], params = [];
-    if (group !== undefined) { params.push(group); cols.push(`muscle_group = $${start + params.length - 1}`); }
-    if (tracks !== undefined) { params.push(tracks); cols.push(`tracks = $${start + params.length - 1}`); }
+    const cols = [],
+      params = [];
+    if (group !== undefined) {
+      params.push(group);
+      cols.push(`muscle_group = $${start + params.length - 1}`);
+    }
+    if (tracks !== undefined) {
+      params.push(tracks);
+      cols.push(`tracks = $${start + params.length - 1}`);
+    }
     // A unit is only kept on a cardio row (the new type if sent, else the stored one).
     if (unit !== undefined) {
       params.push(unit);
@@ -179,7 +191,9 @@ router.patch('/:name', async (req, res) => {
     try {
       const [cols, params] = setCols(2);
       const upd = await pool.query(
-        `UPDATE exercises SET ${cols.join(', ')} WHERE name = $1 RETURNING name, muscle_group, tracks, distance_unit`, [req.params.name, ...params]);
+        `UPDATE exercises SET ${cols.join(', ')} WHERE name = $1 RETURNING name, muscle_group, tracks, distance_unit`,
+        [req.params.name, ...params],
+      );
       if (!upd.rowCount) return res.status(404).json({ error: 'exercise not found' });
       const r = upd.rows[0];
       if (follows) await followTracks(pool, r.name, r.tracks, r.distance_unit, req.userId);
@@ -196,15 +210,17 @@ router.patch('/:name', async (req, res) => {
     const cur = await pool.query('SELECT id FROM exercises WHERE name = $1', [oldName]);
     if (!cur.rows.length) return res.status(404).json({ error: 'exercise not found' });
     const id = cur.rows[0].id;
-    const clash = await pool.query(
-      'SELECT 1 FROM exercises WHERE lower(name) = lower($1) AND id <> $2 LIMIT 1',
-      [name, id]
-    );
+    const clash = await pool.query('SELECT 1 FROM exercises WHERE lower(name) = lower($1) AND id <> $2 LIMIT 1', [
+      name,
+      id,
+    ]);
     if (clash.rows.length) return res.status(409).json({ error: 'an exercise with that name already exists' });
     const [cols, params] = setCols(3);
     const upd = await pool.query(
-      `UPDATE exercises SET ${['name = $1', ...cols].join(', ')} WHERE id = $2 RETURNING muscle_group, tracks, distance_unit`, [name, id, ...params]);
-    if (!upd.rowCount) return res.status(404).json({ error: 'exercise not found' });  // deleted meanwhile
+      `UPDATE exercises SET ${['name = $1', ...cols].join(', ')} WHERE id = $2 RETURNING muscle_group, tracks, distance_unit`,
+      [name, id, ...params],
+    );
+    if (!upd.rowCount) return res.status(404).json({ error: 'exercise not found' }); // deleted meanwhile
     const r = upd.rows[0];
     // live workouts hold the name they were added with
     if (follows) await followTracks(pool, oldName, r.tracks, r.distance_unit, req.userId);

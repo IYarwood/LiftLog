@@ -9,7 +9,7 @@ const { pathToFileURL } = require('node:url');
 const { parseSetFields } = require('../src/validation/setFields');
 
 const frontend = (f) => import(pathToFileURL(path.resolve(__dirname, '../../frontend/js', f)).href);
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 afterEach(() => mock.restoreAll());
 
 test('fieldSaveValue: valid → value, blank → null (clear), invalid → undefined (send nothing)', async () => {
@@ -28,8 +28,27 @@ test('client and server agree on which values are valid', async () => {
   const { setFieldError } = await frontend('setFields.js');
   const cases = {
     reps: ['0', '1', '9999', '10000', '1.5', '-1', '1e3', 'abc', '0x10', '+5', ' 8 '],
-    weight: ['0', '225', '225.5', '102.25', '9999.99', '9999.995', '10000', '12345', '-5', '1e3', 'abc',
-      '0x10', '0b11', '+5', '.5', '225.', '.', '1.2.3', 'Infinity'],
+    weight: [
+      '0',
+      '225',
+      '225.5',
+      '102.25',
+      '9999.99',
+      '9999.995',
+      '10000',
+      '12345',
+      '-5',
+      '1e3',
+      'abc',
+      '0x10',
+      '0b11',
+      '+5',
+      '.5',
+      '225.',
+      '.',
+      '1.2.3',
+      'Infinity',
+    ],
   };
   for (const [field, vals] of Object.entries(cases)) {
     for (const v of vals) {
@@ -68,20 +87,23 @@ test('repro 1: typing 22555 (fast) stores nothing, not 2255', async () => {
   await h.type('weight', '22555');
   assert.strictEqual(await h.q.flushAll(), true);
   assert.strictEqual(h.server.weight, null);
-  assert.ok(!h.sends.some(f => f.weight === '2255'), JSON.stringify(h.sends));
+  assert.ok(!h.sends.some((f) => f.weight === '2255'), JSON.stringify(h.sends));
 });
 
 test('repro 1, typed slowly: 2255 was saved during a pause; 22555 sends nothing more', async () => {
   const h = await harness({ delay: 10 });
-  await h.type('weight', '2255', 30);        // each keystroke saved
+  await h.type('weight', '2255', 30); // each keystroke saved
   assert.strictEqual(h.server.weight, '2255');
   const before = h.sends.length;
   h.sends.length = 0;
-  await h.type('weight', '22555');           // the extra "5" makes it invalid
+  await h.type('weight', '22555'); // the extra "5" makes it invalid
   await h.q.flushAll();
   assert.ok(before > 0);
-  assert.deepStrictEqual(h.sends.filter(f => f.weight !== '2' && f.weight !== '22' && f.weight !== '225' && f.weight !== '2255'), []);
-  assert.ok(!h.sends.some(f => f.weight === null), 'invalid never clears');
+  assert.deepStrictEqual(
+    h.sends.filter((f) => f.weight !== '2' && f.weight !== '22' && f.weight !== '225' && f.weight !== '2255'),
+    [],
+  );
+  assert.ok(!h.sends.some((f) => f.weight === null), 'invalid never clears');
 });
 
 // Tester FAIL on PR #15: an invalid value used to be saved as null, wiping a
@@ -90,7 +112,7 @@ test('typing 1,000 or 22,5,5 over a stored 225.5 keeps 225.5 (red, nothing sent)
   const { setFieldError, WEIGHT_FORMAT_MSG } = await frontend('setFields.js');
   for (const text of ['1,000', '22,5,5']) {
     const h = await harness({ stored: { weight: 225.5 } });
-    await h.type('weight', text);            // fast: earlier keystrokes still queued
+    await h.type('weight', text); // fast: earlier keystrokes still queued
     assert.strictEqual(await h.q.flushAll(), true);
     assert.strictEqual(h.server.weight, 225.5, text);
     assert.deepStrictEqual(h.sends, [], text);
@@ -139,7 +161,7 @@ test('repro 2: typing 12345 then clearing the field stores null, not 1234', asyn
   h.clear('weight');
   await h.q.flushAll();
   assert.strictEqual(h.server.weight, null);
-  assert.ok(!h.sends.some(f => f.weight === '1234'), JSON.stringify(h.sends));
+  assert.ok(!h.sends.some((f) => f.weight === '1234'), JSON.stringify(h.sends));
 });
 
 test('reps 1.5 stores nothing, not 1', async () => {
@@ -156,15 +178,18 @@ test('the earlier valid value failing in flight is not retried once the field we
     delay: 5,
     sendImpl: async (fields) => {
       await sleep(30);
-      if (failFirst) { failFirst = false; throw new Error('offline'); }
+      if (failFirst) {
+        failFirst = false;
+        throw new Error('offline');
+      }
     },
   });
   await h.type('weight', '2255');
-  await sleep(15);                            // "2255" in flight, about to fail
+  await sleep(15); // "2255" in flight, about to fail
   await h.type('weight', '22555');
   assert.strictEqual(await h.q.flushAll(), true);
   assert.strictEqual(h.server.weight, null);
-  assert.ok(!h.sends.some(f => f.weight === '2255'), JSON.stringify(h.sends));
+  assert.ok(!h.sends.some((f) => f.weight === '2255'), JSON.stringify(h.sends));
 });
 
 test('a valid value typed after an invalid one is saved normally', async () => {
@@ -206,11 +231,16 @@ test('typing "225,5" over a stored weight ends with 225.5 stored, never cleared'
   const { createSaveQueue } = await frontend('saveQueue.js');
   const { fieldSaveValue } = await frontend('setFields.js');
   const server = { weight: 200 };
-  const q = createSaveQueue(async (t, f) => { Object.assign(server, parseSetFields(f).fields); }, 5);
+  const q = createSaveQueue(async (t, f) => {
+    Object.assign(server, parseSetFields(f).fields);
+  }, 5);
   const target = { sessionId: 'A', exId: 'e', setId: 's1' };
   for (const text of ['2', '22', '225', '225,', '225,5']) {
     q.schedule('s1', target, { weight: fieldSaveValue('weight', text) });
-    if (text === '225,') { await q.flushAll(); assert.strictEqual(server.weight, 225); }
+    if (text === '225,') {
+      await q.flushAll();
+      assert.strictEqual(server.weight, 225);
+    }
   }
   await q.flushAll();
   assert.strictEqual(server.weight, 225.5);
@@ -220,11 +250,16 @@ test('edit draft: a comma decimal is a change to 225.5, not a blank', async () =
   const { draftChanges } = await frontend('editDraft.js');
   const orig = { exercises: [{ id: 'e', sets: [{ id: 's', reps: 5, weight: 200 }] }] };
   const draft = { exercises: [{ id: 'e', sets: [{ id: 's', reps: 5, weight: '225,5' }] }] };
-  assert.deepStrictEqual(draftChanges(orig, draft), { patches: [{ exId: 'e', setId: 's', fields: { weight: 225.5 } }], invalid: [] });
+  assert.deepStrictEqual(draftChanges(orig, draft), {
+    patches: [{ exId: 'e', setId: 's', fields: { weight: 225.5 } }],
+    invalid: [],
+  });
 });
 
 test('savedPlaceholder: a saved row never shows a target / carried weight placeholder', async () => {
-  const { savedPlaceholder } = await import(require('node:url').pathToFileURL(require('node:path').resolve(__dirname, '../../frontend/js/setFields.js')).href);
+  const { savedPlaceholder } = await import(
+    require('node:url').pathToFileURL(require('node:path').resolve(__dirname, '../../frontend/js/setFields.js')).href
+  );
   assert.strictEqual(savedPlaceholder('weight'), '—');
   assert.strictEqual(savedPlaceholder('reps'), '—');
   assert.strictEqual(savedPlaceholder('distance'), '—');
@@ -232,7 +267,10 @@ test('savedPlaceholder: a saved row never shows a target / carried weight placeh
 });
 
 test('index.html: a row marked saved in place (retried save) drops its placeholder and target classes', () => {
-  const html = require('node:fs').readFileSync(require('node:path').resolve(__dirname, '../../frontend/index.html'), 'utf8');
+  const html = require('node:fs').readFileSync(
+    require('node:path').resolve(__dirname, '../../frontend/index.html'),
+    'utf8',
+  );
   const i = html.indexOf('function markRowSaved(setId, st)');
   assert.ok(i > 0);
   const body = html.slice(i, html.indexOf('\n}\n', i));

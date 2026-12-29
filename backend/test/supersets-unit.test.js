@@ -22,7 +22,15 @@ test('supersetFixes: the same id in two separate runs becomes two groups', () =>
 test('parseSupersetMap: contiguous groups, singles dropped, errors', () => {
   const ids = ['x', 'y', 'z', 'w'];
   const m = parseSupersetMap({ x: 'g', y: 'g', w: 'h' }, ids);
-  assert.deepStrictEqual([...m.map], [['x', 'g'], ['y', 'g'], ['z', null], ['w', null]]);
+  assert.deepStrictEqual(
+    [...m.map],
+    [
+      ['x', 'g'],
+      ['y', 'g'],
+      ['z', null],
+      ['w', null],
+    ],
+  );
   assert.strictEqual(parseSupersetMap({ x: 'g', z: 'g' }, ids).code, 'superset_split');
   assert.strictEqual(parseSupersetMap({ q: 'g' }, ids).code, 'order_mismatch');
   assert.ok(parseSupersetMap({ x: 5 }, ids).error);
@@ -31,12 +39,33 @@ test('parseSupersetMap: contiguous groups, singles dropped, errors', () => {
 });
 
 test('numberGroups: neighbours with the same key, numbered in order', () => {
-  assert.deepStrictEqual(numberGroups(['a', 'a', null, 'b', 'b', 'b', 'c', 'a', 'a']), [1, 1, null, 2, 2, 2, null, 3, 3]);
+  assert.deepStrictEqual(numberGroups(['a', 'a', null, 'b', 'b', 'b', 'c', 'a', 'a']), [
+    1,
+    1,
+    null,
+    2,
+    2,
+    2,
+    null,
+    3,
+    3,
+  ]);
 });
 test('parsePlan: superset only on linked exercises; bad value refused', () => {
-  const { plan } = parsePlan({ kind: 'routine', name: 'R', exercises: [
-    { name: 'dips', sets: 3, reps: 10, superset: 1 }, { name: 'push-up', sets: 3, reps: 10, superset: 1 },
-    { name: 'row', sets: 3, reps: 8, superset: 2 }] });
-  assert.deepStrictEqual(plan.exercises.map(e => e.superset), [1, 1, undefined]);
-  assert.ok(parsePlan({ kind: 'routine', name: 'R', exercises: [{ name: 'a', sets: 1, reps: 1, superset: [] }] }).error);
+  const { plan } = parsePlan({
+    kind: 'routine',
+    name: 'R',
+    exercises: [
+      { name: 'dips', sets: 3, reps: 10, superset: 1 },
+      { name: 'push-up', sets: 3, reps: 10, superset: 1 },
+      { name: 'row', sets: 3, reps: 8, superset: 2 },
+    ],
+  });
+  assert.deepStrictEqual(
+    plan.exercises.map((e) => e.superset),
+    [1, 1, undefined],
+  );
+  assert.ok(
+    parsePlan({ kind: 'routine', name: 'R', exercises: [{ name: 'a', sets: 1, reps: 1, superset: [] }] }).error,
+  );
 });

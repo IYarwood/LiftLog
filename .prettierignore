@@ -1,0 +1,11 @@
+# Prettier is for .js only (REFACTOR_PLAN step 5). Never .html: index.html and
+# login.html hold inline markup, CSS and the app script, and are hand-edited.
+*.html
+*.css
+*.md
+*.json
+*.yml
+*.yaml
+package-lock.json
+mockups/
+e2e/baselines/

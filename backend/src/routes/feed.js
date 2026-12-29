@@ -3,7 +3,7 @@ const pool = require('../db/pool');
 const { parsePage, pageResponse, CURSOR_TS } = require('../db/paging');
 const { upcomingPlansOf } = require('../db/plans');
 
-const FEED_PLAN_DAYS = 7;   // "planned" strip: friends' plans for today + the next 6 days
+const FEED_PLAN_DAYS = 7; // "planned" strip: friends' plans for today + the next 6 days
 
 // GET /api/feed?before=&limit= — FINISHED sessions of all accepted friends,
 // newest first, each tagged with the friend's username. Keyset-paginated.
@@ -27,7 +27,7 @@ router.get('/', async (req, res) => {
           AND s.finished_at IS NOT NULL ${cursorSql}
         ORDER BY s.finished_at DESC, s.id DESC
         LIMIT $2`,
-      params
+      params,
     );
     res.json(await pageResponse(r.rows, page.limit));
   } catch (err) {
@@ -45,9 +45,14 @@ router.get('/planned', async (req, res) => {
       `SELECT CASE WHEN requester_id = $1 THEN addressee_id ELSE requester_id END AS id
          FROM friendships
         WHERE status = 'accepted' AND (requester_id = $1 OR addressee_id = $1)`,
-      [req.userId]
+      [req.userId],
     );
-    res.json({ items: await upcomingPlansOf(f.rows.map(r => r.id), { days: FEED_PLAN_DAYS }) });
+    res.json({
+      items: await upcomingPlansOf(
+        f.rows.map((r) => r.id),
+        { days: FEED_PLAN_DAYS },
+      ),
+    });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to fetch planned workouts' });

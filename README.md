@@ -20,6 +20,14 @@ All tests run only against a database whose name ends in `_test`, which is `lift
   - It uses a local server on a random port and never touches staging.
   - Screenshots are compared with `e2e/baselines/`. After an intended UI change, run `npm run update-baselines` and look at the new PNGs before committing them.
 
+## Formatting and lint
+
+Dev tooling lives in the root `package.json` (run `npm install` once at the repo root). It is never needed at runtime.
+
+- `npm run format` runs Prettier on `.js` files only (`.prettierrc`; `.prettierignore` keeps it off `.html`, `.css`, `.md` and `.json`). `npm run format:check` checks without writing.
+- `npm run lint` runs ESLint (`eslint.config.js`, the recommended rules). Existing findings are warnings for now.
+- The bulk-format commit is listed in `.git-blame-ignore-revs`. To skip it in `git blame`, run `git config blame.ignoreRevsFile .git-blame-ignore-revs` once. GitHub's blame view skips it automatically.
+
 ## Backups
 
 `scripts/backup-db.sh` takes a `pg_dump -Fc` of the live DB. It reads `DATABASE_URL` from `backend/.env` and passes the password through `PGPASSWORD`, never on the command line.

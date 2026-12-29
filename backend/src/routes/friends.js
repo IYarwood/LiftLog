@@ -31,7 +31,7 @@ async function findFriendship(a, b) {
     `SELECT * FROM friendships
       WHERE (requester_id = $1 AND addressee_id = $2)
          OR (requester_id = $2 AND addressee_id = $1)`,
-    [a, b]
+    [a, b],
   );
   return r.rows[0] || null;
 }
@@ -47,7 +47,7 @@ async function acceptedFriendId(userId, username) {
         AND ((f.requester_id = $1 AND f.addressee_id = u.id)
           OR (f.addressee_id = $1 AND f.requester_id = u.id))
       WHERE u.username = $2`,
-    [userId, username]
+    [userId, username],
   );
   return r.rows.length ? r.rows[0].id : null;
 }
@@ -65,7 +65,7 @@ router.get('/', async (req, res) => {
          JOIN users u ON u.id = CASE WHEN f.requester_id = $1 THEN f.addressee_id ELSE f.requester_id END
         WHERE f.requester_id = $1 OR f.addressee_id = $1
         ORDER BY u.username ASC`,
-      [req.userId]
+      [req.userId],
     );
     const out = { friends: [], incoming: [], outgoing: [] };
     for (const row of r.rows) {
@@ -97,14 +97,20 @@ router.get('/search', async (req, res) => {
         WHERE u.id <> $1 AND u.username LIKE $2
         ORDER BY (u.username = $3) DESC, u.username ASC
         LIMIT ${SEARCH_LIMIT}`,
-      [req.userId, pattern, q]
+      [req.userId, pattern, q],
     );
-    res.json(r.rows.map(row => ({
-      username: row.username,
-      status: !row.status ? 'none'
-        : row.status === 'accepted' ? 'friends'
-        : row.requester_id === req.userId ? 'outgoing' : 'incoming',
-    })));
+    res.json(
+      r.rows.map((row) => ({
+        username: row.username,
+        status: !row.status
+          ? 'none'
+          : row.status === 'accepted'
+            ? 'friends'
+            : row.requester_id === req.userId
+              ? 'outgoing'
+              : 'incoming',
+      })),
+    );
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Search failed' });
@@ -124,19 +130,17 @@ router.post('/requests', async (req, res) => {
     const existing = await findFriendship(req.userId, otherId);
     if (existing) {
       if (existing.status === 'accepted') return res.status(409).json({ error: 'Already friends', status: 'friends' });
-      if (existing.requester_id === req.userId) return res.status(409).json({ error: 'Request already sent', status: 'outgoing' });
+      if (existing.requester_id === req.userId)
+        return res.status(409).json({ error: 'Request already sent', status: 'outgoing' });
       await pool.query(
         `UPDATE friendships SET status = 'accepted', accepted_at = NOW() WHERE id = $1 AND status = 'pending'`,
-        [existing.id]
+        [existing.id],
       );
       return res.json({ ok: true, status: 'friends' });
     }
 
     try {
-      await pool.query(
-        'INSERT INTO friendships (requester_id, addressee_id) VALUES ($1, $2)',
-        [req.userId, otherId]
-      );
+      await pool.query('INSERT INTO friendships (requester_id, addressee_id) VALUES ($1, $2)', [req.userId, otherId]);
     } catch (err) {
       if (err.code === '23505') return res.status(409).json({ error: 'Request already exists' }); // raced
       throw err;
@@ -156,7 +160,7 @@ router.post('/requests/:username/accept', async (req, res) => {
          FROM users u
         WHERE u.username = $2 AND f.requester_id = u.id
           AND f.addressee_id = $1 AND f.status = 'pending'`,
-      [req.userId, normUsername(req.params.username)]
+      [req.userId, normUsername(req.params.username)],
     );
     if (r.rowCount === 0) return res.status(404).json({ error: 'No pending request' });
     res.json({ ok: true, status: 'friends' });
@@ -176,7 +180,7 @@ router.delete('/requests/:username', async (req, res) => {
         WHERE u.username = $2 AND f.status = 'pending'
           AND ((f.requester_id = $1 AND f.addressee_id = u.id)
             OR (f.addressee_id = $1 AND f.requester_id = u.id))`,
-      [req.userId, normUsername(req.params.username)]
+      [req.userId, normUsername(req.params.username)],
     );
     if (r.rowCount === 0) return res.status(404).json({ error: 'No pending request' });
     res.json({ ok: true });
@@ -195,7 +199,7 @@ router.delete('/:username', async (req, res) => {
         WHERE u.username = $2 AND f.status = 'accepted'
           AND ((f.requester_id = $1 AND f.addressee_id = u.id)
             OR (f.addressee_id = $1 AND f.requester_id = u.id))`,
-      [req.userId, normUsername(req.params.username)]
+      [req.userId, normUsername(req.params.username)],
     );
     if (r.rowCount === 0) return res.status(404).json({ error: 'Not friends' });
     res.json({ ok: true });
@@ -227,7 +231,7 @@ router.get('/:username/sessions', async (req, res) => {
         WHERE s.user_id = $1 AND s.finished_at IS NOT NULL ${cursorSql}
         ORDER BY s.finished_at DESC, s.id DESC
         LIMIT $2`,
-      params
+      params,
     );
     const body = await pageResponse(r.rows, page.limit);
     for (const it of body.items) it.username = username;
@@ -259,10 +263,10 @@ router.get('/:username/sessions/:id', async (req, res) => {
     const username = normUsername(req.params.username);
     const friendId = await acceptedFriendId(req.userId, username);
     if (!friendId) return res.status(404).json({ error: 'Not found' });
-    const r = await pool.query(
-      'SELECT * FROM sessions WHERE id = $1 AND user_id = $2 AND finished_at IS NOT NULL',
-      [req.params.id, friendId]
-    );
+    const r = await pool.query('SELECT * FROM sessions WHERE id = $1 AND user_id = $2 AND finished_at IS NOT NULL', [
+      req.params.id,
+      friendId,
+    ]);
     if (!r.rows.length) return res.status(404).json({ error: 'Not found' });
     const [session] = await hydrateSessions(r.rows);
     session.username = username;

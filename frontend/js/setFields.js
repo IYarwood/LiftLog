@@ -10,8 +10,7 @@ export const MAX_REPS = 9999;
 export const MAX_WEIGHT = 9999.99;
 export const SET_LIMITS_MSG = `Reps: whole number 0–${MAX_REPS}. Weight: 0–${MAX_WEIGHT} lb.`;
 
-const isBlank = (val) => val === '' || val === null || val === undefined ||
-  (typeof val === 'string' && !val.trim());
+const isBlank = (val) => val === '' || val === null || val === undefined || (typeof val === 'string' && !val.trim());
 
 // Placeholder a SAVED row's box shows (index.html setRowHtml / dropRowHtml):
 // never a target or carried weight, just "0:00" for a time and "—" otherwise.
@@ -75,8 +74,10 @@ export function setFieldError(field, val, unit) {
 
 // All of a set's errors as one line ('' if none).
 export function setErrorText(s, unit) {
-  return ['reps', 'weight', 'duration', 'distance', 'incline'].map(f => setFieldError(f, s[f], unit))
-    .filter(Boolean).join(' ');
+  return ['reps', 'weight', 'duration', 'distance', 'incline']
+    .map((f) => setFieldError(f, s[f], unit))
+    .filter(Boolean)
+    .join(' ');
 }
 
 // Any field's value as a number: null if blank, NaN if invalid. A duration is
@@ -96,7 +97,7 @@ export function fieldNumber(field, val) {
 export function fieldSaveValue(field, val, unit) {
   if (isBlank(val)) return null;
   if (setFieldError(field, val, unit)) return undefined;
-  if (field === 'duration') return parseDuration(val);   // the server takes seconds
+  if (field === 'duration') return parseDuration(val); // the server takes seconds
   return normalizeSetInput(val);
 }
 
@@ -107,10 +108,12 @@ export function fieldSaveValue(field, val, unit) {
 // is. Both schedule and unschedule bump the field's version, so an older
 // in-flight save of it that fails is not retried.
 export function queueSetFields(queue, key, target, typed, unit) {
-  const send = {}, skip = [];
+  const send = {},
+    skip = [];
   for (const [field, val] of Object.entries(typed)) {
     const v = fieldSaveValue(field, val, unit);
-    if (v === undefined) skip.push(field); else send[field] = v;
+    if (v === undefined) skip.push(field);
+    else send[field] = v;
   }
   if (skip.length) queue.unschedule(key, skip);
   if (Object.keys(send).length) queue.schedule(key, target, send);

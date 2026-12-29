@@ -18,7 +18,7 @@ const BOARD_CTE = `
      WHERE f.status = 'accepted' AND (f.requester_id = $1 OR f.addressee_id = $1)
   )`;
 
-const MAX_OFFSET = 520;   // ~10 years of weeks; anything sane fits
+const MAX_OFFSET = 520; // ~10 years of weeks; anything sane fits
 
 function parseOffset(q) {
   if (q === undefined || q === '') return { offset: 0 };
@@ -42,7 +42,7 @@ async function periodBounds(period, offset, now, tz) {
             to_char(ls, 'YYYY-MM-DD')                                 AS start_date,
             to_char(ls + ('1 ' || $1)::interval - interval '1 day', 'YYYY-MM-DD') AS end_date
        FROM b`,
-    [period, offset, now, tz, P.BASELINE_WEEKS]
+    [period, offset, now, tz, P.BASELINE_WEEKS],
   );
   return r.rows[0];
 }
@@ -55,7 +55,7 @@ async function pointsBoard(viewerId, period, { offset = 0, now = new Date(), tz 
   const usersRes = await pool.query(
     `WITH ${BOARD_CTE}
      SELECT u.id, u.username FROM board JOIN users u ON u.id = board.id`,
-    [viewerId]
+    [viewerId],
   );
 
   // Best e1RM per user per exercise (case-insensitive) in the period, and in
@@ -96,7 +96,7 @@ async function pointsBoard(viewerId, period, { offset = 0, now = new Date(), tz 
        LEFT JOIN exercises ex ON lower(ex.name) = l.key
       GROUP BY l.user_id, l.key, ex.name
      HAVING bool_or(l.in_period)`,
-    [viewerId, bounds.start, bounds.end, bounds.baseline_start, P.E1RM_MIN_REPS, P.E1RM_MAX_REPS]
+    [viewerId, bounds.start, bounds.end, bounds.baseline_start, P.E1RM_MIN_REPS, P.E1RM_MAX_REPS],
   );
 
   // Distinct local calendar days with a finished workout that logged at least
@@ -112,19 +112,20 @@ async function pointsBoard(viewerId, period, { offset = 0, now = new Date(), tz 
         AND EXISTS (SELECT 1 FROM session_exercises se JOIN sets st ON st.session_exercise_id = se.id
                      WHERE se.session_id = s.id AND (st.reps >= 1 OR st.duration_sec >= 1))
       GROUP BY s.user_id`,
-    [viewerId, bounds.start, bounds.end, tz]
+    [viewerId, bounds.start, bounds.end, tz],
   );
 
   const entries = P.buildBoard({
     users: usersRes.rows,
-    lifts: liftsRes.rows.map(r => ({
-      userId: r.user_id, name: r.name,
+    lifts: liftsRes.rows.map((r) => ({
+      userId: r.user_id,
+      name: r.name,
       best: Number(r.best),
       e1rms: (r.e1rms || []).map(Number),
       baseline: r.baseline === null ? null : Number(r.baseline),
       doneBefore: r.done_before === true,
     })),
-    days: new Map(daysRes.rows.map(r => [r.user_id, r.days])),
+    days: new Map(daysRes.rows.map((r) => [r.user_id, r.days])),
     period,
     viewerId,
   });
@@ -160,7 +161,10 @@ async function pointsBoard(viewerId, period, { offset = 0, now = new Date(), tz 
 async function strengthRows(viewerId, key) {
   const params = [viewerId];
   let keySql = '';
-  if (key !== undefined) { params.push(key); keySql = 'AND lower(se.name) = $2'; }
+  if (key !== undefined) {
+    params.push(key);
+    keySql = 'AND lower(se.name) = $2';
+  }
   const r = await pool.query(
     `WITH ${BOARD_CTE},
      per_session AS (
@@ -181,12 +185,18 @@ async function strengthRows(viewerId, key) {
        JOIN users u ON u.id = p.user_id
        LEFT JOIN exercises ex ON lower(ex.name) = p.key
       ORDER BY p.key, p.user_id, p.weight DESC, p.reps DESC, p.finished_at ASC`,
-    params
+    params,
   );
-  return r.rows.map(row => ({
-    key: row.key, name: row.name, userId: row.user_id, username: row.username,
-    sessionId: row.session_id, weight: toWeight(row.weight),
-    reps: row.reps, date: row.finished_at, edited: row.edited === true,
+  return r.rows.map((row) => ({
+    key: row.key,
+    name: row.name,
+    userId: row.user_id,
+    username: row.username,
+    sessionId: row.session_id,
+    weight: toWeight(row.weight),
+    reps: row.reps,
+    date: row.finished_at,
+    edited: row.edited === true,
   }));
 }
 
@@ -210,7 +220,7 @@ function strengthEntry(l, viewerId, extra = {}) {
     // e1RM is shown as extra info only; it's meaningless past 12 reps.
     e1rm: l.reps <= P.E1RM_MAX_REPS ? P.round1(P.e1rm(l.weight, l.reps)) : null,
     date: l.date,
-    edited: l.edited,   // PR comes from a workout edited after finishing
+    edited: l.edited, // PR comes from a workout edited after finishing
     ...extra,
   };
 }
@@ -219,14 +229,17 @@ async function hasFriends(viewerId) {
   const r = await pool.query(
     `SELECT 1 FROM friendships
       WHERE status = 'accepted' AND (requester_id = $1 OR addressee_id = $1) LIMIT 1`,
-    [viewerId]
+    [viewerId],
   );
   return r.rows.length > 0;
 }
 
 // ── Routes ───────────────────────────────────────────────────────────────────
 
-for (const [path, period] of [['/weekly', 'week'], ['/monthly', 'month']]) {
+for (const [path, period] of [
+  ['/weekly', 'week'],
+  ['/monthly', 'month'],
+]) {
   router.get(path, async (req, res) => {
     const o = parseOffset(req.query.offset);
     if (o.error) return res.status(400).json({ error: o.error });
@@ -243,12 +256,12 @@ for (const [path, period] of [['/weekly', 'week'], ['/monthly', 'month']]) {
 // done, with its current holder (null if every top lift is still unverified).
 router.get('/strength', async (req, res) => {
   try {
-    const out = groupByKey(await strengthRows(req.userId)).map(g => {
+    const out = groupByKey(await strengthRows(req.userId)).map((g) => {
       const { ranked, unverified } = P.strengthStandings(g.rows);
       return {
         name: g.name,
         holder: ranked.length ? strengthEntry(ranked[0], req.userId) : null,
-        people: new Set(g.rows.map(r => r.userId)).size,
+        people: new Set(g.rows.map((r) => r.userId)).size,
         unverified: unverified.length,
       };
     });
@@ -269,7 +282,9 @@ router.get('/strength', async (req, res) => {
 // (`unverified`, not ranked). Name matched ignoring case; 404 if nobody on the
 // board has done it.
 router.get('/strength/:exercise', async (req, res) => {
-  const key = String(req.params.exercise || '').trim().toLowerCase();
+  const key = String(req.params.exercise || '')
+    .trim()
+    .toLowerCase();
   if (!key || key.length > 200) return res.status(400).json({ error: 'exercise required' });
   try {
     const rows = await strengthRows(req.userId, key);
@@ -278,8 +293,8 @@ router.get('/strength/:exercise', async (req, res) => {
     res.json({
       name: rows[0].name,
       crownMaxJumpPct: P.CROWN_MAX_JUMP_PCT,
-      entries: ranked.map(l => strengthEntry(l, req.userId)),
-      unverified: unverified.map(l => strengthEntry(l, req.userId, { unverified: true })),
+      entries: ranked.map((l) => strengthEntry(l, req.userId)),
+      unverified: unverified.map((l) => strengthEntry(l, req.userId, { unverified: true })),
     });
   } catch (err) {
     console.error(err);

@@ -14,7 +14,7 @@ const { canDrop, MAX_DROPS } = require('../db/drops');
 // Plans never touch sessions/sets until started, so they can't count toward
 // stats, PRs, streaks or the leaderboard.
 
-const MAX_PLANS_PER_USER = 200;   // plans + routines together
+const MAX_PLANS_PER_USER = 200; // plans + routines together
 
 // Same id style as the client's uid(): '_' + random text.
 const newId = () => '_' + crypto.randomBytes(12).toString('base64url');
@@ -25,7 +25,10 @@ function planId(raw) {
 }
 
 async function fetchOwnPlan(id, userId, client = pool) {
-  const r = await client.query(`SELECT ${PLAN_COLS} FROM plans p WHERE p.id = $1 AND p.user_id = $2 AND ${NOT_LIVE_SQL()}`, [id, userId]);
+  const r = await client.query(
+    `SELECT ${PLAN_COLS} FROM plans p WHERE p.id = $1 AND p.user_id = $2 AND ${NOT_LIVE_SQL()}`,
+    [id, userId],
+  );
   if (!r.rows.length) return null;
   return (await hydratePlans(r.rows))[0];
 }
@@ -37,9 +40,21 @@ async function insertExercises(client, id, exercises) {
       `INSERT INTO plan_exercises (plan_id, position, name, target_sets, target_reps, target_weight, superset_group, target_duration, target_intervals, distance_unit,
                                    target_drops, drops_every, rest_seconds)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11::jsonb, $12, $13)`,
-      [id, i, e.name, e.sets, e.reps, e.weight, e.superset ?? null, e.duration ?? null, e.intervals ? JSON.stringify(e.intervals) : null,
-       e.intervals ? e.unit ?? null : null,
-       e.drops ? JSON.stringify(e.drops) : null, e.drops && e.dropsOn === 'every' ? true : null, e.rest ?? null]
+      [
+        id,
+        i,
+        e.name,
+        e.sets,
+        e.reps,
+        e.weight,
+        e.superset ?? null,
+        e.duration ?? null,
+        e.intervals ? JSON.stringify(e.intervals) : null,
+        e.intervals ? (e.unit ?? null) : null,
+        e.drops ? JSON.stringify(e.drops) : null,
+        e.drops && e.dropsOn === 'every' ? true : null,
+        e.rest ?? null,
+      ],
     );
   }
 }
@@ -49,20 +64,25 @@ async function insertExercises(client, id, exercises) {
 // the library's timed type — never one that would hide a planned weight.
 function startTracks({ intervals, duration, weight }, libTracks) {
   const timed = duration != null || isTimed(libTracks) || !!intervals;
-  return intervals ? 'cardio'
-    : !timed ? 'reps_weight'
-    : isTimed(libTracks) && !(libTracks === 'time' && weight != null) && !(isCardio(libTracks) && weight != null) ? libTracks
-    : 'time_weight';
+  return intervals
+    ? 'cardio'
+    : !timed
+      ? 'reps_weight'
+      : isTimed(libTracks) && !(libTracks === 'time' && weight != null) && !(isCardio(libTracks) && weight != null)
+        ? libTracks
+        : 'time_weight';
 }
 // Drop sets only where the started exercise logs a weight (db/drops.js): a
 // plan's drops on what the library makes time-only or cardio are refused.
 // Returns an error message or ''.
 async function dropsError(exercises) {
-  const withDrops = exercises.filter(e => e.drops && e.drops.length);
+  const withDrops = exercises.filter((e) => e.drops && e.drops.length);
   if (!withDrops.length) return '';
-  const r = await pool.query('SELECT lower(name) AS k, tracks FROM exercises WHERE lower(name) = ANY($1)', [withDrops.map(e => e.name.toLowerCase())]);
-  const lib = new Map(r.rows.map(x => [x.k, x.tracks]));
-  const bad = withDrops.find(e => !canDrop(startTracks(e, lib.get(e.name.toLowerCase()))));
+  const r = await pool.query('SELECT lower(name) AS k, tracks FROM exercises WHERE lower(name) = ANY($1)', [
+    withDrops.map((e) => e.name.toLowerCase()),
+  ]);
+  const lib = new Map(r.rows.map((x) => [x.k, x.tracks]));
+  const bad = withDrops.find((e) => !canDrop(startTracks(e, lib.get(e.name.toLowerCase()))));
   return bad ? `${bad.name}: drop sets are for exercises that log a weight (reps + lb, time + lb)` : '';
 }
 
@@ -76,7 +96,11 @@ async function tx(fn) {
     await client.query('COMMIT');
     return out;
   } catch (err) {
-    try { await client.query('ROLLBACK'); } catch (rbErr) { broken = rbErr; }
+    try {
+      await client.query('ROLLBACK');
+    } catch (rbErr) {
+      broken = rbErr;
+    }
     throw err;
   } finally {
     client.release(broken);
@@ -89,10 +113,10 @@ router.get('/', async (req, res) => {
     const r = await pool.query(
       `SELECT ${PLAN_COLS} FROM plans p WHERE p.user_id = $1 AND ${NOT_LIVE_SQL()}
         ORDER BY p.planned_for ASC NULLS LAST, lower(p.name) ASC, p.id ASC`,
-      [req.userId]
+      [req.userId],
     );
     const all = await hydratePlans(r.rows);
-    res.json({ plans: all.filter(p => p.kind === 'plan'), routines: all.filter(p => p.kind === 'routine') });
+    res.json({ plans: all.filter((p) => p.kind === 'plan'), routines: all.filter((p) => p.kind === 'routine') });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to fetch plans' });
@@ -131,16 +155,18 @@ router.post('/', async (req, res) => {
       const n = await client.query(
         `SELECT count(*)::int AS n FROM plans p WHERE p.user_id = $1
             AND NOT EXISTS (SELECT 1 FROM sessions ds WHERE ds.id = p.started_session_id AND ds.finished_at IS NOT NULL)`,
-        [req.userId]);
+        [req.userId],
+      );
       if (n.rows[0].n >= MAX_PLANS_PER_USER) return null;
       const ins = await client.query(
         'INSERT INTO plans (user_id, kind, name, planned_for) VALUES ($1, $2, $3, $4) RETURNING id',
-        [req.userId, plan.kind, plan.name, plan.plannedFor]
+        [req.userId, plan.kind, plan.name, plan.plannedFor],
       );
       await insertExercises(client, ins.rows[0].id, plan.exercises);
       return ins.rows[0].id;
     });
-    if (id === null) return res.status(400).json({ error: `you can keep at most ${MAX_PLANS_PER_USER} plans and routines` });
+    if (id === null)
+      return res.status(400).json({ error: `you can keep at most ${MAX_PLANS_PER_USER} plans and routines` });
     res.json(await fetchOwnPlan(id, req.userId));
   } catch (err) {
     console.error(err);
@@ -153,7 +179,10 @@ router.put('/:id', async (req, res) => {
   const id = planId(req.params.id);
   if (!id) return res.status(404).json({ error: 'Not found' });
   try {
-    const cur = await pool.query(`SELECT kind FROM plans p WHERE p.id = $1 AND p.user_id = $2 AND ${NOT_LIVE_SQL()}`, [id, req.userId]);
+    const cur = await pool.query(`SELECT kind FROM plans p WHERE p.id = $1 AND p.user_id = $2 AND ${NOT_LIVE_SQL()}`, [
+      id,
+      req.userId,
+    ]);
     if (!cur.rows.length) return res.status(404).json({ error: 'Not found' });
     const { plan, error } = parsePlan(req.body, cur.rows[0].kind);
     if (error) return res.status(400).json({ error });
@@ -163,9 +192,9 @@ router.put('/:id', async (req, res) => {
       const u = await client.query(
         `UPDATE plans p SET name = $1, planned_for = $2, updated_at = NOW()
           WHERE p.id = $3 AND p.user_id = $4 AND ${NOT_LIVE_SQL()}`,
-        [plan.name, plan.plannedFor, id, req.userId]
+        [plan.name, plan.plannedFor, id, req.userId],
       );
-      if (!u.rowCount) return false;   // deleted (or started) meanwhile
+      if (!u.rowCount) return false; // deleted (or started) meanwhile
       await client.query('DELETE FROM plan_exercises WHERE plan_id = $1', [id]);
       await insertExercises(client, id, plan.exercises);
       return true;
@@ -183,7 +212,10 @@ router.delete('/:id', async (req, res) => {
   const id = planId(req.params.id);
   if (!id) return res.status(404).json({ error: 'Not found' });
   try {
-    const r = await pool.query(`DELETE FROM plans p WHERE p.id = $1 AND p.user_id = $2 AND ${NOT_LIVE_SQL()}`, [id, req.userId]);
+    const r = await pool.query(`DELETE FROM plans p WHERE p.id = $1 AND p.user_id = $2 AND ${NOT_LIVE_SQL()}`, [
+      id,
+      req.userId,
+    ]);
     if (!r.rowCount) return res.status(404).json({ error: 'Not found' });
     res.json({ ok: true });
   } catch (err) {
@@ -229,13 +261,13 @@ router.post('/:id/start', async (req, res) => {
                                  AND ((f.requester_id = $2 AND f.addressee_id = p.user_id)
                                    OR (f.addressee_id = $2 AND f.requester_id = p.user_id)))))
           FOR UPDATE OF p`,
-        [id, req.userId, TIMEZONE]
+        [id, req.userId, TIMEZONE],
       );
       if (!p.rows.length) return { status: 404 };
       const own = p.rows[0].user_id === req.userId;
       const act = await client.query(
         'SELECT id FROM sessions WHERE user_id = $1 AND finished_at IS NULL ORDER BY started_at DESC LIMIT 1',
-        [req.userId]
+        [req.userId],
       );
       if (act.rows.length) return { status: 409, activeId: act.rows[0].id };
 
@@ -245,13 +277,14 @@ router.post('/:id/start', async (req, res) => {
            FROM plan_exercises pe
            LEFT JOIN LATERAL (SELECT tracks, distance_unit FROM exercises x WHERE lower(x.name) = lower(pe.name) LIMIT 1) x ON true
           WHERE pe.plan_id = $1 ORDER BY pe.position ASC, pe.id ASC`,
-        [id]
+        [id],
       );
       const sessionId = newId();
-      await client.query(
-        'INSERT INTO sessions (id, started_at, user_id, plan_owner_id) VALUES ($1, NOW(), $2, $3)',
-        [sessionId, req.userId, own ? null : p.rows[0].user_id]
-      );
+      await client.query('INSERT INTO sessions (id, started_at, user_id, plan_owner_id) VALUES ($1, NOW(), $2, $3)', [
+        sessionId,
+        req.userId,
+        own ? null : p.rows[0].user_id,
+      ]);
       // The plan's supersets start linked: one new group id per plan group.
       const groupIds = new Map();
       for (let i = 0; i < ex.rows.length; i++) {
@@ -279,7 +312,7 @@ router.post('/:id/start', async (req, res) => {
         const unit = !isCardio(tracks) ? null : isCardio(e.lib_tracks) ? unitOf(e.lib_unit) : planUnit;
         await client.query(
           'INSERT INTO session_exercises (id, session_id, name, position, superset_id, tracks, distance_unit) VALUES ($1, $2, $3, $4, $5, $6, $7)',
-          [exId, sessionId, e.name, i, gid, tracks, unit]
+          [exId, sessionId, e.name, i, gid, tracks, unit],
         );
         const rows = intervals || Array.from({ length: e.target_sets }, () => ({ duration: e.target_duration }));
         const weighted = tracks === 'reps_weight' || tracks === 'time_weight';
@@ -293,8 +326,16 @@ router.post('/:id/start', async (req, res) => {
           await client.query(
             `INSERT INTO sets (id, session_exercise_id, position, target_reps, target_weight, target_duration, target_distance, target_incline)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-            [setId, exId, k, timed ? null : e.target_reps, weighted ? e.target_weight : null, timed ? r.duration ?? null : null,
-             intervals ? convertDistance(r.distance, planUnit, unit) : null, intervals ? r.incline ?? null : null]
+            [
+              setId,
+              exId,
+              k,
+              timed ? null : e.target_reps,
+              weighted ? e.target_weight : null,
+              timed ? (r.duration ?? null) : null,
+              intervals ? convertDistance(r.distance, planUnit, unit) : null,
+              intervals ? (r.incline ?? null) : null,
+            ],
           );
           if (!drops.length || !(e.drops_every || k === rows.length - 1)) continue;
           for (let j = 0; j < drops.length; j++) {
@@ -302,7 +343,16 @@ router.post('/:id/start', async (req, res) => {
             await client.query(
               `INSERT INTO sets (id, session_exercise_id, position, parent_set_id, drop_index, target_reps, target_weight, target_duration)
                VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-              [newId(), exId, k, setId, j + 1, timed ? null : d.reps ?? null, d.weight ?? null, timed ? d.duration ?? null : null]
+              [
+                newId(),
+                exId,
+                k,
+                setId,
+                j + 1,
+                timed ? null : (d.reps ?? null),
+                d.weight ?? null,
+                timed ? (d.duration ?? null) : null,
+              ],
             );
           }
         }

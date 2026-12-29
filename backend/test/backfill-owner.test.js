@@ -13,15 +13,14 @@ test('backfillOwner assigns unowned sessions to the user', async () => {
   };
   const count = await backfillOwner(fakePool, 'Ian');
   assert.strictEqual(count, 3);
-  const update = calls.find(c => /UPDATE sessions/.test(c.sql));
+  const update = calls.find((c) => /UPDATE sessions/.test(c.sql));
   assert.match(update.sql, /user_id IS NULL/);
   assert.deepStrictEqual(update.params, [5]);
 });
 
 test('backfillOwner is safe with zero sessions', async () => {
   const fakePool = {
-    query: async (sql) =>
-      /SELECT id FROM users/.test(sql) ? { rows: [{ id: 5 }] } : { rowCount: 0 },
+    query: async (sql) => (/SELECT id FROM users/.test(sql) ? { rows: [{ id: 5 }] } : { rowCount: 0 }),
   };
   assert.strictEqual(await backfillOwner(fakePool, 'ian'), 0);
 });

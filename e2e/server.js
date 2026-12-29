@@ -12,16 +12,20 @@ const backendRequire = createRequire(path.join(ROOT, 'backend/package.json'));
 function start() {
   const db = require(path.join(ROOT, 'backend/test/helpers/db.js'));
   db.assertTestDb();
-  process.env.NODE_ENV = 'test';   // raise the login rate limit
+  process.env.NODE_ENV = 'test'; // raise the login rate limit
   const express = backendRequire('express');
   const api = require(path.join(ROOT, 'backend/src/app'));
   const pool = require(path.join(ROOT, 'backend/src/db/pool'));
 
   const web = express();
   web.use((req, res, next) => (req.path.startsWith('/api/') ? api(req, res, next) : next()));
-  web.use(express.static(path.join(ROOT, 'frontend'), {
-    setHeaders(res, file) { if (file.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache'); },
-  }));
+  web.use(
+    express.static(path.join(ROOT, 'frontend'), {
+      setHeaders(res, file) {
+        if (file.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache');
+      },
+    }),
+  );
   return new Promise((resolve) => {
     const server = web.listen(0, '127.0.0.1', () => {
       const url = `http://127.0.0.1:${server.address().port}`;

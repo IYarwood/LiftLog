@@ -8,12 +8,16 @@
 
 export const MUSCLE_GROUPS = ['chest', 'back', 'shoulders', 'arms', 'quads', 'hams/glutes', 'core', 'cardio', 'misc'];
 export const CHIPS = ['all', ...MUSCLE_GROUPS];
-const key = (name) => String(name ?? '').trim().toLowerCase();
+const key = (name) =>
+  String(name ?? '')
+    .trim()
+    .toLowerCase();
 
 // Library index from GET /api/exercises?groups=1 ([{ name, group }], or plain names).
 // Returns { names: string[] (as given, A to Z), groups: Map(lower name -> group|null) }.
 export function libraryFrom(list) {
-  const names = [], groups = new Map();
+  const names = [],
+    groups = new Map();
   for (const item of Array.isArray(list) ? list : []) {
     // A plain name (the old GET /exercises shape, e.g. from a server that
     // isn't updated yet) counts as an exercise with no group.
@@ -45,12 +49,12 @@ export function sheetView(names, groups, chip, query) {
   const q = key(query);
   const all = names || [];
   if (!chip || chip === 'all') {
-    return { main: all.filter(n => matches(n, q)), others: [], inChip: all.length, total: all.length };
+    return { main: all.filter((n) => matches(n, q)), others: [], inChip: all.length, total: all.length };
   }
   const inG = (n) => (groupFor(groups, n) || 'misc') === chip;
   return {
-    main: all.filter(n => inG(n) && matches(n, q)),
-    others: q ? all.filter(n => !inG(n) && matches(n, q)) : [],
+    main: all.filter((n) => inG(n) && matches(n, q)),
+    others: q ? all.filter((n) => !inG(n) && matches(n, q)) : [],
     inChip: all.filter(inG).length,
     total: all.length,
   };
@@ -58,8 +62,11 @@ export function sheetView(names, groups, chip, query) {
 
 // How many exercises each chip holds: { all, chest, back, ... }.
 export function chipCounts(names, groups) {
-  const c = Object.fromEntries(CHIPS.map(g => [g, 0]));
-  for (const n of names || []) { c.all++; c[groupFor(groups, n) || 'misc']++; }
+  const c = Object.fromEntries(CHIPS.map((g) => [g, 0]));
+  for (const n of names || []) {
+    c.all++;
+    c[groupFor(groups, n) || 'misc']++;
+  }
   return c;
 }
 
@@ -74,11 +81,11 @@ export function manageSections(names, groups, chip, query, keep = []) {
   const show = (n) => matches(n, q) || kept.has(n);
   const gOf = (n) => groupFor(groups, n) || 'misc';
   if (chip && chip !== 'all') {
-    return [{ group: chip, names: (names || []).filter(n => (gOf(n) === chip && show(n)) || kept.has(n)) }];
+    return [{ group: chip, names: (names || []).filter((n) => (gOf(n) === chip && show(n)) || kept.has(n)) }];
   }
-  return MUSCLE_GROUPS
-    .map(g => ({ group: g, names: (names || []).filter(n => gOf(n) === g && show(n)) }))
-    .filter(s => s.names.length);
+  return MUSCLE_GROUPS.map((g) => ({ group: g, names: (names || []).filter((n) => gOf(n) === g && show(n)) })).filter(
+    (s) => s.names.length,
+  );
 }
 
 // The groups a logged workout hit, in the fixed order, e.g. ['chest',
@@ -90,7 +97,7 @@ export function workoutGroups(exercises, groups) {
     const g = groupFor(groups, e && e.name);
     if (g && g !== 'misc') hit.add(g);
   }
-  return MUSCLE_GROUPS.filter(g => hit.has(g));
+  return MUSCLE_GROUPS.filter((g) => hit.has(g));
 }
 
 // Last chip used in the add sheet (per device). Storage can be missing or
@@ -100,8 +107,14 @@ export function loadChip(storage) {
   try {
     const v = storage && storage.getItem(CHIP_KEY);
     return CHIPS.includes(v) ? v : 'all';
-  } catch { return 'all'; }
+  } catch {
+    return 'all';
+  }
 }
 export function saveChip(storage, chip) {
-  try { if (storage && CHIPS.includes(chip)) storage.setItem(CHIP_KEY, chip); } catch { /* ignore */ }
+  try {
+    if (storage && CHIPS.includes(chip)) storage.setItem(CHIP_KEY, chip);
+  } catch {
+    /* ignore */
+  }
 }

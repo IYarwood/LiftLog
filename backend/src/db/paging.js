@@ -14,7 +14,7 @@ const CURSOR_TS = `to_char(s.finished_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:
 const CURSOR_TS_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
 function isCursorTs(ts) {
   if (!CURSOR_TS_RE.test(ts)) return false;
-  const d = new Date(ts.slice(0, 23) + 'Z');   // ms precision is enough to round-trip
+  const d = new Date(ts.slice(0, 23) + 'Z'); // ms precision is enough to round-trip
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 23) === ts.slice(0, 23);
 }
 

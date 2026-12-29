@@ -26,7 +26,7 @@ let userId;
 // no longer allows (one workout in progress at a time → 409), but which old
 // data can still hold.
 async function newSession() {
-  const id = ID('sess' + (++seq));
+  const id = ID('sess' + ++seq);
   if (seq === 1) {
     const res = await authed(request(app).post('/api/sessions')).send({ id, startedAt: new Date().toISOString() });
     assert.strictEqual(res.status, 200);
@@ -65,7 +65,10 @@ describe('session exercises (integration, real test DB)', { skip }, () => {
     assert.strictEqual(res.status, 409);
     assert.strictEqual(res.body.id, ID('a1'));
     assert.strictEqual(res.body.name, 'Squat');
-    assert.deepStrictEqual((await getSession(sid)).exercises.map(e => e.name), ['Squat']);
+    assert.deepStrictEqual(
+      (await getSession(sid)).exercises.map((e) => e.name),
+      ['Squat'],
+    );
   });
 
   test('the duplicate check ignores case and surrounding whitespace', async () => {
@@ -98,7 +101,10 @@ describe('session exercises (integration, real test DB)', { skip }, () => {
     assert.strictEqual((await addEx(sid, ID('e1'), 'Curl')).status, 200);
     const res = await addEx(sid, ID('e1'), 'Shrug');
     assert.strictEqual(res.status, 409);
-    assert.deepStrictEqual((await getSession(sid)).exercises.map(e => e.name), ['Curl']);
+    assert.deepStrictEqual(
+      (await getSession(sid)).exercises.map((e) => e.name),
+      ['Curl'],
+    );
   });
 
   test('after removing an exercise it can be added again', async () => {
@@ -110,10 +116,8 @@ describe('session exercises (integration, real test DB)', { skip }, () => {
 
   test('concurrent adds of the same name → exactly one wins', async () => {
     const sid = await newSession();
-    const results = await Promise.all(
-      [1, 2, 3, 4].map(i => addEx(sid, ID('g' + i), i % 2 ? 'Lunge' : 'LUNGE'))
-    );
-    assert.deepStrictEqual(results.map(r => r.status).sort(), [200, 409, 409, 409]);
+    const results = await Promise.all([1, 2, 3, 4].map((i) => addEx(sid, ID('g' + i), i % 2 ? 'Lunge' : 'LUNGE')));
+    assert.deepStrictEqual(results.map((r) => r.status).sort(), [200, 409, 409, 409]);
     assert.strictEqual((await getSession(sid)).exercises.length, 1);
   });
 
@@ -123,21 +127,33 @@ describe('session exercises (integration, real test DB)', { skip }, () => {
     const weights = [225, 225.5, 102.25, null];
     for (const [i, w] of weights.entries()) {
       const setId = ID('ws' + i);
-      await authed(request(app).post(`/api/sessions/${sid}/exercises/${ID('w1')}/sets`)).send({ id: setId, position: i });
+      await authed(request(app).post(`/api/sessions/${sid}/exercises/${ID('w1')}/sets`)).send({
+        id: setId,
+        position: i,
+      });
       if (w !== null) {
-        await authed(request(app).patch(`/api/sessions/${sid}/exercises/${ID('w1')}/sets/${setId}`)).send({ reps: 5, weight: w });
+        await authed(request(app).patch(`/api/sessions/${sid}/exercises/${ID('w1')}/sets/${setId}`)).send({
+          reps: 5,
+          weight: w,
+        });
       }
     }
     const sess = await getSession(sid);
-    assert.deepStrictEqual(sess.exercises[0].sets.map(s => s.weight), weights);
+    assert.deepStrictEqual(
+      sess.exercises[0].sets.map((s) => s.weight),
+      weights,
+    );
     // Same shape from the shared hydrator used by the feed and friend history
     const { hydrateSessions } = require('../src/db/hydrate');
     const row = (await pool.query('SELECT * FROM sessions WHERE id = $1', [sid])).rows[0];
     const [h] = await hydrateSessions([row]);
-    assert.deepStrictEqual(h.exercises[0].sets.map(s => s.weight), weights);
+    assert.deepStrictEqual(
+      h.exercises[0].sets.map((s) => s.weight),
+      weights,
+    );
   });
 
-  const names = async (sid) => (await getSession(sid)).exercises.map(e => e.name);
+  const names = async (sid) => (await getSession(sid)).exercises.map((e) => e.name);
   const delEx = (sid, exId) => authed(request(app).delete(`/api/sessions/${sid}/exercises/${exId}`));
 
   test('removing exercises never lets a new one jump ahead (positions are MAX + 1)', async () => {
@@ -149,13 +165,16 @@ describe('session exercises (integration, real test DB)', { skip }, () => {
     await addEx(sid, ID('o3'), 'C', 2);
     await delEx(sid, ID('o1'));
     await delEx(sid, ID('o2'));
-    await addEx(sid, ID('o4'), 'D', 1);   // stale client position 1 < C's 2
+    await addEx(sid, ID('o4'), 'D', 1); // stale client position 1 < C's 2
     await addEx(sid, ID('o5'), 'E', 0);
     assert.deepStrictEqual(await names(sid), ['C', 'D', 'E']);
-    const pos = (await pool.query(
-      'SELECT name, position FROM session_exercises WHERE session_id = $1 ORDER BY position', [sid]
-    )).rows;
-    assert.deepStrictEqual(pos.map(r => r.position), [2, 3, 4]);
+    const pos = (
+      await pool.query('SELECT name, position FROM session_exercises WHERE session_id = $1 ORDER BY position', [sid])
+    ).rows;
+    assert.deepStrictEqual(
+      pos.map((r) => r.position),
+      [2, 3, 4],
+    );
   });
 
   test('order is stable across reloads even when legacy rows share a position', async () => {
@@ -165,13 +184,16 @@ describe('session exercises (integration, real test DB)', { skip }, () => {
       await pool.query(
         `INSERT INTO session_exercises (id, session_id, name, position, created_at)
          VALUES ($1, $2, $3, 1, NOW() + ($4 || ' seconds')::interval)`,
-        [ID('leg' + i), sid, n, String(i)]
+        [ID('leg' + i), sid, n, String(i)],
       );
     }
     for (let k = 0; k < 5; k++) assert.deepStrictEqual(await names(sid), ['P', 'Q', 'R', 'S']);
     const { hydrateSessions } = require('../src/db/hydrate');
     const row = (await pool.query('SELECT * FROM sessions WHERE id = $1', [sid])).rows[0];
-    assert.deepStrictEqual((await hydrateSessions([row]))[0].exercises.map(e => e.name), ['P', 'Q', 'R', 'S']);
+    assert.deepStrictEqual(
+      (await hydrateSessions([row]))[0].exercises.map((e) => e.name),
+      ['P', 'Q', 'R', 'S'],
+    );
   });
 
   test('sets keep their order after removals too', async () => {
@@ -181,8 +203,8 @@ describe('session exercises (integration, real test DB)', { skip }, () => {
     for (const i of [0, 1, 2]) await authed(request(app).post(base)).send({ id: ID('set' + i), position: i });
     await authed(request(app).delete(`${base}/${ID('set0')}`));
     await authed(request(app).delete(`${base}/${ID('set1')}`));
-    await authed(request(app).post(base)).send({ id: ID('set3'), position: 1 });   // stale position
-    const sets = (await getSession(sid)).exercises[0].sets.map(s => s.id);
+    await authed(request(app).post(base)).send({ id: ID('set3'), position: 1 }); // stale position
+    const sets = (await getSession(sid)).exercises[0].sets.map((s) => s.id);
     assert.deepStrictEqual(sets, [ID('set2'), ID('set3')]);
   });
 
@@ -195,7 +217,7 @@ describe('session exercises (integration, real test DB)', { skip }, () => {
     assert.strictEqual((await patch({ reps: 5, weight: 9999.99 })).status, 200);
     assert.strictEqual((await patch({ weight: 12345 })).status, 400);
     assert.strictEqual((await patch({ reps: 1.5 })).status, 400);
-    assert.strictEqual((await patch({ reps: '7' })).status, 200);   // weight omitted = unchanged
+    assert.strictEqual((await patch({ reps: '7' })).status, 200); // weight omitted = unchanged
     const [set] = (await getSession(sid)).exercises[0].sets;
     assert.strictEqual(set.reps, 7);
     assert.strictEqual(set.weight, 9999.99);
@@ -210,25 +232,30 @@ describe('session exercises (integration, real test DB)', { skip }, () => {
     const set = async () => (await getSession(sid)).exercises[0].sets[0];
 
     assert.strictEqual((await patch({ reps: 8, weight: 1234 })).status, 200);
-    assert.strictEqual((await patch({ reps: 9 })).status, 200);               // weight omitted
+    assert.strictEqual((await patch({ reps: 9 })).status, 200); // weight omitted
     assert.deepStrictEqual([(await set()).reps, (await set()).weight], [9, 1234]);
-    assert.strictEqual((await patch({ weight: null })).status, 200);          // clear weight only
+    assert.strictEqual((await patch({ weight: null })).status, 200); // clear weight only
     assert.deepStrictEqual([(await set()).reps, (await set()).weight], [9, null]);
-    assert.strictEqual((await patch({ reps: '' })).status, 200);              // blank input clears too
+    assert.strictEqual((await patch({ reps: '' })).status, 200); // blank input clears too
     assert.deepStrictEqual([(await set()).reps, (await set()).weight], [null, null]);
-    assert.strictEqual((await patch({})).status, 200);                        // nothing to change
+    assert.strictEqual((await patch({})).status, 200); // nothing to change
     assert.deepStrictEqual([(await set()).reps, (await set()).weight], [null, null]);
   });
 
   test('savedAt: every format the validator accepts is accepted by Postgres; loose strings are a 400', async () => {
     const sid = await newSession();
-    await addEx(sid, ID('t1'), 'Leg Press');   // a reps exercise (Plank tracks time now)
+    await addEx(sid, ID('t1'), 'Leg Press'); // a reps exercise (Plank tracks time now)
     const base = `/api/sessions/${sid}/exercises/${ID('t1')}/sets`;
     await authed(request(app).post(base)).send({ id: ID('ts') });
     // reps sent too: saving a set with neither reps nor weight is refused (empty_set).
     const patch = (savedAt) => authed(request(app).patch(`${base}/${ID('ts')}`)).send({ savedAt, reps: 1 });
-    for (const s of ['2026-11-22T01:00:00.000Z', '2026-11-22T01:00Z', '2026-11-22T01:00:00.123456Z',
-                     '2026-11-22T01:00:00+02:00', '2024-02-29T00:00:00Z']) {
+    for (const s of [
+      '2026-11-22T01:00:00.000Z',
+      '2026-11-22T01:00Z',
+      '2026-11-22T01:00:00.123456Z',
+      '2026-11-22T01:00:00+02:00',
+      '2024-02-29T00:00:00Z',
+    ]) {
       assert.strictEqual((await patch(s)).status, 200, s);
     }
     for (const s of ['2020', '2026-02-31T00:00:00Z']) assert.strictEqual((await patch(s)).status, 400, s);

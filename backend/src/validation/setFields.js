@@ -7,7 +7,7 @@
 const { MAX_DURATION, MAX_DISTANCE, MAX_INCLINE } = require('./tracking');
 
 const MAX_REPS = 9999;
-const MAX_WEIGHT = 9999.99;   // NUMERIC(6,2): 4 digits before the point
+const MAX_WEIGHT = 9999.99; // NUMERIC(6,2): 4 digits before the point
 
 // One numeric field of the body. Numbers may arrive as numbers or numeric
 // strings (raw <input> values). Returns:
@@ -42,9 +42,17 @@ function isIsoDateTime(s) {
   if (!m) return false;
   const [, y, mo, d, h, mi, sec = '0', , oh = '0', om = '0'] = m;
   const day = new Date(Date.UTC(+y, +mo - 1, +d));
-  return +y >= 1 &&
-    day.getUTCFullYear() === +y && day.getUTCMonth() === +mo - 1 && day.getUTCDate() === +d &&
-    +h <= 23 && +mi <= 59 && +sec <= 59 && +oh <= 14 && +om <= 59;
+  return (
+    +y >= 1 &&
+    day.getUTCFullYear() === +y &&
+    day.getUTCMonth() === +mo - 1 &&
+    day.getUTCDate() === +d &&
+    +h <= 23 &&
+    +mi <= 59 &&
+    +sec <= 59 &&
+    +oh <= 14 &&
+    +om <= 59
+  );
 }
 
 // Returns { fields } holding only the keys to change (null = clear it), or
@@ -60,7 +68,10 @@ function parseSetFields(body) {
   const fields = {};
 
   const reps = readNumber(body, 'reps');
-  if (reps.bad || (reps.value != null && !(Number.isInteger(reps.value) && reps.value >= 0 && reps.value <= MAX_REPS))) {
+  if (
+    reps.bad ||
+    (reps.value != null && !(Number.isInteger(reps.value) && reps.value >= 0 && reps.value <= MAX_REPS))
+  ) {
     return { error: `reps must be a whole number from 0 to ${MAX_REPS}` };
   }
   if (!reps.omit) fields.reps = reps.value;
@@ -77,15 +88,21 @@ function parseSetFields(body) {
   if (!weight.omit) fields.weight = weight.value;
 
   const duration = readNumber(body, 'duration');
-  if (duration.bad || (duration.value != null &&
-      !(Number.isInteger(duration.value) && duration.value >= 0 && duration.value <= MAX_DURATION))) {
+  if (
+    duration.bad ||
+    (duration.value != null &&
+      !(Number.isInteger(duration.value) && duration.value >= 0 && duration.value <= MAX_DURATION))
+  ) {
     return { error: `duration must be a whole number of seconds from 0 to ${MAX_DURATION}` };
   }
   if (!duration.omit) fields.duration = duration.value;
 
   // Cardio: distance in the exercise's unit (2 dp), incline in % (1 dp).
   const distance = readNumber(body, 'distance');
-  if (distance.bad || (distance.value != null && !(distance.value >= 0 && Math.round(distance.value * 100) / 100 <= MAX_DISTANCE))) {
+  if (
+    distance.bad ||
+    (distance.value != null && !(distance.value >= 0 && Math.round(distance.value * 100) / 100 <= MAX_DISTANCE))
+  ) {
     return { error: `distance must be a number from 0 to ${MAX_DISTANCE}` };
   }
   if (!distance.omit) fields.distance = distance.value == null ? null : Math.round(distance.value * 100) / 100;

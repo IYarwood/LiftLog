@@ -30,7 +30,7 @@ const { start, backendRequire } = require('./server');
 
 const UPDATE = process.env.UPDATE_BASELINES === '1';
 const BASE = path.join(__dirname, 'baselines');
-const CLOCK = new Date('2026-12-15T15:00:00Z');   // 10:00 in New York
+const CLOCK = new Date('2026-12-15T15:00:00Z'); // 10:00 in New York
 const PASSWORD = 'e2e-password-1';
 // Pixels allowed to differ (font rasterising can move a handful).
 const MAX_DIFF_RATIO = 0.002;
@@ -38,8 +38,13 @@ const MAX_DIFF_RATIO = 0.002;
 const PROJECTS = [
   { name: 'webkit-iphone13', browser: webkit, device: devices['iPhone 13'], user: 'zze2e_wk13' },
   { name: 'webkit-iphonese', browser: webkit, device: devices['iPhone SE'], user: 'zze2e_wkse' },
-  { name: 'chromium-iphone13', browser: chromium, device: { ...devices['iPhone 13'], defaultBrowserType: 'chromium' }, user: 'zze2e_cr13' },
-].filter((p) => !process.env.E2E_PROJECT || p.name === process.env.E2E_PROJECT);   // E2E_PROJECT=webkit-iphone13 runs one
+  {
+    name: 'chromium-iphone13',
+    browser: chromium,
+    device: { ...devices['iPhone 13'], defaultBrowserType: 'chromium' },
+    user: 'zze2e_cr13',
+  },
+].filter((p) => !process.env.E2E_PROJECT || p.name === process.env.E2E_PROJECT); // E2E_PROJECT=webkit-iphone13 runs one
 
 let srv;
 before(async () => {
@@ -61,7 +66,7 @@ after(async () => {
   await srv.pool.end();
 });
 async function cleanup() {
-  await srv.pool.query("DELETE FROM users WHERE username LIKE 'zze2e\\_%'");   // sessions, plans cascade
+  await srv.pool.query("DELETE FROM users WHERE username LIKE 'zze2e\\_%'"); // sessions, plans cascade
   await srv.pool.query("DELETE FROM exercises WHERE name LIKE 'Zze2e %'");
 }
 
@@ -101,17 +106,26 @@ for (const project of PROJECTS) {
       await page.evaluate(() => document.fonts.ready);
       // Wait out smooth scrolls (the app scrolls new cards into view): every
       // scroll position unchanged for 3 checks in a row.
-      await page.evaluate(() => new Promise((resolve) => {
-        const pos = () => [document.scrollingElement, ...document.querySelectorAll('#main, #overlay-sheet')]
-          .map((e) => (e ? `${e.scrollTop},${e.scrollLeft}` : '')).join('|');
-        let last = pos(), same = 0;
-        const t = setInterval(() => {
-          const now = pos();
-          same = now === last ? same + 1 : 0;
-          last = now;
-          if (same >= 3) { clearInterval(t); resolve(); }
-        }, 100);
-      }));
+      await page.evaluate(
+        () =>
+          new Promise((resolve) => {
+            const pos = () =>
+              [document.scrollingElement, ...document.querySelectorAll('#main, #overlay-sheet')]
+                .map((e) => (e ? `${e.scrollTop},${e.scrollLeft}` : ''))
+                .join('|');
+            let last = pos(),
+              same = 0;
+            const t = setInterval(() => {
+              const now = pos();
+              same = now === last ? same + 1 : 0;
+              last = now;
+              if (same >= 3) {
+                clearInterval(t);
+                resolve();
+              }
+            }, 100);
+          }),
+      );
       compare(project.name, step, await page.screenshot({ animations: 'disabled', caret: 'hide', ...opts }));
     };
     const view = (name) => page.waitForSelector(`#view-${name}.active`);
@@ -121,10 +135,12 @@ for (const project of PROJECTS) {
       const ctx = await browser.newContext({ ...project.device, timezoneId: 'America/New_York', locale: 'en-US' });
       page = await ctx.newPage();
       page.on('pageerror', (e) => errors.push(e.message));
-      page.on('dialog', (d) => d.accept());   // confirm() in finish / discard
+      page.on('dialog', (d) => d.accept()); // confirm() in finish / discard
       await page.clock.setFixedTime(CLOCK);
     });
-    after(async () => { if (browser) await browser.close(); });
+    after(async () => {
+      if (browser) await browser.close();
+    });
 
     test('login', async () => {
       await page.goto(`${srv.url}/`);
@@ -155,13 +171,16 @@ for (const project of PROJECTS) {
 
     test('log and save sets', async () => {
       const addSet = page.locator('#exercises-list button:text-is("+ add set")');
-      await addSet.nth(0).click();   // Zze2e Press (cards are in add order)
+      await addSet.nth(0).click(); // Zze2e Press (cards are in add order)
       const reps = page.locator('#exercises-list .set-row input[data-field="reps"]').first();
       await reps.fill('8');
-      await page.locator('#exercises-list .set-row:has(input[data-field="reps"]) input[data-field="weight"]').first().fill('135');
+      await page
+        .locator('#exercises-list .set-row:has(input[data-field="reps"]) input[data-field="weight"]')
+        .first()
+        .fill('135');
       await page.locator('#exercises-list .set-row:has(input[data-field="reps"]) .set-save-btn').first().click();
       await page.waitForFunction(() => /\b1 set/.test(document.querySelector('#workout-sub').textContent));
-      await addSet.nth(1).click();   // Zze2e Plank
+      await addSet.nth(1).click(); // Zze2e Plank
       const time = page.locator('#exercises-list .set-row input[data-field="duration"]').first();
       await time.click();
       await time.pressSequentially('45');
@@ -204,7 +223,9 @@ for (const project of PROJECTS) {
       await page.waitForSelector('#pe-list :text("Zze2e Press")');
       await shot('09-plan-edit');
       await page.click('#pe-save');
-      await page.waitForSelector('#view-plans.active #plans-list :text("Zze2e Press"), #view-home.active #home-plans :text("Zze2e Press")');
+      await page.waitForSelector(
+        '#view-plans.active #plans-list :text("Zze2e Press"), #view-home.active #home-plans :text("Zze2e Press")',
+      );
       await shot('10-plan-saved');
       await page.click(':is(#plans-list, #home-plans) button:text-matches("start", "i")');
       await view('workout');
@@ -217,7 +238,11 @@ for (const project of PROJECTS) {
     });
 
     test('feed, friends, ranks', async () => {
-      for (const [tab, v, step] of [['feed', 'feed', '13-feed'], ['friends', 'friends', '14-friends'], ['leaderboard', 'leaderboard', '15-ranks']]) {
+      for (const [tab, v, step] of [
+        ['feed', 'feed', '13-feed'],
+        ['friends', 'friends', '14-friends'],
+        ['leaderboard', 'leaderboard', '15-ranks'],
+      ]) {
         await page.click(`#tab-${tab}`);
         await view(v);
         await page.waitForLoadState('networkidle');

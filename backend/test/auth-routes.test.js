@@ -3,7 +3,7 @@ const assert = require('node:assert');
 const bcrypt = require('bcryptjs');
 
 process.env.JWT_SECRET = 'test-secret';
-process.env.NODE_ENV = 'test';   // raise the login rate-limit ceiling for the suite
+process.env.NODE_ENV = 'test'; // raise the login rate-limit ceiling for the suite
 const request = require('supertest');
 const pool = require('../src/db/pool');
 const app = require('../src/app');
@@ -57,6 +57,6 @@ test('app trusts exactly one loopback proxy hop (Caddy) for client IP', () => {
   // not collapse to 127.0.0.1. See docs/bugfixes/06-login-ratelimit-trust-proxy.md.
   const trust = app.get('trust proxy fn');
   assert.strictEqual(typeof trust, 'function');
-  assert.strictEqual(trust('127.0.0.1', 0), true);    // the Caddy hop is trusted
+  assert.strictEqual(trust('127.0.0.1', 0), true); // the Caddy hop is trusted
   assert.strictEqual(trust('203.0.113.9', 1), false); // the real client is not
 });

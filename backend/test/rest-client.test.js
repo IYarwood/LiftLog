@@ -13,11 +13,22 @@ const load = () => import(pathToFileURL(path.resolve(__dirname, '../../frontend/
 // A Storage stand-in (Map-backed); `broken` throws like a blocked localStorage.
 function memStorage(broken = false) {
   const m = new Map();
-  const guard = () => { if (broken) throw new Error('blocked'); };
+  const guard = () => {
+    if (broken) throw new Error('blocked');
+  };
   return {
-    getItem: (k) => { guard(); return m.has(k) ? m.get(k) : null; },
-    setItem: (k, v) => { guard(); m.set(k, String(v)); },
-    removeItem: (k) => { guard(); m.delete(k); },
+    getItem: (k) => {
+      guard();
+      return m.has(k) ? m.get(k) : null;
+    },
+    setItem: (k, v) => {
+      guard();
+      m.set(k, String(v));
+    },
+    removeItem: (k) => {
+      guard();
+      m.delete(k);
+    },
     _m: m,
   };
 }
@@ -33,7 +44,10 @@ test('rest length: plan, else remembered, else 1:30 (names ignore case)', async 
   const { restFor } = await load();
   assert.strictEqual(restFor('Bench Press'), 90);
   assert.strictEqual(restFor('Bench Press', { byExercise: { 'bench press': 120 } }), 120);
-  assert.strictEqual(restFor('bench press', { planRests: { 'bench press': 180 }, byExercise: { 'bench press': 120 } }), 180);
+  assert.strictEqual(
+    restFor('bench press', { planRests: { 'bench press': 180 }, byExercise: { 'bench press': 120 } }),
+    180,
+  );
   assert.strictEqual(restFor('Squat', { planRests: { 'bench press': 180 }, byExercise: { 'bench press': 120 } }), 90);
   // junk in storage is ignored
   assert.strictEqual(restFor('Squat', { planRests: { squat: 'x' }, byExercise: { squat: 99999 } }), 90);
@@ -43,7 +57,10 @@ test('countdown is computed from the stored end time (locked phone, background t
   const { newRest, restView } = await load();
   const t0 = 1_000_000;
   const r = newRest({ sessionId: 's', exId: 'e', name: 'Bench Press', setId: 'x' }, 120, t0);
-  assert.deepStrictEqual({ ...restView(r, t0) }, { over: false, secs: 120, total: 120, text: '2:00', totalText: '2:00', frac: 1 });
+  assert.deepStrictEqual(
+    { ...restView(r, t0) },
+    { over: false, secs: 120, total: 120, text: '2:00', totalText: '2:00', frac: 1 },
+  );
   const v = restView(r, t0 + 36_000);
   assert.strictEqual(v.text, '1:24');
   assert.ok(Math.abs(v.frac - 0.7) < 1e-9);
@@ -89,7 +106,11 @@ test('a preset sets this rest from when it started, and is remembered for the ex
   assert.strictEqual(restView(p, 36_000).totalText, '2:00');
   const prefs = rememberRest(loadPrefs(null), 'Bench Press', 120);
   assert.deepStrictEqual(prefs.byExercise, { 'bench press': 120 });
-  assert.deepStrictEqual(rememberRest(prefs, 'Squat', 5000).byExercise, { 'bench press': 120 }, 'out of limits: ignored');
+  assert.deepStrictEqual(
+    rememberRest(prefs, 'Squat', 5000).byExercise,
+    { 'bench press': 120 },
+    'out of limits: ignored',
+  );
 });
 
 test('beep only when zero is reached with the app in front', async () => {
@@ -193,7 +214,12 @@ test('storage: rest, prefs (sound + auto on by default) and plan rests; blocked 
   assert.deepStrictEqual([...st._m.keys()].sort(), ['liftlog.rest', 'liftlog.restPlan', 'liftlog.restPrefs']);
 
   const blocked = memStorage(true);
-  assert.doesNotThrow(() => { r.saveRest(blocked, rest); r.clearRest(blocked); r.savePrefs(blocked, {}); r.savePlanRests(blocked, 's', { a: 60 }); });
+  assert.doesNotThrow(() => {
+    r.saveRest(blocked, rest);
+    r.clearRest(blocked);
+    r.savePrefs(blocked, {});
+    r.savePlanRests(blocked, 's', { a: 60 });
+  });
   assert.strictEqual(r.loadRest(blocked), null);
   assert.deepStrictEqual(r.loadPrefs(blocked), { sound: true, auto: true, byExercise: {} });
   assert.strictEqual(r.loadPlanRests(null, 's'), null);
@@ -202,11 +228,25 @@ test('storage: rest, prefs (sound + auto on by default) and plan rests; blocked 
 // A fake navigator.wakeLock: request() resolves when the test says so.
 function fakeNav() {
   const requests = [];
-  const nav = { wakeLock: { request: () => new Promise((resolve) => {
-    const lock = { released: false, listeners: [], release() { this.released = true; return Promise.resolve(); },
-      addEventListener(_, f) { this.listeners.push(f); } };
-    requests.push({ lock, grant: () => resolve(lock) });
-  }) } };
+  const nav = {
+    wakeLock: {
+      request: () =>
+        new Promise((resolve) => {
+          const lock = {
+            released: false,
+            listeners: [],
+            release() {
+              this.released = true;
+              return Promise.resolve();
+            },
+            addEventListener(_, f) {
+              this.listeners.push(f);
+            },
+          };
+          requests.push({ lock, grant: () => resolve(lock) });
+        }),
+    },
+  };
   return { nav, requests };
 }
 
@@ -214,7 +254,8 @@ test('wake lock: two keep() calls in one tick make ONE request (no orphaned lock
   const { createWakeLock } = await load();
   const { nav, requests } = fakeNav();
   const w = createWakeLock({ nav, isVisible: () => true, want: () => true });
-  const a = w.keep(), b = w.keep();
+  const a = w.keep(),
+    b = w.keep();
   assert.strictEqual(requests.length, 1, 'one request in flight');
   requests[0].grant();
   await Promise.all([a, b]);
@@ -232,7 +273,7 @@ test('wake lock: released while the request is out -> handed straight back', asy
   let want = true;
   const w = createWakeLock({ nav, isVisible: () => true, want: () => want });
   const p = w.keep();
-  want = false;            // the rest was skipped meanwhile
+  want = false; // the rest was skipped meanwhile
   w.release();
   requests[0].grant();
   await p;
@@ -240,7 +281,9 @@ test('wake lock: released while the request is out -> handed straight back', asy
   assert.ok(!w.held());
   // the system taking the lock away (page hidden) forgets it; keep() asks again
   want = true;
-  const q = w.keep(); requests[1].grant(); await q;
+  const q = w.keep();
+  requests[1].grant();
+  await q;
   assert.ok(w.held());
   requests[1].lock.listeners.forEach((f) => f());
   assert.ok(!w.held());
@@ -255,7 +298,11 @@ test('wake lock: no support, hidden page, or a refusal does nothing', async () =
   const hidden = createWakeLock({ nav, isVisible: () => false, want: () => true });
   await hidden.keep();
   assert.strictEqual(requests.length, 0);
-  const refusing = createWakeLock({ nav: { wakeLock: { request: () => Promise.reject(new Error('NotAllowed')) } }, isVisible: () => true, want: () => true });
+  const refusing = createWakeLock({
+    nav: { wakeLock: { request: () => Promise.reject(new Error('NotAllowed')) } },
+    isVisible: () => true,
+    want: () => true,
+  });
   await refusing.keep();
   assert.ok(!refusing.held());
 });

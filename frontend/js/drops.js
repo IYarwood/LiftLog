@@ -11,10 +11,13 @@
 import { setFieldNumber } from './setFields.js?v=dev';
 import { isTimed, hasWeight, parseDuration, fmtSecs, tracksOf } from './timed.js?v=dev';
 
-export const MAX_DROPS = 3;   // per set, as the server (backend/src/db/drops.js)
+export const MAX_DROPS = 3; // per set, as the server (backend/src/db/drops.js)
 export const DROP_PCT = 0.15; // a suggested drop is about 15% lighter
 
-export const canDrop = (tracks) => { const t = tracksOf(tracks); return t === 'reps_weight' || t === 'time_weight'; };
+export const canDrop = (tracks) => {
+  const t = tracksOf(tracks);
+  return t === 'reps_weight' || t === 'time_weight';
+};
 export const dropsOf = (s) => (s && Array.isArray(s.drops) ? s.drops : []);
 
 // ~15% lighter, to the NEAREST 5 lb: 160 → 135 → 115, 100 → 85, 45 → 40.
@@ -79,13 +82,14 @@ export function fmtDrop(d, tracks = 'reps_weight') {
 
 // Soft check: is this drop heavier than its own set? (A hint, never a block.)
 export function dropHeavier(d, s) {
-  const dw = setFieldNumber(d.weight), sw = rowWeight(s);
+  const dw = setFieldNumber(d.weight),
+    sw = rowWeight(s);
   return dw !== null && sw !== null && dw > sw;
 }
 
 // Logged drops of a finished workout's set (reps > 0 or a time > 0).
 export function loggedDrops(s, tracks) {
-  return dropsOf(s).filter(d => (isTimed(tracks) ? parseDuration(d.duration) > 0 : setFieldNumber(d.reps) > 0));
+  return dropsOf(s).filter((d) => (isTimed(tracks) ? parseDuration(d.duration) > 0 : setFieldNumber(d.reps) > 0));
 }
 // How many logged drops an exercise has (history pill "↓2", "drops N").
 export function dropCount(ex) {
@@ -95,11 +99,13 @@ export function dropCount(ex) {
 // A plan exercise's drops: [{ reps|duration, weight }], dropsOn 'last'|'every'.
 // "↓ 4 @ 135 ↓ 4 @ 115"; a bare drop (no reps): "↓ — @ 135"; timed "↓ 0:30 @ 50".
 export function fmtPlanDrops(drops, timed = false) {
-  return (drops || []).map(d => {
-    const t = timed ? (d.duration > 0 ? fmtSecs(d.duration) : '—') : (d.reps > 0 ? String(d.reps) : '—');
-    const w = d.weight != null && d.weight !== '' ? ` @ ${Number(d.weight)}` : '';
-    return `↓ ${t}${w}`;
-  }).join(' ');
+  return (drops || [])
+    .map((d) => {
+      const t = timed ? (d.duration > 0 ? fmtSecs(d.duration) : '—') : d.reps > 0 ? String(d.reps) : '—';
+      const w = d.weight != null && d.weight !== '' ? ` @ ${Number(d.weight)}` : '';
+      return `↓ ${t}${w}`;
+    })
+    .join(' ');
 }
 // Where the drops go, said plainly: "on the last set" / "on set 3" / "on every set".
 export function dropsOnText(dropsOn, sets) {
@@ -120,18 +126,27 @@ export function dropSetIndexes(sets, dropsOn) {
 // word drop, then a target or the end) is a drop too, unless the library has
 // an exercise named Drop. Returns { text, drops: [[...] per part], every }
 // or null when a drop word is malformed (more than MAX_DROPS, bad numbers).
-const DROP_RE = /\s+(?:\+\s*)?(?:drop\s*set|dropset|drop)(?:\s+(\d+(?::\d{1,2}){0,2}(?:\s*(?:s|secs?))?))?(?:\s*@\s*([\d.]+)|\s+([\d.]+)\s*(?:lbs?)?)?(?=\s|$|\+)/i;
+const DROP_RE =
+  /\s+(?:\+\s*)?(?:drop\s*set|dropset|drop)(?:\s+(\d+(?::\d{1,2}){0,2}(?:\s*(?:s|secs?))?))?(?:\s*@\s*([\d.]+)|\s+([\d.]+)\s*(?:lbs?)?)?(?=\s|$|\+)/i;
 export function splitDropWords(text, library = []) {
-  let t = ' ' + String(text || '').trim().replace(/\s+/g, ' ');
+  let t =
+    ' ' +
+    String(text || '')
+      .trim()
+      .replace(/\s+/g, ' ');
   let every = false;
   const em = /\s+(?:on\s+)?(?:every\s+set|each\s+set|each|every)\s*$/i.exec(t);
-  if (em && /drop/i.test(t)) { every = true; t = t.slice(0, em.index); }
-  const hasDropExercise = library.some(n => String(n).trim().toLowerCase() === 'drop');
+  if (em && /drop/i.test(t)) {
+    every = true;
+    t = t.slice(0, em.index);
+  }
+  const hasDropExercise = library.some((n) => String(n).trim().toLowerCase() === 'drop');
   // Split on "+" before a name; "@ 25 + bw" (a superset's weights) is
   // joined back: a "bw…" piece only when the one before ends in "@ N".
   const pieces = [];
   for (const pc of t.split(/\s*\+\s*(?=[^\d\s])/)) {
-    if (pieces.length && /^bw\b/i.test(pc) && /@\s*[\d.]+(?:\s*\+\s*[\d.]+)*\s*$/.test(pieces[pieces.length - 1])) pieces[pieces.length - 1] += ' + ' + pc;
+    if (pieces.length && /^bw\b/i.test(pc) && /@\s*[\d.]+(?:\s*\+\s*[\d.]+)*\s*$/.test(pieces[pieces.length - 1]))
+      pieces[pieces.length - 1] += ' + ' + pc;
     else pieces.push(pc);
   }
   const parts = [];
@@ -142,7 +157,8 @@ export function splitDropWords(text, library = []) {
     }
     parts.push(p);
   }
-  const outParts = [], allDrops = [];
+  const outParts = [],
+    allDrops = [];
   for (let p of parts) {
     const drops = [];
     let m;
@@ -163,7 +179,7 @@ export function splitDropWords(text, library = []) {
     outParts.push((head + rest).trim());
     allDrops.push(drops);
   }
-  return { text: outParts.join(' + '), drops: allDrops, every, any: allDrops.some(d => d.length) };
+  return { text: outParts.join(' + '), drops: allDrops, every, any: allDrops.some((d) => d.length) };
 }
 
 // Turn a part's typed drops into plan drops for exercise `e` (from the
@@ -176,7 +192,8 @@ export function planDropsFor(e, typed) {
   const out = [];
   let prev = e.weight;
   for (const d of typed) {
-    let reps = null, duration = null;
+    let reps = null,
+      duration = null;
     if (d.target != null) {
       if (timed) {
         const v = /^(\d+)\s*(?:s|secs?)$/i.exec(d.target);

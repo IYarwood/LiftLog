@@ -75,7 +75,10 @@ test('every local JS/CSS reference carries ?v= and points at a real file', () =>
 });
 
 test('every file with a ?v= reference is listed in stamp-assets.sh FILES', () => {
-  const need = sources.filter((f) => /\?v=/.test(fs.readFileSync(f, 'utf8'))).map(rel).sort();
+  const need = sources
+    .filter((f) => /\?v=/.test(fs.readFileSync(f, 'utf8')))
+    .map(rel)
+    .sort();
   const missing = need.filter((f) => !stampFiles.includes(f));
   assert.deepStrictEqual(missing, [], 'add these to FILES in stamp-assets.sh');
   // And nothing in FILES is dead weight (a file with no ?v= to stamp).

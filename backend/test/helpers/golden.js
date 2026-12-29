@@ -49,7 +49,9 @@ function golden(testFile) {
   }
 
   return {
-    label(value, name) { labels.set(value, name); },
+    label(value, name) {
+      labels.set(value, name);
+    },
     normalize: (body) => norm(body),
     check(name, res, expectStatus) {
       if (expectStatus !== undefined) {
@@ -60,7 +62,11 @@ function golden(testFile) {
       recorded[name] = actual;
       if (UPDATE) return;
       assert.ok(name in stored, `no golden snapshot "${name}" in ${path.basename(file)}; record with UPDATE_GOLDEN=1`);
-      assert.strictEqual(JSON.stringify(actual, null, 2), JSON.stringify(stored[name], null, 2), `golden mismatch: ${name}`);
+      assert.strictEqual(
+        JSON.stringify(actual, null, 2),
+        JSON.stringify(stored[name], null, 2),
+        `golden mismatch: ${name}`,
+      );
     },
     save() {
       if (!UPDATE) {

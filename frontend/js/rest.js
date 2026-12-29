@@ -33,7 +33,10 @@ const PREFS_KEY = 'liftlog.restPrefs';
 const PLAN_KEY = 'liftlog.restPlan';
 
 // How an exercise name is looked up in the stored rests (trimmed, lower case).
-export const restKey = (name) => String(name || '').trim().toLowerCase();
+export const restKey = (name) =>
+  String(name || '')
+    .trim()
+    .toLowerCase();
 const key = restKey;
 const okSecs = (n) => Number.isInteger(n) && n >= REST_LIMITS[0] && n <= REST_LIMITS[1];
 
@@ -88,7 +91,9 @@ export function restView(rest, now = Date.now()) {
   // 0:01, then +0:00 exactly at the end); over, show whole seconds passed.
   const secs = over ? Math.floor(-ms / 1000) : Math.ceil(ms / 1000);
   return {
-    over, secs, total,
+    over,
+    secs,
+    total,
     text: over ? `+${fmtRest(secs)}` : fmtRest(secs),
     totalText: fmtRest(total),
     frac: over || total <= 0 ? 0 : Math.min(1, ms / (total * 1000)),
@@ -126,7 +131,7 @@ export function signedLeft(rest, now = Date.now()) {
   return ms > 0 ? Math.ceil(ms / 1000) : -Math.floor(-ms / 1000);
 }
 export function restAnnouncement(prevSecs, nowSecs, total, next = '') {
-  if (prevSecs == null || nowSecs >= prevSecs) return null;   // first tick, or time added
+  if (prevSecs == null || nowSecs >= prevSecs) return null; // first tick, or time added
   if (prevSecs > 0 && nowSecs <= 0) return `Rest over.${next ? ' ' + next : ''}`;
   for (const at of [60, 10]) {
     if (total > at + 5 && prevSecs > at && nowSecs <= at) return `${spokenSecs(at)} left.`;
@@ -138,33 +143,53 @@ export function restAnnouncement(prevSecs, nowSecs, total, next = '') {
 }
 // 84 → "1 minute 24 seconds", 60 → "1 minute", 10 → "10 seconds".
 export function spokenSecs(secs) {
-  const m = Math.floor(secs / 60), s = secs % 60;
+  const m = Math.floor(secs / 60),
+    s = secs % 60;
   const part = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
   return [m ? part(m, 'minute') : '', s || !m ? part(s, 'second') : ''].filter(Boolean).join(' ');
 }
 // The timer's accessible name, rounded to 15 s so it doesn't change every
 // second (a screen reader re-reads a focused control when its name changes).
 export function restLabel(view) {
-  if (view.over) return `Rest over by ${view.secs < 60 ? 'less than a minute' : spokenSecs(Math.floor(view.secs / 60) * 60)}`;
+  if (view.over)
+    return `Rest over by ${view.secs < 60 ? 'less than a minute' : spokenSecs(Math.floor(view.secs / 60) * 60)}`;
   const r = Math.max(STEP, Math.ceil(view.secs / STEP) * STEP);
   return `Rest, about ${spokenSecs(Math.min(r, view.total || r))} left`;
 }
 
 // ── Storage (each read/write survives blocked storage and bad JSON) ──
 function readJson(storage, k) {
-  try { return JSON.parse((storage && storage.getItem(k)) || 'null'); } catch { return null; }
+  try {
+    return JSON.parse((storage && storage.getItem(k)) || 'null');
+  } catch {
+    return null;
+  }
 }
 function writeJson(storage, k, v) {
-  try { if (storage) storage.setItem(k, JSON.stringify(v)); } catch { /* full / blocked */ }
+  try {
+    if (storage) storage.setItem(k, JSON.stringify(v));
+  } catch {
+    /* full / blocked */
+  }
 }
 function remove(storage, k) {
-  try { if (storage) storage.removeItem(k); } catch { /* ignore */ }
+  try {
+    if (storage) storage.removeItem(k);
+  } catch {
+    /* ignore */
+  }
 }
 
 export function loadRest(storage) {
   const r = readJson(storage, REST_KEY);
-  return r && typeof r.sessionId === 'string' && typeof r.setId === 'string' && typeof r.exId === 'string'
-    && Number.isFinite(r.startedAt) && Number.isFinite(r.endsAt) ? { ...r, name: String(r.name || ''), beeped: !!r.beeped } : null;
+  return r &&
+    typeof r.sessionId === 'string' &&
+    typeof r.setId === 'string' &&
+    typeof r.exId === 'string' &&
+    Number.isFinite(r.startedAt) &&
+    Number.isFinite(r.endsAt)
+    ? { ...r, name: String(r.name || ''), beeped: !!r.beeped }
+    : null;
 }
 export const saveRest = (storage, r) => writeJson(storage, REST_KEY, r);
 export const clearRest = (storage) => remove(storage, REST_KEY);
@@ -216,11 +241,21 @@ export function createWakeLock({ nav, isVisible, want }) {
     pending = (async () => {
       try {
         const l = await nav.wakeLock.request('screen');
-        if (!want()) { l.release().catch(() => {}); return; }
+        if (!want()) {
+          l.release().catch(() => {});
+          return;
+        }
         lock = l;
-        if (l.addEventListener) l.addEventListener('release', () => { if (lock === l) lock = null; });
-      } catch { lock = null; }   // low battery, not allowed: the timers still work
-      finally { pending = null; }
+        if (l.addEventListener)
+          l.addEventListener('release', () => {
+            if (lock === l) lock = null;
+          });
+      } catch {
+        lock = null;
+      } finally {
+        // low battery, not allowed: the timers still work
+        pending = null;
+      }
     })();
     return pending;
   }

@@ -23,9 +23,9 @@
 // NOT retried (retrying could never succeed and would block FINISH forever).
 // Anything else (network error, 5xx) is kept and retried by the next flush.
 export function createSaveQueue(send, delay = 600, { onRejected } = {}) {
-  const pending = new Map();    // key -> { target, fields, vers, timer, failed }
-  const inflight = new Map();   // key -> promise for the key's last send
-  const latest = new Map();     // key -> { field: newest version edited }; gone once dropped
+  const pending = new Map(); // key -> { target, fields, vers, timer, failed }
+  const inflight = new Map(); // key -> promise for the key's last send
+  const latest = new Map(); // key -> { field: newest version edited }; gone once dropped
   let version = 0;
   const isPermanent = (err) => !!err && err.status >= 400 && err.status < 500;
 
@@ -33,12 +33,16 @@ export function createSaveQueue(send, delay = 600, { onRejected } = {}) {
   // next flushAll retries it — but only fields nobody has edited since.
   function requeue(key, p) {
     const lv = latest.get(key);
-    if (!lv) return;                                // dropped: set/exercise removed
-    const keep = Object.keys(p.fields).filter(f => lv[f] === p.vers[f]);
-    if (!keep.length) return;                       // all superseded by newer edits
-    const fields = {}, vers = {};
-    for (const f of keep) { fields[f] = p.fields[f]; vers[f] = p.vers[f]; }
-    const cur = pending.get(key);                   // newer edits, if any, win
+    if (!lv) return; // dropped: set/exercise removed
+    const keep = Object.keys(p.fields).filter((f) => lv[f] === p.vers[f]);
+    if (!keep.length) return; // all superseded by newer edits
+    const fields = {},
+      vers = {};
+    for (const f of keep) {
+      fields[f] = p.fields[f];
+      vers[f] = p.vers[f];
+    }
+    const cur = pending.get(key); // newer edits, if any, win
     pending.set(key, {
       target: p.target,
       fields: { ...fields, ...(cur ? cur.fields : {}) },
@@ -59,16 +63,21 @@ export function createSaveQueue(send, delay = 600, { onRejected } = {}) {
     const prev = inflight.get(key) || Promise.resolve();
     const run = prev
       .then(() => send(p.target, p.fields))
-      .then(() => null, (err) => {
-        if (isPermanent(err)) {
-          if (onRejected) onRejected(p.target, p.fields, err);
+      .then(
+        () => null,
+        (err) => {
+          if (isPermanent(err)) {
+            if (onRejected) onRejected(p.target, p.fields, err);
+            return err;
+          }
+          console.error('Set update failed:', err);
+          requeue(key, p);
           return err;
-        }
-        console.error('Set update failed:', err);
-        requeue(key, p);
-        return err;
-      })
-      .finally(() => { if (inflight.get(key) === run) inflight.delete(key); });
+        },
+      )
+      .finally(() => {
+        if (inflight.get(key) === run) inflight.delete(key);
+      });
     inflight.set(key, run);
     return run;
   }
@@ -81,7 +90,12 @@ export function createSaveQueue(send, delay = 600, { onRejected } = {}) {
       if (p) clearTimeout(p.timer);
       const vers = { ...(p ? p.vers : {}) };
       for (const f of Object.keys(fields)) vers[f] = lv[f] = ++version;
-      const entry = { target: p ? p.target : target, fields: { ...(p ? p.fields : {}), ...fields }, vers, failed: !!(p && p.failed) };
+      const entry = {
+        target: p ? p.target : target,
+        fields: { ...(p ? p.fields : {}), ...fields },
+        vers,
+        failed: !!(p && p.failed),
+      };
       entry.timer = setTimeout(() => fire(key), delay);
       pending.set(key, entry);
     },
@@ -95,8 +109,14 @@ export function createSaveQueue(send, delay = 600, { onRejected } = {}) {
       if (lv) for (const f of fields) lv[f] = ++version;
       const p = pending.get(key);
       if (!p) return;
-      for (const f of fields) { delete p.fields[f]; delete p.vers[f]; }
-      if (!Object.keys(p.fields).length) { clearTimeout(p.timer); pending.delete(key); }
+      for (const f of fields) {
+        delete p.fields[f];
+        delete p.vers[f];
+      }
+      if (!Object.keys(p.fields).length) {
+        clearTimeout(p.timer);
+        pending.delete(key);
+      }
     },
     // Send everything now and wait for it, including sends already in flight.
     // Resolves true unless an edit is still unsaved because its send failed
@@ -109,13 +129,16 @@ export function createSaveQueue(send, delay = 600, { onRejected } = {}) {
       const firedThisRound = new Set();
       const failedThisRound = new Set();
       for (;;) {
-        const keys = [...pending.keys()].filter(k => !failedThisRound.has(k));
+        const keys = [...pending.keys()].filter((k) => !failedThisRound.has(k));
         if (!keys.length && !inflight.size) break;
-        keys.forEach(k => { firedThisRound.add(k); fire(k); });
+        keys.forEach((k) => {
+          firedThisRound.add(k);
+          fire(k);
+        });
         await Promise.all([...inflight.values()]);
         for (const [k, p] of pending) if (p.failed && firedThisRound.has(k)) failedThisRound.add(k);
       }
-      return ![...pending.values()].some(p => p.failed);
+      return ![...pending.values()].some((p) => p.failed);
     },
     // Forget a pending save (its set was deleted, or saved some other way).
     // A send already in flight still finishes, but is not retried if it fails.
@@ -123,14 +146,17 @@ export function createSaveQueue(send, delay = 600, { onRejected } = {}) {
       const p = pending.get(key);
       if (p) clearTimeout(p.timer);
       pending.delete(key);
-      latest.delete(key);   // an in-flight send for it won't be requeued
+      latest.delete(key); // an in-flight send for it won't be requeued
     },
     // Drop every pending save for which `shouldDrop(target)` is true — e.g. its
     // set or exercise no longer exists. Returns how many were dropped.
     dropWhere(shouldDrop) {
       let n = 0;
       for (const [key, p] of [...pending]) {
-        if (shouldDrop(p.target)) { this.drop(key); n++; }
+        if (shouldDrop(p.target)) {
+          this.drop(key);
+          n++;
+        }
       }
       return n;
     },
@@ -139,7 +165,9 @@ export function createSaveQueue(send, delay = 600, { onRejected } = {}) {
       const p = pending.get(key);
       return p ? { ...p.fields } : null;
     },
-    get size() { return pending.size; },
+    get size() {
+      return pending.size;
+    },
   };
 }
 
@@ -163,7 +191,7 @@ export async function saveNow(queue, key, read, send) {
   if (prevErr && prevErr.timeout) throw prevErr;
   const vals = read();
   if (!vals) return null;
-  queue.drop(key);   // edits typed during the wait are in vals: don't resend them
+  queue.drop(key); // edits typed during the wait are in vals: don't resend them
   // A send that STARTED during the wait (its debounce fired) is still in
   // flight; drop() can't stop it. Let it land first, or it could arrive
   // after (and overwrite) the full save.

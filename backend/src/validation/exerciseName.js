@@ -11,13 +11,11 @@ const MAX_EXERCISE_NAME_LENGTH = 60;
 // "EZ Bar Curl" and "McGill" keep their capitals. Runs of whitespace collapse
 // to one space. Expects an already-trimmed string.
 function titleCaseExerciseName(name) {
-  return name
-    .replace(/\s+/g, ' ')
-    .replace(/(^|[ -])([(\[{]?)(\p{Ll})/gu, (m, sep, open, ch) => {
-      const up = ch.toUpperCase();
-      // Skip letters whose uppercase is more than one character (e.g. "ß").
-      return sep + open + (up.length === 1 ? up : ch);
-    });
+  return name.replace(/\s+/g, ' ').replace(/(^|[ -])([(\[{]?)(\p{Ll})/gu, (m, sep, open, ch) => {
+    const up = ch.toUpperCase();
+    // Skip letters whose uppercase is more than one character (e.g. "ß").
+    return sep + open + (up.length === 1 ? up : ch);
+  });
 }
 
 // Returns { name } (trimmed, Title Cased) on success, or { error } with a

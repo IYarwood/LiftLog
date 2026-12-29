@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 const router = require('express').Router();
 const pool = require('../db/pool');
+const { withTransaction } = require('../db/transaction');
 const { parseExerciseName } = require('../validation/exerciseName');
 const { cardioExFields, setJson } = require('../db/hydrate');
 const { canDrop, nestSets, MAX_DROPS } = require('../db/drops');
@@ -25,9 +26,9 @@ const { normalizeSupersets, renumberPositions, parseSupersetMap, newGroupId, GRO
 // ── Constants ────────────────────────────────────────────────────────────────
 
 // Error bodies sent from more than one place.
-const NOT_FOUND = { error: 'Not found' };
-const EDIT_WINDOW_CLOSED = { error: EDIT_CLOSED_MSG, code: 'edit_window_closed' };
-const ALREADY_FINISHED = { error: 'this workout was already finished', code: 'already_finished' };
+const NOT_FOUND = Object.freeze({ error: 'Not found' });
+const EDIT_WINDOW_CLOSED = Object.freeze({ error: EDIT_CLOSED_MSG, code: 'edit_window_closed' });
+const ALREADY_FINISHED = Object.freeze({ error: 'this workout was already finished', code: 'already_finished' });
 
 // A planned row's targetReps (same range as a plan's reps, validation/plan.js).
 const MAX_TARGET_REPS = 100;
@@ -329,39 +330,28 @@ router.get('/:id', async (req, res) => {
 router.post('/', async (req, res) => {
   const { id, startedAt } = req.body;
   if (!id || !startedAt) return res.status(400).json({ error: 'id and startedAt required' });
-  let client;
-  let brokenErr;
   try {
-    client = await pool.connect();
-    await client.query('BEGIN');
-    await client.query('SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE', [req.userId]);
-    const act = await client.query(
-      'SELECT id FROM sessions WHERE user_id = $1 AND finished_at IS NULL ORDER BY started_at DESC LIMIT 1',
-      [req.userId],
-    );
-    if (act.rows.length) {
-      await client.query('ROLLBACK');
-      return res.status(409).json({ error: 'a workout is already in progress', activeId: act.rows[0].id });
-    }
-    await client.query('INSERT INTO sessions (id, started_at, user_id) VALUES ($1, $2, $3)', [
-      id,
-      startedAt,
-      req.userId,
-    ]);
-    await client.query('COMMIT');
-    res.json({ ok: true, id });
-  } catch (err) {
-    if (client) {
-      try {
-        await client.query('ROLLBACK');
-      } catch (rbErr) {
-        brokenErr = rbErr;
+    const created = await withTransaction(async (client, { rollback }) => {
+      await client.query('SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE', [req.userId]);
+      const act = await client.query(
+        'SELECT id FROM sessions WHERE user_id = $1 AND finished_at IS NULL ORDER BY started_at DESC LIMIT 1',
+        [req.userId],
+      );
+      if (act.rows.length) {
+        await rollback();
+        return res.status(409).json({ error: 'a workout is already in progress', activeId: act.rows[0].id });
       }
-    }
+      await client.query('INSERT INTO sessions (id, started_at, user_id) VALUES ($1, $2, $3)', [
+        id,
+        startedAt,
+        req.userId,
+      ]);
+      return true;
+    });
+    if (created) res.json({ ok: true, id });
+  } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to create session' });
-  } finally {
-    if (client) client.release(brokenErr);
   }
 });
 
@@ -390,145 +380,134 @@ router.post('/', async (req, res) => {
 // transaction is rolled back, so the planned rows are still there. The client
 // offers to discard it (DELETE /api/sessions/:id) or go back and log a set.
 router.patch('/:id/finish', async (req, res) => {
-  let client;
-  let brokenErr;
   try {
-    client = await pool.connect();
-    await client.query('BEGIN');
-    const result = await client.query(
-      'UPDATE sessions SET finished_at = NOW() WHERE id = $1 AND user_id = $2 AND finished_at IS NULL',
-      [req.params.id, req.userId],
-    );
-    if (result.rowCount === 0) {
-      await client.query('ROLLBACK');
-      const exists = await pool.query('SELECT 1 FROM sessions WHERE id = $1 AND user_id = $2', [
+    const keptPlan = await withTransaction(async (client, { rollback }) => {
+      const result = await client.query(
+        'UPDATE sessions SET finished_at = NOW() WHERE id = $1 AND user_id = $2 AND finished_at IS NULL',
+        [req.params.id, req.userId],
+      );
+      if (result.rowCount === 0) {
+        await rollback();
+        const exists = await pool.query('SELECT 1 FROM sessions WHERE id = $1 AND user_id = $2', [
+          req.params.id,
+          req.userId,
+        ]);
+        if (!exists.rows.length) return res.status(404).json(NOT_FOUND);
+        return res.json({ ok: true });
+      }
+      // 0. Fields of the wrong kind on an unsaved row are dropped (a timed
+      //    exercise never stores reps, a reps one never a time) — whatever the
+      //    row's history (old planned targets, a type change).
+      await client.query(
+        `UPDATE sets st SET
+           reps = CASE WHEN ${SE_TIMED_SQL} THEN NULL ELSE st.reps END,
+           target_reps = CASE WHEN ${SE_TIMED_SQL} THEN NULL ELSE st.target_reps END,
+           duration_sec = CASE WHEN ${SE_TIMED_SQL} THEN st.duration_sec ELSE NULL END,
+           target_duration = CASE WHEN ${SE_TIMED_SQL} THEN st.target_duration ELSE NULL END,
+           distance = CASE WHEN ${SE_CARDIO_SQL} THEN st.distance ELSE NULL END,
+           incline = CASE WHEN ${SE_CARDIO_SQL} THEN st.incline ELSE NULL END,
+           target_distance = CASE WHEN ${SE_CARDIO_SQL} THEN st.target_distance ELSE NULL END,
+           target_incline = CASE WHEN ${SE_CARDIO_SQL} THEN st.target_incline ELSE NULL END
+           FROM session_exercises se
+          WHERE st.session_exercise_id = se.id AND se.session_id = $1 AND st.saved_at IS NULL`,
+        [req.params.id],
+      );
+      // 1a. reps exercises
+      await client.query(
+        `UPDATE sets st SET reps = COALESCE(st.reps, st.target_reps),
+                            weight = COALESCE(st.weight, st.target_weight, 0)
+           FROM session_exercises se
+          WHERE st.session_exercise_id = se.id AND se.session_id = $1 AND NOT ${SE_TIMED_SQL}
+            AND st.target_reps IS NOT NULL AND st.saved_at IS NULL
+            AND ((st.reps IS NULL) <> (st.weight IS NULL))`,
+        [req.params.id],
+      );
+      // 1b. timed exercises
+      await client.query(
+        `UPDATE sets st SET duration_sec = COALESCE(st.duration_sec, st.target_duration),
+                            weight = COALESCE(st.weight, st.target_weight)
+           FROM session_exercises se
+          WHERE st.session_exercise_id = se.id AND se.session_id = $1 AND ${SE_TIMED_SQL} AND NOT ${SE_CARDIO_SQL}
+            AND st.target_duration IS NOT NULL AND st.saved_at IS NULL
+            AND ((st.duration_sec IS NULL) <> (st.weight IS NULL))`,
+        [req.params.id],
+      );
+      // 1c. cardio: something typed → blanks from the targets (as "save" does)
+      await client.query(
+        `UPDATE sets st SET duration_sec = COALESCE(st.duration_sec, st.target_duration),
+                            distance = COALESCE(st.distance, st.target_distance),
+                            incline = COALESCE(st.incline, st.target_incline)
+           FROM session_exercises se
+          WHERE st.session_exercise_id = se.id AND se.session_id = $1 AND ${SE_CARDIO_SQL}
+            AND st.target_duration IS NOT NULL AND st.saved_at IS NULL
+            AND (st.duration_sec IS NOT NULL OR st.distance IS NOT NULL OR st.incline IS NOT NULL)`,
+        [req.params.id],
+      );
+      // 1d. drops (db/drops.js) with reps (or a time) typed and no weight take
+      //     their target weight (the live card's suggestion, or the plan's), as
+      //     "save" would. A drop's weight is its point.
+      await client.query(
+        `UPDATE sets st SET weight = st.target_weight
+           FROM session_exercises se
+          WHERE st.session_exercise_id = se.id AND se.session_id = $1
+            AND st.parent_set_id IS NOT NULL AND st.saved_at IS NULL
+            AND st.weight IS NULL AND st.target_weight IS NOT NULL
+            AND (CASE WHEN ${SE_TIMED_SQL} THEN COALESCE(st.duration_sec, 0) > 0 ELSE COALESCE(st.reps, 0) > 0 END)`,
+        [req.params.id],
+      );
+      // 1e. an untouched planned set whose drop has reps (a time) typed is
+      //     done as planned: it takes its targets, as tapping the drop's "save"
+      //     would (it saves the set first). Otherwise step 2 would prune it and
+      //     take the typed drop with it.
+      await client.query(
+        `UPDATE sets st SET
+           reps = CASE WHEN ${SE_TIMED_SQL} THEN st.reps ELSE st.target_reps END,
+           duration_sec = CASE WHEN ${SE_TIMED_SQL} THEN st.target_duration ELSE st.duration_sec END,
+           weight = COALESCE(st.weight, st.target_weight, CASE WHEN ${SE_TIMED_SQL} THEN NULL ELSE 0 END)
+           FROM session_exercises se
+          WHERE st.session_exercise_id = se.id AND se.session_id = $1
+            AND st.parent_set_id IS NULL AND st.saved_at IS NULL AND NOT ${LOGGED_SQL}
+            AND (CASE WHEN ${SE_TIMED_SQL} THEN st.target_duration IS NOT NULL ELSE st.target_reps IS NOT NULL END)
+            AND EXISTS (SELECT 1 FROM sets d WHERE d.parent_set_id = st.id
+                         AND (CASE WHEN ${SE_TIMED_SQL} THEN COALESCE(d.duration_sec, 0) > 0 ELSE COALESCE(d.reps, 0) > 0 END))`,
+        [req.params.id],
+      );
+      // 2. prune unsaved rows holding nothing logged (kind-specific, LOGGED_SQL).
+      //    A pruned set takes its drops with it (FK ON DELETE CASCADE); a drop
+      //    with nothing logged goes too. A typed weight alone is not a drop.
+      const pruned = await client.query(
+        `DELETE FROM sets st USING session_exercises se
+          WHERE st.session_exercise_id = se.id AND se.session_id = $1
+            AND st.saved_at IS NULL
+            AND (NOT ${LOGGED_SQL} OR (st.parent_set_id IS NOT NULL AND NOT ${SE_TIMED_SQL} AND COALESCE(st.reps, 0) = 0))
+          RETURNING st.session_exercise_id`,
+        [req.params.id],
+      );
+      const touched = [...new Set(pruned.rows.map((r) => r.session_exercise_id))];
+      if (touched.length) {
+        await client.query(
+          `DELETE FROM session_exercises se
+            WHERE se.id = ANY($1) AND se.session_id = $2
+              AND NOT EXISTS (SELECT 1 FROM sets st WHERE st.session_exercise_id = se.id)`,
+          [touched, req.params.id],
+        );
+        // A superset that lost an exercise this way may be down to one.
+        await normalizeSupersets(client, req.params.id);
+      }
+      if (!(await hasLoggedSet(client, req.params.id))) {
+        await rollback();
+        return res.status(409).json({ error: 'nothing logged in this workout', code: 'empty_workout' });
+      }
+      const kept = await client.query('SELECT id FROM plans WHERE started_session_id = $1 AND user_id = $2', [
         req.params.id,
         req.userId,
       ]);
-      if (!exists.rows.length) return res.status(404).json(NOT_FOUND);
-      return res.json({ ok: true });
-    }
-    // 0. Fields of the wrong kind on an unsaved row are dropped (a timed
-    //    exercise never stores reps, a reps one never a time) — whatever the
-    //    row's history (old planned targets, a type change).
-    await client.query(
-      `UPDATE sets st SET
-         reps = CASE WHEN ${SE_TIMED_SQL} THEN NULL ELSE st.reps END,
-         target_reps = CASE WHEN ${SE_TIMED_SQL} THEN NULL ELSE st.target_reps END,
-         duration_sec = CASE WHEN ${SE_TIMED_SQL} THEN st.duration_sec ELSE NULL END,
-         target_duration = CASE WHEN ${SE_TIMED_SQL} THEN st.target_duration ELSE NULL END,
-         distance = CASE WHEN ${SE_CARDIO_SQL} THEN st.distance ELSE NULL END,
-         incline = CASE WHEN ${SE_CARDIO_SQL} THEN st.incline ELSE NULL END,
-         target_distance = CASE WHEN ${SE_CARDIO_SQL} THEN st.target_distance ELSE NULL END,
-         target_incline = CASE WHEN ${SE_CARDIO_SQL} THEN st.target_incline ELSE NULL END
-         FROM session_exercises se
-        WHERE st.session_exercise_id = se.id AND se.session_id = $1 AND st.saved_at IS NULL`,
-      [req.params.id],
-    );
-    // 1a. reps exercises
-    await client.query(
-      `UPDATE sets st SET reps = COALESCE(st.reps, st.target_reps),
-                          weight = COALESCE(st.weight, st.target_weight, 0)
-         FROM session_exercises se
-        WHERE st.session_exercise_id = se.id AND se.session_id = $1 AND NOT ${SE_TIMED_SQL}
-          AND st.target_reps IS NOT NULL AND st.saved_at IS NULL
-          AND ((st.reps IS NULL) <> (st.weight IS NULL))`,
-      [req.params.id],
-    );
-    // 1b. timed exercises
-    await client.query(
-      `UPDATE sets st SET duration_sec = COALESCE(st.duration_sec, st.target_duration),
-                          weight = COALESCE(st.weight, st.target_weight)
-         FROM session_exercises se
-        WHERE st.session_exercise_id = se.id AND se.session_id = $1 AND ${SE_TIMED_SQL} AND NOT ${SE_CARDIO_SQL}
-          AND st.target_duration IS NOT NULL AND st.saved_at IS NULL
-          AND ((st.duration_sec IS NULL) <> (st.weight IS NULL))`,
-      [req.params.id],
-    );
-    // 1c. cardio: something typed → blanks from the targets (as "save" does)
-    await client.query(
-      `UPDATE sets st SET duration_sec = COALESCE(st.duration_sec, st.target_duration),
-                          distance = COALESCE(st.distance, st.target_distance),
-                          incline = COALESCE(st.incline, st.target_incline)
-         FROM session_exercises se
-        WHERE st.session_exercise_id = se.id AND se.session_id = $1 AND ${SE_CARDIO_SQL}
-          AND st.target_duration IS NOT NULL AND st.saved_at IS NULL
-          AND (st.duration_sec IS NOT NULL OR st.distance IS NOT NULL OR st.incline IS NOT NULL)`,
-      [req.params.id],
-    );
-    // 1d. drops (db/drops.js) with reps (or a time) typed and no weight take
-    //     their target weight (the live card's suggestion, or the plan's), as
-    //     "save" would. A drop's weight is its point.
-    await client.query(
-      `UPDATE sets st SET weight = st.target_weight
-         FROM session_exercises se
-        WHERE st.session_exercise_id = se.id AND se.session_id = $1
-          AND st.parent_set_id IS NOT NULL AND st.saved_at IS NULL
-          AND st.weight IS NULL AND st.target_weight IS NOT NULL
-          AND (CASE WHEN ${SE_TIMED_SQL} THEN COALESCE(st.duration_sec, 0) > 0 ELSE COALESCE(st.reps, 0) > 0 END)`,
-      [req.params.id],
-    );
-    // 1e. an untouched planned set whose drop has reps (a time) typed is
-    //     done as planned: it takes its targets, as tapping the drop's "save"
-    //     would (it saves the set first). Otherwise step 2 would prune it and
-    //     take the typed drop with it.
-    await client.query(
-      `UPDATE sets st SET
-         reps = CASE WHEN ${SE_TIMED_SQL} THEN st.reps ELSE st.target_reps END,
-         duration_sec = CASE WHEN ${SE_TIMED_SQL} THEN st.target_duration ELSE st.duration_sec END,
-         weight = COALESCE(st.weight, st.target_weight, CASE WHEN ${SE_TIMED_SQL} THEN NULL ELSE 0 END)
-         FROM session_exercises se
-        WHERE st.session_exercise_id = se.id AND se.session_id = $1
-          AND st.parent_set_id IS NULL AND st.saved_at IS NULL AND NOT ${LOGGED_SQL}
-          AND (CASE WHEN ${SE_TIMED_SQL} THEN st.target_duration IS NOT NULL ELSE st.target_reps IS NOT NULL END)
-          AND EXISTS (SELECT 1 FROM sets d WHERE d.parent_set_id = st.id
-                       AND (CASE WHEN ${SE_TIMED_SQL} THEN COALESCE(d.duration_sec, 0) > 0 ELSE COALESCE(d.reps, 0) > 0 END))`,
-      [req.params.id],
-    );
-    // 2. prune unsaved rows holding nothing logged (kind-specific, LOGGED_SQL).
-    //    A pruned set takes its drops with it (FK ON DELETE CASCADE); a drop
-    //    with nothing logged goes too. A typed weight alone is not a drop.
-    const pruned = await client.query(
-      `DELETE FROM sets st USING session_exercises se
-        WHERE st.session_exercise_id = se.id AND se.session_id = $1
-          AND st.saved_at IS NULL
-          AND (NOT ${LOGGED_SQL} OR (st.parent_set_id IS NOT NULL AND NOT ${SE_TIMED_SQL} AND COALESCE(st.reps, 0) = 0))
-        RETURNING st.session_exercise_id`,
-      [req.params.id],
-    );
-    const touched = [...new Set(pruned.rows.map((r) => r.session_exercise_id))];
-    if (touched.length) {
-      await client.query(
-        `DELETE FROM session_exercises se
-          WHERE se.id = ANY($1) AND se.session_id = $2
-            AND NOT EXISTS (SELECT 1 FROM sets st WHERE st.session_exercise_id = se.id)`,
-        [touched, req.params.id],
-      );
-      // A superset that lost an exercise this way may be down to one.
-      await normalizeSupersets(client, req.params.id);
-    }
-    if (!(await hasLoggedSet(client, req.params.id))) {
-      await client.query('ROLLBACK');
-      return res.status(409).json({ error: 'nothing logged in this workout', code: 'empty_workout' });
-    }
-    const kept = await client.query('SELECT id FROM plans WHERE started_session_id = $1 AND user_id = $2', [
-      req.params.id,
-      req.userId,
-    ]);
-    await client.query('COMMIT');
-    res.json({ ok: true, ...(kept.rows.length ? { keptPlanId: kept.rows[0].id } : {}) });
+      return kept.rows.length ? { keptPlanId: kept.rows[0].id } : {};
+    });
+    if (keptPlan) res.json({ ok: true, ...keptPlan });
   } catch (err) {
-    if (client) {
-      try {
-        await client.query('ROLLBACK');
-      } catch (rbErr) {
-        brokenErr = rbErr;
-      }
-    }
     console.error(err);
     res.status(500).json({ error: 'Failed to finish session' });
-  } finally {
-    if (client) client.release(brokenErr);
   }
 });
 
@@ -561,45 +540,34 @@ router.delete('/:id', async (req, res) => {
 async function discardSession(req, res) {
   const mode = req.query.discard;
   if (mode !== '1' && mode !== 'empty') return res.status(400).json({ error: "discard must be '1' or 'empty'" });
-  let client;
-  let brokenErr;
   try {
-    client = await pool.connect();
-    await client.query('BEGIN');
-    const s = await client.query('SELECT finished_at FROM sessions WHERE id = $1 AND user_id = $2 FOR UPDATE', [
-      req.params.id,
-      req.userId,
-    ]);
-    const fail = async (status, body) => {
-      await client.query('ROLLBACK');
-      res.status(status).json(body);
-    };
-    if (!s.rows.length) return fail(404, NOT_FOUND);
-    if (s.rows[0].finished_at) return fail(409, ALREADY_FINISHED);
-    if (mode === 'empty' && (await hasLoggedSet(client, req.params.id))) {
-      return fail(409, { error: 'this workout has logged sets', code: 'has_sets' });
-    }
-    // Only the caller's own plan can point at their workout (a friend's plan
-    // started as a copy never does), but scope it anyway.
-    const plan = await client.query('SELECT 1 FROM plans WHERE started_session_id = $1 AND user_id = $2', [
-      req.params.id,
-      req.userId,
-    ]);
-    await client.query('DELETE FROM sessions WHERE id = $1 AND user_id = $2', [req.params.id, req.userId]);
-    await client.query('COMMIT');
-    res.json({ ok: true, planRestored: plan.rows.length > 0 });
-  } catch (err) {
-    if (client) {
-      try {
-        await client.query('ROLLBACK');
-      } catch (rbErr) {
-        brokenErr = rbErr;
+    const discarded = await withTransaction(async (client, { rollback }) => {
+      const s = await client.query('SELECT finished_at FROM sessions WHERE id = $1 AND user_id = $2 FOR UPDATE', [
+        req.params.id,
+        req.userId,
+      ]);
+      const fail = async (status, body) => {
+        await rollback();
+        res.status(status).json(body);
+      };
+      if (!s.rows.length) return fail(404, NOT_FOUND);
+      if (s.rows[0].finished_at) return fail(409, ALREADY_FINISHED);
+      if (mode === 'empty' && (await hasLoggedSet(client, req.params.id))) {
+        return fail(409, { error: 'this workout has logged sets', code: 'has_sets' });
       }
-    }
+      // Only the caller's own plan can point at their workout (a friend's plan
+      // started as a copy never does), but scope it anyway.
+      const plan = await client.query('SELECT 1 FROM plans WHERE started_session_id = $1 AND user_id = $2', [
+        req.params.id,
+        req.userId,
+      ]);
+      await client.query('DELETE FROM sessions WHERE id = $1 AND user_id = $2', [req.params.id, req.userId]);
+      return { planRestored: plan.rows.length > 0 };
+    });
+    if (discarded) res.json({ ok: true, ...discarded });
+  } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to discard workout' });
-  } finally {
-    if (client) client.release(brokenErr);
   }
 }
 
@@ -647,126 +615,113 @@ router.post('/:id/exercises', async (req, res) => {
   if (wantGid !== undefined && wantGid !== null && (typeof wantGid !== 'string' || !GROUP_ID_RE.test(wantGid))) {
     return res.status(400).json({ error: 'bad superset group id' });
   }
-  let client;
-  let brokenErr; // set if ROLLBACK itself failed: the connection is unusable
   try {
-    client = await pool.connect();
-    await client.query('BEGIN');
-    const sess = await client.query(
-      `SELECT ${EDIT_STATE_SQL(3)} FROM sessions s WHERE s.id = $1 AND s.user_id = $2 FOR UPDATE`,
-      [req.params.id, req.userId, EDIT_WINDOW_DAYS],
-    );
-    if (!sess.rows.length) {
-      await client.query('ROLLBACK');
-      return res.status(404).json(NOT_FOUND);
-    }
-    const state = sess.rows[0];
-    if (isLive(req) && state.finished) {
-      await client.query('ROLLBACK');
-      return res.status(409).json(ALREADY_FINISHED);
-    }
-    if (state.closed) {
-      await client.query('ROLLBACK');
-      return res.status(403).json(EDIT_WINDOW_CLOSED);
-    }
-    const dup = await client.query(
-      `SELECT id, session_id, name FROM session_exercises
-        WHERE id = $1 OR (session_id = $2 AND lower(name) = lower($3))`,
-      [id, req.params.id, name],
-    );
-    if (dup.rows.length) {
-      await client.query('ROLLBACK');
-      const same = dup.rows.find((r) => r.id === id);
-      if (same && same.session_id === req.params.id && same.name.toLowerCase() === name.toLowerCase()) {
-        // replay of an add that already succeeded
-        const g = await pool.query('SELECT superset_id, tracks, distance_unit FROM session_exercises WHERE id = $1', [
-          id,
-        ]);
-        const stored = g.rows[0] || {};
-        return res.json({
-          ok: true,
-          id,
-          name: same.name,
-          tracks: tracksOf(stored.tracks),
-          ...cardioExFields(stored),
-          ...(stored.superset_id ? { supersetId: stored.superset_id } : {}),
-        });
-      }
-      if (same) return res.status(409).json({ error: 'exercise id already in use' });
-      return res.status(409).json({
-        error: 'that exercise is already in this workout',
-        id: dup.rows[0].id,
-        name: dup.rows[0].name,
-      });
-    }
-    const lib = await libraryKind(client, name);
-    const tracks = wantTracks || lib.tracks;
-    const unit = seUnit(tracks, wantUnit, lib.unit);
-    let supersetId = null;
-    if (anchorId) {
-      // "Right after the anchor's group" needs distinct positions (old data
-      // can hold ties).
-      await renumberPositions(client, req.params.id);
-      const anc = await client.query(
-        'SELECT id, superset_id, position FROM session_exercises WHERE id = $1 AND session_id = $2',
-        [anchorId, req.params.id],
+    const added = await withTransaction(async (client, { rollback }) => {
+      const sess = await client.query(
+        `SELECT ${EDIT_STATE_SQL(3)} FROM sessions s WHERE s.id = $1 AND s.user_id = $2 FOR UPDATE`,
+        [req.params.id, req.userId, EDIT_WINDOW_DAYS],
       );
-      if (!anc.rows.length) {
-        await client.query('ROLLBACK');
+      if (!sess.rows.length) {
+        await rollback();
         return res.status(404).json(NOT_FOUND);
       }
-      const anchor = anc.rows[0];
-      supersetId = anchor.superset_id || wantGid || newGroupId();
-      // Right after the anchor's group (contiguous, so its last position).
-      const groupEnd = anchor.superset_id
-        ? (
-            await client.query(
-              'SELECT MAX(position) AS p FROM session_exercises WHERE session_id = $1 AND superset_id = $2',
-              [req.params.id, anchor.superset_id],
-            )
-          ).rows[0].p
-        : anchor.position;
-      await client.query(
-        'UPDATE session_exercises SET position = position + 1 WHERE session_id = $1 AND position > $2',
-        [req.params.id, groupEnd],
-      );
-      await client.query('UPDATE session_exercises SET superset_id = $1 WHERE id = $2', [supersetId, anchorId]);
-      await client.query(
-        'INSERT INTO session_exercises (id, session_id, name, position, superset_id, tracks, distance_unit) VALUES ($1, $2, $3, $4, $5, $6, $7)',
-        [id, req.params.id, name, groupEnd + 1, supersetId, tracks, unit],
-      );
-      await normalizeSupersets(client, req.params.id);
-      // What is stored now (normalizing may have changed it), never a stale id.
-      supersetId = (await client.query('SELECT superset_id FROM session_exercises WHERE id = $1', [id])).rows[0]
-        .superset_id;
-    } else {
-      // Session row is locked, so MAX is stable for this insert.
-      await client.query(
-        `INSERT INTO session_exercises (id, session_id, name, position, tracks, distance_unit)
-         SELECT $1, $2, $3, COALESCE(MAX(position) + 1, 0), $4, $5
-           FROM session_exercises WHERE session_id = $2`,
-        [id, req.params.id, name, tracks, unit],
-      );
-    }
-    if (state.finished) {
-      await client.query('UPDATE sessions SET edited_at = NOW() WHERE id = $1', [req.params.id]);
-    }
-    await client.query('COMMIT');
-    res.json({ ok: true, id, name, tracks, ...(unit ? { unit } : {}), ...(supersetId ? { supersetId } : {}) });
-  } catch (err) {
-    if (client) {
-      try {
-        await client.query('ROLLBACK');
-      } catch (rbErr) {
-        brokenErr = rbErr;
+      const state = sess.rows[0];
+      if (isLive(req) && state.finished) {
+        await rollback();
+        return res.status(409).json(ALREADY_FINISHED);
       }
-    }
+      if (state.closed) {
+        await rollback();
+        return res.status(403).json(EDIT_WINDOW_CLOSED);
+      }
+      const dup = await client.query(
+        `SELECT id, session_id, name FROM session_exercises
+          WHERE id = $1 OR (session_id = $2 AND lower(name) = lower($3))`,
+        [id, req.params.id, name],
+      );
+      if (dup.rows.length) {
+        await rollback();
+        const same = dup.rows.find((r) => r.id === id);
+        if (same && same.session_id === req.params.id && same.name.toLowerCase() === name.toLowerCase()) {
+          // replay of an add that already succeeded
+          const g = await pool.query('SELECT superset_id, tracks, distance_unit FROM session_exercises WHERE id = $1', [
+            id,
+          ]);
+          const stored = g.rows[0] || {};
+          return res.json({
+            ok: true,
+            id,
+            name: same.name,
+            tracks: tracksOf(stored.tracks),
+            ...cardioExFields(stored),
+            ...(stored.superset_id ? { supersetId: stored.superset_id } : {}),
+          });
+        }
+        if (same) return res.status(409).json({ error: 'exercise id already in use' });
+        return res.status(409).json({
+          error: 'that exercise is already in this workout',
+          id: dup.rows[0].id,
+          name: dup.rows[0].name,
+        });
+      }
+      const lib = await libraryKind(client, name);
+      const tracks = wantTracks || lib.tracks;
+      const unit = seUnit(tracks, wantUnit, lib.unit);
+      let supersetId = null;
+      if (anchorId) {
+        // "Right after the anchor's group" needs distinct positions (old data
+        // can hold ties).
+        await renumberPositions(client, req.params.id);
+        const anc = await client.query(
+          'SELECT id, superset_id, position FROM session_exercises WHERE id = $1 AND session_id = $2',
+          [anchorId, req.params.id],
+        );
+        if (!anc.rows.length) {
+          await rollback();
+          return res.status(404).json(NOT_FOUND);
+        }
+        const anchor = anc.rows[0];
+        supersetId = anchor.superset_id || wantGid || newGroupId();
+        // Right after the anchor's group (contiguous, so its last position).
+        const groupEnd = anchor.superset_id
+          ? (
+              await client.query(
+                'SELECT MAX(position) AS p FROM session_exercises WHERE session_id = $1 AND superset_id = $2',
+                [req.params.id, anchor.superset_id],
+              )
+            ).rows[0].p
+          : anchor.position;
+        await client.query(
+          'UPDATE session_exercises SET position = position + 1 WHERE session_id = $1 AND position > $2',
+          [req.params.id, groupEnd],
+        );
+        await client.query('UPDATE session_exercises SET superset_id = $1 WHERE id = $2', [supersetId, anchorId]);
+        await client.query(
+          'INSERT INTO session_exercises (id, session_id, name, position, superset_id, tracks, distance_unit) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+          [id, req.params.id, name, groupEnd + 1, supersetId, tracks, unit],
+        );
+        await normalizeSupersets(client, req.params.id);
+        // What is stored now (normalizing may have changed it), never a stale id.
+        supersetId = (await client.query('SELECT superset_id FROM session_exercises WHERE id = $1', [id])).rows[0]
+          .superset_id;
+      } else {
+        // Session row is locked, so MAX is stable for this insert.
+        await client.query(
+          `INSERT INTO session_exercises (id, session_id, name, position, tracks, distance_unit)
+           SELECT $1, $2, $3, COALESCE(MAX(position) + 1, 0), $4, $5
+             FROM session_exercises WHERE session_id = $2`,
+          [id, req.params.id, name, tracks, unit],
+        );
+      }
+      if (state.finished) {
+        await client.query('UPDATE sessions SET edited_at = NOW() WHERE id = $1', [req.params.id]);
+      }
+      return { tracks, ...(unit ? { unit } : {}), ...(supersetId ? { supersetId } : {}) };
+    });
+    if (added) res.json({ ok: true, id, name, ...added });
+  } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to add exercise' });
-  } finally {
-    // release(err) destroys the connection instead of returning it to the pool
-    // (it could still be mid-transaction).
-    if (client) client.release(brokenErr);
   }
 });
 
@@ -805,51 +760,40 @@ router.put('/:id/exercises/order', async (req, res) => {
       return res.status(400).json({ error: parsed.error, ...(parsed.code ? { code: parsed.code } : {}) });
     groups = parsed.map;
   }
-  let client;
-  let brokenErr;
   try {
-    client = await pool.connect();
-    await client.query('BEGIN');
-    const fail = async (status, body) => {
-      await client.query('ROLLBACK');
-      res.status(status).json(body);
-    };
-    const sess = await client.query('SELECT finished_at FROM sessions WHERE id = $1 AND user_id = $2 FOR UPDATE', [
-      req.params.id,
-      req.userId,
-    ]);
-    if (!sess.rows.length) return fail(404, NOT_FOUND);
-    if (sess.rows[0].finished_at) return fail(409, ALREADY_FINISHED);
-    const cur = await client.query('SELECT id FROM session_exercises WHERE session_id = $1', [req.params.id]);
-    const have = new Set(cur.rows.map((r) => r.id));
-    if (new Set(ids).size !== ids.length || ids.length !== have.size || !ids.every((x) => have.has(x))) {
-      return fail(400, { error: "the list doesn't match this workout's exercises", code: 'order_mismatch' });
-    }
-    await setExercisePositions(client, req.params.id, ids);
-    if (groups) {
-      await client.query(
-        `UPDATE session_exercises se SET superset_id = g.gid,
-                round_offset = CASE WHEN g.gid IS NULL OR g.gid IS DISTINCT FROM se.superset_id THEN NULL ELSE se.round_offset END
-           FROM unnest($2::text[], $3::text[]) AS g(id, gid)
-          WHERE se.id = g.id AND se.session_id = $1`,
-        [req.params.id, [...groups.keys()], [...groups.values()]],
-      );
-    }
-    await normalizeSupersets(client, req.params.id);
-    await client.query('COMMIT');
-    res.json({ ok: true });
-  } catch (err) {
-    if (client) {
-      try {
-        await client.query('ROLLBACK');
-      } catch (rbErr) {
-        brokenErr = rbErr;
+    const done = await withTransaction(async (client, { rollback }) => {
+      const fail = async (status, body) => {
+        await rollback();
+        res.status(status).json(body);
+      };
+      const sess = await client.query('SELECT finished_at FROM sessions WHERE id = $1 AND user_id = $2 FOR UPDATE', [
+        req.params.id,
+        req.userId,
+      ]);
+      if (!sess.rows.length) return fail(404, NOT_FOUND);
+      if (sess.rows[0].finished_at) return fail(409, ALREADY_FINISHED);
+      const cur = await client.query('SELECT id FROM session_exercises WHERE session_id = $1', [req.params.id]);
+      const have = new Set(cur.rows.map((r) => r.id));
+      if (new Set(ids).size !== ids.length || ids.length !== have.size || !ids.every((x) => have.has(x))) {
+        return fail(400, { error: "the list doesn't match this workout's exercises", code: 'order_mismatch' });
       }
-    }
+      await setExercisePositions(client, req.params.id, ids);
+      if (groups) {
+        await client.query(
+          `UPDATE session_exercises se SET superset_id = g.gid,
+                  round_offset = CASE WHEN g.gid IS NULL OR g.gid IS DISTINCT FROM se.superset_id THEN NULL ELSE se.round_offset END
+             FROM unnest($2::text[], $3::text[]) AS g(id, gid)
+            WHERE se.id = g.id AND se.session_id = $1`,
+          [req.params.id, [...groups.keys()], [...groups.values()]],
+        );
+      }
+      await normalizeSupersets(client, req.params.id);
+      return true;
+    });
+    if (done) res.json({ ok: true });
+  } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to reorder exercises' });
-  } finally {
-    if (client) client.release(brokenErr);
   }
 });
 
@@ -886,145 +830,137 @@ router.post('/:id/exercises/:exId/swap', async (req, res) => {
   if (tErr) return res.status(400).json({ error: tErr });
   const { unit: wantUnit, error: uErr } = parseUnit(req.body.unit);
   if (uErr) return res.status(400).json({ error: uErr });
-  let client;
-  let brokenErr;
   try {
-    client = await pool.connect();
-    await client.query('BEGIN');
-    const fail = async (status, body) => {
-      await client.query('ROLLBACK');
-      res.status(status).json(body);
-    };
-    const sess = await client.query('SELECT finished_at FROM sessions WHERE id = $1 AND user_id = $2 FOR UPDATE', [
-      req.params.id,
-      req.userId,
-    ]);
-    if (!sess.rows.length) return fail(404, NOT_FOUND);
-    // Finished first: finish may have pruned this very exercise, and the
-    // client must hear "finished", not "gone".
-    if (sess.rows[0].finished_at) return fail(409, ALREADY_FINISHED);
-    const src = await client.query(
-      'SELECT id, name, position, superset_id, round_offset, tracks, distance_unit FROM session_exercises WHERE id = $1 AND session_id = $2 FOR UPDATE',
-      [req.params.exId, req.params.id],
-    );
-    if (!src.rows.length) return fail(404, NOT_FOUND);
-    const from = src.rows[0];
-    if (from.name.toLowerCase() === name.toLowerCase()) {
-      return fail(400, { error: 'pick a different exercise to swap to' });
-    }
-    // Every row is locked; drops (db/drops.js) never count as sets here.
-    const allRows = await client.query(
-      `SELECT id, saved_at, parent_set_id FROM sets WHERE session_exercise_id = $1 ${BY_POSITION} FOR UPDATE`,
-      [from.id],
-    );
-    const normalSets = allRows.rows.filter((r) => !r.parent_set_id);
-    const savedCount = normalSets.filter((r) => r.saved_at).length;
-    const dup = await client.query(
-      'SELECT id, tracks, distance_unit FROM session_exercises WHERE session_id = $1 AND id <> $2 AND lower(name) = lower($3) FOR UPDATE',
-      [req.params.id, from.id, name],
-    );
-    const lib = await libraryKind(client, name);
-    const toTracks = wantTracks || lib.tracks;
-    const toUnit = seUnit(toTracks, wantUnit, lib.unit);
-    const clearFor = (t, u) => clearMovedFieldsSql(from, t, u);
-
-    // Move every unsaved set of `from` to exercise `to`, after its rows. Its
-    // drops go with it (FK ON UPDATE CASCADE) and are cleared the same way —
-    // or deleted if `to` logs no weight (no drops there). Unsaved drops of a
-    // SAVED set stay with that set.
-    const moveUnsaved = async (to, toT, toU) => {
-      const moved = await client.query(
-        `UPDATE sets SET session_exercise_id = $2, weight = NULL, target_weight = NULL${clearFor(toT, toU)},
-                position = position + (SELECT COALESCE(MAX(position) + 1, 0) FROM sets WHERE session_exercise_id = $2)
-          WHERE session_exercise_id = $1 AND saved_at IS NULL AND parent_set_id IS NULL
-          RETURNING id`,
-        [from.id, to],
-      );
-      await fixDrops(
-        moved.rows.map((r) => r.id),
-        toT,
-        toU,
-      );
-    };
-    // Drops of the sets `ids` (all unsaved, now under an exercise of type t).
-    const fixDrops = async (ids, t, u) => {
-      if (!ids.length) return;
-      if (!canDrop(t)) await client.query('DELETE FROM sets WHERE parent_set_id = ANY($1)', [ids]);
-      else
-        await client.query(
-          `UPDATE sets SET weight = NULL, target_weight = NULL${clearFor(t, u)} WHERE parent_set_id = ANY($1)`,
-          [ids],
-        );
-    };
-
-    let mode, exerciseId;
-    if (dup.rows.length) {
-      mode = 'merged';
-      exerciseId = dup.rows[0].id;
-      await moveUnsaved(exerciseId, dup.rows[0].tracks, dup.rows[0].distance_unit);
-      if (!savedCount) await client.query('DELETE FROM session_exercises WHERE id = $1', [from.id]);
-    } else if (!savedCount) {
-      mode = 'renamed';
-      exerciseId = from.id;
-      await client.query('UPDATE session_exercises SET name = $1, tracks = $3, distance_unit = $4 WHERE id = $2', [
-        name,
-        from.id,
-        toTracks,
-        toUnit,
+    const swapped = await withTransaction(async (client, { rollback }) => {
+      const fail = async (status, body) => {
+        await rollback();
+        res.status(status).json(body);
+      };
+      const sess = await client.query('SELECT finished_at FROM sessions WHERE id = $1 AND user_id = $2 FOR UPDATE', [
+        req.params.id,
+        req.userId,
       ]);
-      await client.query(
-        `UPDATE sets SET weight = NULL, target_weight = NULL${clearFor(toTracks, toUnit)}
-          WHERE session_exercise_id = $1 AND saved_at IS NULL`,
+      if (!sess.rows.length) return fail(404, NOT_FOUND);
+      // Finished first: finish may have pruned this very exercise, and the
+      // client must hear "finished", not "gone".
+      if (sess.rows[0].finished_at) return fail(409, ALREADY_FINISHED);
+      const src = await client.query(
+        'SELECT id, name, position, superset_id, round_offset, tracks, distance_unit FROM session_exercises WHERE id = $1 AND session_id = $2 FOR UPDATE',
+        [req.params.exId, req.params.id],
+      );
+      if (!src.rows.length) return fail(404, NOT_FOUND);
+      const from = src.rows[0];
+      if (from.name.toLowerCase() === name.toLowerCase()) {
+        return fail(400, { error: 'pick a different exercise to swap to' });
+      }
+      // Every row is locked; drops (db/drops.js) never count as sets here.
+      const allRows = await client.query(
+        `SELECT id, saved_at, parent_set_id FROM sets WHERE session_exercise_id = $1 ${BY_POSITION} FOR UPDATE`,
         [from.id],
       );
-      if (!canDrop(toTracks))
-        await client.query('DELETE FROM sets WHERE session_exercise_id = $1 AND parent_set_id IS NOT NULL', [from.id]);
-    } else {
-      mode = 'split';
-      exerciseId = newId();
-      await client.query(
-        'UPDATE session_exercises SET position = position + 1 WHERE session_id = $1 AND position > $2',
-        [req.params.id, from.position],
+      const normalSets = allRows.rows.filter((r) => !r.parent_set_id);
+      const savedCount = normalSets.filter((r) => r.saved_at).length;
+      const dup = await client.query(
+        'SELECT id, tracks, distance_unit FROM session_exercises WHERE session_id = $1 AND id <> $2 AND lower(name) = lower($3) FOR UPDATE',
+        [req.params.id, from.id, name],
       );
-      await client.query(
-        'INSERT INTO session_exercises (id, session_id, name, position, tracks, distance_unit) VALUES ($1, $2, $3, $4, $5, $6)',
-        [exerciseId, req.params.id, name, from.position + 1, toTracks, toUnit],
-      );
-      await moveUnsaved(exerciseId, toTracks, toUnit);
-      // Mid-superset (some rounds done): the old exercise keeps its saved
-      // sets and LEAVES the superset, as a normal card right above it; the
-      // replacement takes its place in the group and continues at the next
-      // unfinished round (round_offset), lined up with its partners.
-      // Its first round = the round of the first UNSAVED row (rounds 1 and 3
-      // saved, 2 not → it starts at round 2); its rows follow on from there.
-      if (from.superset_id) {
-        const firstUnsaved = normalSets.findIndex((r) => !r.saved_at);
-        await swapOutOfSuperset(
-          client,
-          req.params.id,
-          from,
-          exerciseId,
-          firstUnsaved === -1 ? normalSets.length : firstUnsaved,
+      const lib = await libraryKind(client, name);
+      const toTracks = wantTracks || lib.tracks;
+      const toUnit = seUnit(toTracks, wantUnit, lib.unit);
+      const clearFor = (t, u) => clearMovedFieldsSql(from, t, u);
+
+      // Move every unsaved set of `from` to exercise `to`, after its rows. Its
+      // drops go with it (FK ON UPDATE CASCADE) and are cleared the same way —
+      // or deleted if `to` logs no weight (no drops there). Unsaved drops of a
+      // SAVED set stay with that set.
+      const moveUnsaved = async (to, toT, toU) => {
+        const moved = await client.query(
+          `UPDATE sets SET session_exercise_id = $2, weight = NULL, target_weight = NULL${clearFor(toT, toU)},
+                  position = position + (SELECT COALESCE(MAX(position) + 1, 0) FROM sets WHERE session_exercise_id = $2)
+            WHERE session_exercise_id = $1 AND saved_at IS NULL AND parent_set_id IS NULL
+            RETURNING id`,
+          [from.id, to],
         );
+        await fixDrops(
+          moved.rows.map((r) => r.id),
+          toT,
+          toU,
+        );
+      };
+      // Drops of the sets `ids` (all unsaved, now under an exercise of type t).
+      const fixDrops = async (ids, t, u) => {
+        if (!ids.length) return;
+        if (!canDrop(t)) await client.query('DELETE FROM sets WHERE parent_set_id = ANY($1)', [ids]);
+        else
+          await client.query(
+            `UPDATE sets SET weight = NULL, target_weight = NULL${clearFor(t, u)} WHERE parent_set_id = ANY($1)`,
+            [ids],
+          );
+      };
+
+      let mode, exerciseId;
+      if (dup.rows.length) {
+        mode = 'merged';
+        exerciseId = dup.rows[0].id;
+        await moveUnsaved(exerciseId, dup.rows[0].tracks, dup.rows[0].distance_unit);
+        if (!savedCount) await client.query('DELETE FROM session_exercises WHERE id = $1', [from.id]);
+      } else if (!savedCount) {
+        mode = 'renamed';
+        exerciseId = from.id;
+        await client.query('UPDATE session_exercises SET name = $1, tracks = $3, distance_unit = $4 WHERE id = $2', [
+          name,
+          from.id,
+          toTracks,
+          toUnit,
+        ]);
+        await client.query(
+          `UPDATE sets SET weight = NULL, target_weight = NULL${clearFor(toTracks, toUnit)}
+            WHERE session_exercise_id = $1 AND saved_at IS NULL`,
+          [from.id],
+        );
+        if (!canDrop(toTracks))
+          await client.query('DELETE FROM sets WHERE session_exercise_id = $1 AND parent_set_id IS NOT NULL', [
+            from.id,
+          ]);
+      } else {
+        mode = 'split';
+        exerciseId = newId();
+        await client.query(
+          'UPDATE session_exercises SET position = position + 1 WHERE session_id = $1 AND position > $2',
+          [req.params.id, from.position],
+        );
+        await client.query(
+          'INSERT INTO session_exercises (id, session_id, name, position, tracks, distance_unit) VALUES ($1, $2, $3, $4, $5, $6)',
+          [exerciseId, req.params.id, name, from.position + 1, toTracks, toUnit],
+        );
+        await moveUnsaved(exerciseId, toTracks, toUnit);
+        // Mid-superset (some rounds done): the old exercise keeps its saved
+        // sets and LEAVES the superset, as a normal card right above it; the
+        // replacement takes its place in the group and continues at the next
+        // unfinished round (round_offset), lined up with its partners.
+        // Its first round = the round of the first UNSAVED row (rounds 1 and 3
+        // saved, 2 not → it starts at round 2); its rows follow on from there.
+        if (from.superset_id) {
+          const firstUnsaved = normalSets.findIndex((r) => !r.saved_at);
+          await swapOutOfSuperset(
+            client,
+            req.params.id,
+            from,
+            exerciseId,
+            firstUnsaved === -1 ? normalSets.length : firstUnsaved,
+          );
+        }
       }
-    }
-    // merged away: its superset may be down to one exercise.
-    await normalizeSupersets(client, req.params.id);
-    await client.query('COMMIT');
+      // merged away: its superset may be down to one exercise.
+      await normalizeSupersets(client, req.params.id);
+      return { mode, exerciseId };
+    });
+    if (!swapped) return;
     const session = await fetchSession(req.params.id, req.userId);
-    res.json({ ok: true, mode, exerciseId, session });
+    res.json({ ok: true, ...swapped, session });
   } catch (err) {
-    if (client) {
-      try {
-        await client.query('ROLLBACK');
-      } catch (rbErr) {
-        brokenErr = rbErr;
-      }
-    }
     console.error(err);
     res.status(500).json({ error: 'Failed to swap exercise' });
-  } finally {
-    if (client) client.release(brokenErr);
   }
 });
 
@@ -1067,13 +1003,13 @@ router.delete('/:id/exercises/:exId', async (req, res) => {
 const isTargetReps = (n) => Number.isInteger(n) && n >= 1 && n <= MAX_TARGET_REPS;
 const isTargetDuration = (n) => Number.isInteger(n) && n >= 1 && n <= MAX_DURATION;
 const isTargetWeight = (n) => typeof n === 'number' && n >= 0 && n <= MAX_WEIGHT;
-const TARGET_ERRORS = {
+const TARGET_ERRORS = Object.freeze({
   liveOnly: 'targetReps/targetDuration/targetWeight are for a live workout (?live=1)',
   repsAndDuration: 'a planned row has targetReps or targetDuration, not both',
   reps: `targetReps must be a whole number from 1 to ${MAX_TARGET_REPS}`,
   duration: `targetDuration must be a whole number of seconds from 1 to ${MAX_DURATION}`,
   weight: `targetWeight must be 0–${MAX_WEIGHT}, with targetReps or targetDuration`,
-};
+});
 
 // A target of the wrong kind for an exercise that logs `tracks`: its 400
 // message, or null.
@@ -1203,8 +1139,6 @@ async function addDrop(req, res, id, parentId) {
   }
   const t = readSetTargets(req.body, isLive(req), true);
   if (t.error) return res.status(400).json({ error: t.error });
-  let client;
-  let brokenErr;
   try {
     if (await liveWriteToFinished(req, res)) return;
     const state = await editGate(res, req.params.id, req.params.exId, req.userId);
@@ -1216,71 +1150,65 @@ async function addDrop(req, res, id, parentId) {
     }
     const kindError = targetKindError(state.tracks, t.tReps, t.tDur);
     if (kindError) return res.status(400).json({ error: kindError });
-    client = await pool.connect();
-    await client.query('BEGIN');
-    const fail = async (status, body) => {
-      await client.query('ROLLBACK');
-      res.status(status).json(body);
-    };
-    // The parent set, locked: two drops added at once can't both pass the cap.
-    const par = await client.query(
-      'SELECT id, parent_set_id, position FROM sets WHERE id = $1 AND session_exercise_id = $2 FOR UPDATE',
-      [parentId, req.params.exId],
-    );
-    if (!par.rows.length) {
-      await client.query('ROLLBACK');
-      return setMovedOr404(res, req.params.id, parentId, req.userId);
-    }
-    const parent = par.rows[0];
-    if (parent.parent_set_id) return fail(400, { error: "a drop can't have drops of its own", code: 'drop_of_drop' });
-    const have = await client.query(
-      'SELECT id, parent_set_id, drop_index FROM sets WHERE parent_set_id = $1 ORDER BY drop_index',
-      [parentId],
-    );
-    const replay = have.rows.find((r) => r.id === id);
-    if (replay) {
-      await client.query('ROLLBACK');
-      return res.json({ ok: true, id, dropIndex: replay.drop_index });
-    }
-    if (have.rows.length >= MAX_DROPS) {
-      return fail(400, { error: `a set can have at most ${MAX_DROPS} drops`, code: 'too_many_drops' });
-    }
-    const taken = await client.query('SELECT 1 FROM sets WHERE id = $1', [id]);
-    if (taken.rows.length) return fail(409, { error: 'set id already in use' });
-    const dropIndex = have.rows.length ? have.rows[have.rows.length - 1].drop_index + 1 : 1;
-    const ins = await client.query(
-      `INSERT INTO sets (id, session_exercise_id, position, parent_set_id, drop_index, target_reps, target_weight, target_duration)
-       SELECT $1, $2, $5, $6, $7, $8::integer, $9::numeric, $10::integer
-        WHERE ${LIVE_SQL(3, 4)}`,
-      [
-        id,
-        req.params.exId,
-        isLive(req),
-        req.params.id,
-        parent.position,
-        parentId,
-        dropIndex,
-        t.tReps,
-        t.tWeight,
-        t.tDur,
-      ],
-    );
-    if (!ins.rowCount) {
-      await client.query('ROLLBACK');
-      if (await liveZeroRows(req, res)) return;
-      return res.status(404).json(NOT_FOUND);
-    }
-    await client.query('COMMIT');
-    await markEdited(req.params.id, state);
-    res.json({ ok: true, id, dropIndex });
-  } catch (err) {
-    if (client) {
-      try {
-        await client.query('ROLLBACK');
-      } catch (rbErr) {
-        brokenErr = rbErr;
+    const added = await withTransaction(async (client, { rollback }) => {
+      const fail = async (status, body) => {
+        await rollback();
+        res.status(status).json(body);
+      };
+      // The parent set, locked: two drops added at once can't both pass the cap.
+      const par = await client.query(
+        'SELECT id, parent_set_id, position FROM sets WHERE id = $1 AND session_exercise_id = $2 FOR UPDATE',
+        [parentId, req.params.exId],
+      );
+      if (!par.rows.length) {
+        await rollback();
+        return setMovedOr404(res, req.params.id, parentId, req.userId);
       }
-    }
+      const parent = par.rows[0];
+      if (parent.parent_set_id) return fail(400, { error: "a drop can't have drops of its own", code: 'drop_of_drop' });
+      const have = await client.query(
+        'SELECT id, parent_set_id, drop_index FROM sets WHERE parent_set_id = $1 ORDER BY drop_index',
+        [parentId],
+      );
+      const replay = have.rows.find((r) => r.id === id);
+      if (replay) {
+        await rollback();
+        return res.json({ ok: true, id, dropIndex: replay.drop_index });
+      }
+      if (have.rows.length >= MAX_DROPS) {
+        return fail(400, { error: `a set can have at most ${MAX_DROPS} drops`, code: 'too_many_drops' });
+      }
+      const taken = await client.query('SELECT 1 FROM sets WHERE id = $1', [id]);
+      if (taken.rows.length) return fail(409, { error: 'set id already in use' });
+      const dropIndex = have.rows.length ? have.rows[have.rows.length - 1].drop_index + 1 : 1;
+      const ins = await client.query(
+        `INSERT INTO sets (id, session_exercise_id, position, parent_set_id, drop_index, target_reps, target_weight, target_duration)
+         SELECT $1, $2, $5, $6, $7, $8::integer, $9::numeric, $10::integer
+          WHERE ${LIVE_SQL(3, 4)}`,
+        [
+          id,
+          req.params.exId,
+          isLive(req),
+          req.params.id,
+          parent.position,
+          parentId,
+          dropIndex,
+          t.tReps,
+          t.tWeight,
+          t.tDur,
+        ],
+      );
+      if (!ins.rowCount) {
+        await rollback();
+        if (await liveZeroRows(req, res)) return;
+        return res.status(404).json(NOT_FOUND);
+      }
+      return { dropIndex };
+    });
+    if (!added) return;
+    await markEdited(req.params.id, state);
+    res.json({ ok: true, id, dropIndex: added.dropIndex });
+  } catch (err) {
     // A unique clash (the same id sent twice at once, or two drops racing for
     // one drop_index): never a 500. A re-sent add that won is a 200; anything
     // else is a 409 the client reloads on.
@@ -1300,16 +1228,14 @@ async function addDrop(req, res, id, parentId) {
     }
     console.error(err);
     if (!res.headersSent) res.status(500).json({ error: 'Failed to add drop' });
-  } finally {
-    if (client) client.release(brokenErr);
   }
 }
 
 // PATCH a set: what a field is called in a wrong_field message, and the
 // fields a FINISHED workout's set may still clear (a cardio set's distance and
 // incline are optional).
-const FIELD_NOUN = { duration: 'a time', distance: 'a distance', incline: 'an incline' };
-const CLEARABLE_WHEN_FINISHED = ['distance', 'incline'];
+const FIELD_NOUN = Object.freeze({ duration: 'a time', distance: 'a distance', incline: 'an incline' });
+const CLEARABLE_WHEN_FINISHED = Object.freeze(['distance', 'incline']);
 
 // PATCH /api/sessions/:id/exercises/:exId/sets/:setId — update set fields
 // body: { reps?: number|null, weight?: number|null, duration?: number|null,

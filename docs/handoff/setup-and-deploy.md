@@ -7,9 +7,9 @@
   - Both connect over TCP to `127.0.0.1:5432`. `DATABASE_URL` in each checkout's `backend/.env` is the only place their passwords live. PUBLIC CONNECT is revoked on both DBs.
 - **Manual work:** for psql, pg_dump and migrations, use `set -a; . backend/.env; set +a` and then `psql "$DATABASE_URL"`. Run migrations as the app role, so new tables are owned by it.
   - Avoid `sudo -u postgres psql -d liftlog`: pg_hba requires a password for the `liftlog` DB, and anything `postgres` creates is owned by `postgres`, which `liftlog_app` cannot use.
-- **Superuser:** the `postgres` password is in `/root/.secrets/postgres-superuser.pw` (0600). Use `sudo -u postgres` (peer auth) only for admin work against the maintenance DB `postgres`: `createuser`, `createdb`, `dropdb`, `REVOKE CONNECT`.
+- **Superuser:** the `postgres` password is in a root-only secrets file on the server. Use `sudo -u postgres` (peer auth) only for admin work against the maintenance DB `postgres`: `createuser`, `createdb`, `dropdb`, `REVOKE CONNECT`.
 - **Restores:** always restore as the app role. See [README → Restore](../../README.md#restore).
-  - After re-cloning staging from prod (`createdb liftlog_test --template liftlog`, or restoring a prod dump), run `/root/liftlog-db-rotation.sh reown-staging`.
+  - After re-cloning staging from prod (`createdb liftlog_test --template liftlog`, or restoring a prod dump), run the rotation script's `reown-staging` step (the script is kept on the server, not in the repo).
 
 ## One-time VPS setup (already done or do manually via SSH — NOT Claude Code's job)
 
@@ -107,10 +107,10 @@ set -a; . ./.env; set +a
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f schema.sql
 
 # 3. Create the owner account:
-node src/scripts/create-user.js ian <password>
+node src/scripts/create-user.js alice <password>
 
 # 4. Backfill existing sessions to the owner:
-node src/scripts/backfill-owner.js ian
+node src/scripts/backfill-owner.js alice
 
 # 5. Restart:
 pm2 restart liftlog
@@ -121,7 +121,7 @@ pm2 restart liftlog
 # login returns a token
 curl -s -X POST https://liftlog.ianyarwood.com/api/auth/login \
   -H 'Content-Type: application/json' \
-  -d '{"username":"ian","password":"<password>"}'
+  -d '{"username":"alice","password":"<password>"}'
 
 # sessions now require auth (401 without a token)
 curl -s -o /dev/null -w '%{http_code}\n' https://liftlog.ianyarwood.com/api/sessions   # → 401

@@ -172,7 +172,7 @@ The apps connect as least-privilege roles that own their databases (neither is a
   psql "$DATABASE_URL"
   ```
 - Use `sudo -u postgres` (peer auth) only for admin work on the maintenance DB `postgres`: `createuser`, `createdb`, `dropdb`, `REVOKE CONNECT`. Anything `postgres` creates inside an app DB is owned by `postgres`, and the app then gets "permission denied".
-- After re-cloning staging from prod, run `/root/liftlog-db-rotation.sh reown-staging` (see [Restore](#restore)).
+- After re-cloning staging from prod, run the rotation script's `reown-staging` step (the script is kept on the server, not in the repo; see [Restore](#restore)).
 
 More detail: [docs/handoff/setup-and-deploy.md](docs/handoff/setup-and-deploy.md#db-roles).
 
@@ -252,7 +252,7 @@ PGPASSWORD=$(pw_from_env /var/work/LiftLog-test/backend/.env) \
   pg_restore --no-owner --no-acl --exit-on-error \
   -d postgresql://liftlog_test_app@127.0.0.1:5432/liftlog_test "$DUMP"
 pm2 start liftlog-test
-/root/liftlog-db-rotation.sh reown-staging
+<rotation-script> reown-staging    # kept on the server, not in the repo
 ```
 
 `reown-staging` re-checks ownership and revokes PUBLIC CONNECT. It also strips any `liftlog_app` privileges, then runs a health check and the tests. It refuses to run between 03:40 and 04:00, because the backup cron runs at 03:45. The same applies after cloning staging with `createdb liftlog_test --template liftlog`.

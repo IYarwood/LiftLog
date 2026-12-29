@@ -66,7 +66,7 @@ LiftLog/
 - **Domain:** `liftlog.ianyarwood.com` (staging: `test.liftlog.ianyarwood.com`)
 
 ## VPS context
-- Hostinger VPS running Ubuntu
+- A VPS running Ubuntu
 - Prod checkout: `/var/work/LiftLog` (PM2 `liftlog`, port 3001, DB `liftlog`)
 - Staging worktree: `/var/work/LiftLog-test` (PM2 `liftlog-test`, port 3099, DB `liftlog_test`)
 - Caddy config: `/etc/caddy/Caddyfile` — already configured for `liftlog.ianyarwood.com` and `test.liftlog.ianyarwood.com` (snapshot: `deploy/Caddyfile.liftlog`)

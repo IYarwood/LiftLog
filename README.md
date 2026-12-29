@@ -1,8 +1,92 @@
 # LiftLog
 
-A self-hosted workout tracker PWA. The front end is vanilla JS in `frontend/`, served as static files by Caddy. The back end is Node/Express plus Postgres, in `backend/`.
+A self-hosted workout tracker PWA, built mainly for iPhone Safari. The front end is plain HTML and vanilla JS modules in `frontend/`, served as static files by Caddy with no build step. The back end is Node/Express plus Postgres, in `backend/`.
 
-See `HANDOFF.md` for architecture, the API and deploy history, and `REFACTOR_PLAN.md` for the planned cleanup.
+**Where to read next**
+
+- This README: layout, running it, tests, formatting, deploys, environments, DB roles, backups.
+- [`HANDOFF.md`](HANDOFF.md): the index of the detailed docs in [`docs/handoff/`](docs/handoff/) — the API contract, the DB schema and one page per feature (plans, supersets, timed sets, cardio, drop sets, rest timer, leaderboards, …), each with its one-time migration.
+- [`REFACTOR_PLAN.md`](REFACTOR_PLAN.md): the planned readability cleanup.
+
+## Layout
+
+```
+frontend/             Static site, live from disk (no build step)
+  index.html          The app: markup, inline <style>, and the main <script type="module">
+  login.html          Login page
+  js/*.js             ES modules imported by the pages (api, saveQueue, plans, supersets, timed, drops, rest, ...)
+  css/  fonts/        Login styles, web fonts
+backend/
+  src/index.js        PM2 entry point: loads backend/.env, checks LEADERBOARD_TZ, listens on 127.0.0.1:$PORT
+  src/app.js          Express app: rate limit, route mounting, /api/health
+  src/routes/         One file per /api/<name> mount (auth, exercises, sessions, friends, feed, leaderboard, plans)
+  src/db/             pg pool and query helpers (hydrate, paging, plans, supersets, drops, editWindow)
+  src/validation/     Input rules (names, set fields, plans, tracking types, muscle groups)
+  src/auth/  src/middleware/   JWT sign/verify, requireAuth
+  src/leaderboard/    Scoring constants and timezone
+  src/scripts/        create-user.js, backfill-owner.js (run by hand)
+  schema.sql          Full idempotent schema for a NEW database (already includes every migration)
+  migrations/         Dated idempotent SQL files, applied by hand to existing DBs
+  test/               node --test suites (helpers/db.js = *_test DB guard, golden/ = API snapshots)
+e2e/                  Playwright suite (WebKit iPhone 13 / SE + Chromium), screenshot baselines
+scripts/backup-db.sh  Nightly pg_dump
+deploy.sh             Prod deploy
+stamp-assets.sh       ?v= cache-busting
+deploy/Caddyfile.liftlog   Read-only snapshot of the live Caddy blocks
+ecosystem.config.js   PM2 config for prod
+package.json          Repo-level dev tooling only (Prettier, ESLint)
+```
+
+A fuller annotated tree is in [docs/handoff/overview.md](docs/handoff/overview.md#repo-structure).
+
+### Where to make common edits
+
+- **An API route:** `backend/src/routes/<name>.js`. Shared input rules live in `backend/src/validation/`. Add or extend a test in `backend/test/`.
+- **The app UI:** `frontend/index.html` (CSS in the `<style>` block at the top, the app code in the `<script type="module">` block below the markup). Pure logic that can be unit-tested lives in `frontend/js/*.js`, and the backend test suite imports those files directly (the `*-client.test.js` files).
+- **An `onclick="fn(…)"` handler in index.html:** the script is a module, so `fn` must also be in the `Object.assign(window, { … })` list near the end of the script. `backend/test/inline-handlers.test.js` checks both directions.
+- **A new frontend file or import:** reference it with `?v=dev` and make sure the file that contains the reference is in `FILES` in `stamp-assets.sh` (see [Cache-busting](#cache-busting)).
+- **A DB change:** add a dated, idempotent file in `backend/migrations/` (`IF NOT EXISTS`, additive where possible) and make the same change in `backend/schema.sql`, so a new DB gets it too. Document the one-time prod step in the feature's doc in `docs/handoff/`.
+- **Limits that exist on both sides** (name lengths, set limits): change both; `backend/test/limits-parity.test.js` compares them.
+- **Things that must not change:** the JWT payload and the `localStorage` keys (`liftlog_token`, `liftlog.*`). Changing either logs users out or loses drafts.
+
+## Running it locally
+
+You need Node.js (the VPS runs v22) and PostgreSQL.
+
+```bash
+cd backend
+npm install
+cp .env.example .env          # then edit: DATABASE_URL, JWT_SECRET, PORT
+```
+
+`backend/.env` keys (read by `backend/src/index.js`, the tests and `scripts/backup-db.sh`; the file is git-ignored and must never be committed):
+
+| Key | Meaning |
+|-----|---------|
+| `DATABASE_URL` | `postgresql://<role>:<password>@127.0.0.1:5432/<db>` |
+| `JWT_SECRET` | Long random string; tokens are signed with it (`openssl rand -hex 32`) |
+| `PORT` | API port (default 3001) |
+| `LISTEN_HOST` | Optional; default `127.0.0.1` (loopback only) |
+| `LEADERBOARD_TZ` | Optional IANA zone for leaderboard weeks; default `America/New_York`. The API refuses to start on an invalid zone |
+
+Create a database owned by a non-superuser role and load the schema as that role (the same pattern as the server; see [DB roles](#db-roles)). Name it with a `_test` suffix if you also want to run the integration tests against it:
+
+```bash
+sudo -u postgres createuser --pwprompt liftlog_test_app
+sudo -u postgres createdb -O liftlog_test_app liftlog_test
+set -a; . ./.env; set +a
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f schema.sql
+node src/scripts/create-user.js <username> <password>    # an account to log in with
+```
+
+Then either:
+
+- **API only:** `npm start` (or `npm run dev` for auto-restart with nodemon), and `curl http://127.0.0.1:3001/api/health` → `{"ok":true}`.
+- **App + API on one port** (the frontend calls `/api` on its own origin, which Caddy provides on the server): from the repo root,
+  ```bash
+  node -e "require('./e2e/server.js').start().then((s) => console.log(s.url))"
+  ```
+  This is the e2e suite's stand-in for Caddy + PM2: it serves `frontend/` and mounts the real API on a random port. It only starts when `DATABASE_URL` names a `*_test` database.
 
 ## Tests
 
@@ -27,6 +111,70 @@ Dev tooling lives in the root `package.json` (run `npm install` once at the repo
 - `npm run format` runs Prettier on `.js` files only (`.prettierrc`; `.prettierignore` keeps it off `.html`, `.css`, `.md` and `.json`). `npm run format:check` checks without writing.
 - `npm run lint` runs ESLint (`eslint.config.js`, the recommended rules). Existing findings are warnings for now.
 - The bulk-format commit is listed in `.git-blame-ignore-revs`. To skip it in `git blame`, run `git config blame.ignoreRevsFile .git-blame-ignore-revs` once. GitHub's blame view skips it automatically.
+- `.editorconfig` sets UTF-8, LF line endings and 2-space indents for every file, including the hand-formatted `.html`.
+
+## Environments: staging and prod
+
+Both run on the same VPS, from two checkouts of this repo. Caddy serves each checkout's `frontend/` straight from disk and proxies `/api/*` to its PM2 process (snapshot of the live config: `deploy/Caddyfile.liftlog`; the live file is `/etc/caddy/Caddyfile`).
+
+| | Prod | Staging |
+|--|------|---------|
+| Site | `liftlog.ianyarwood.com` | `test.liftlog.ianyarwood.com` |
+| Checkout | `/var/work/LiftLog` (on `main`) | `/var/work/LiftLog-test` (a git worktree, on a feature branch) |
+| PM2 process | `liftlog` (from `ecosystem.config.js`) | `liftlog-test` |
+| API port | 3001 | 3099 (`PORT` in its `backend/.env`) |
+| Database / role | `liftlog` / `liftlog_app` | `liftlog_test` / `liftlog_test_app` |
+
+- **Frontend files are live on save** in both checkouts. Never edit files in the prod checkout: an edit there ships at once and blocks the next deploy (see below).
+- **Staging** shows whatever branch is checked out in `/var/work/LiftLog-test`. After a backend change: `pm2 restart liftlog-test`. If it isn't registered with PM2:
+  ```bash
+  cd /var/work/LiftLog-test/backend && pm2 start src/index.js --name liftlog-test --cwd /var/work/LiftLog-test/backend
+  ```
+- The usual flow: branch from `origin/main` in the staging worktree → test on staging → PR → merge → migrate prod if needed → `./deploy.sh`.
+
+## Deploying to prod
+
+After the PR is merged into `main`, on the VPS:
+
+```bash
+cd /var/work/LiftLog
+./deploy.sh
+```
+
+`deploy.sh` always works on `/var/work/LiftLog`. It:
+
+1. un-stamps the frontend (`./stamp-assets.sh --reset`) so `git pull` is clean;
+2. runs `git pull` (if that fails, it re-stamps the current checkout and stops);
+3. stamps the frontend with the new commit (`./stamp-assets.sh`);
+4. runs `npm install --omit=dev` in `backend/`;
+5. runs `pm2 restart liftlog`;
+6. polls `http://127.0.0.1:3001/api/health` for about 20 s, and on failure prints the last PM2 logs and exits non-zero.
+
+**Migrations come first.** A change that adds columns or tables ships with a file in `backend/migrations/`, and its feature doc in `docs/handoff/` has the exact one-time command: back up, apply the SQL as the app role, check, then `./deploy.sh`. The migrations are written to be harmless to the old code, so they run before the deploy.
+
+### Cache-busting
+
+There is no service worker, so iOS Safari only re-fetches a JS/CSS file when its URL changes. Committed files reference assets with `?v=dev`; `stamp-assets.sh` rewrites every `?v=…` in the files listed in its `FILES` variable to `?v=<git short SHA>`. HTML pages are sent `Cache-Control: no-cache` by Caddy.
+
+- After a deploy, the stamped files show as modified in the prod checkout's `git status`. That is expected, and `deploy.sh` resets them before the next pull.
+- `stamp-assets.sh --reset` **refuses** (so the deploy stops) if a stamped file has any change other than `?v=` values, meaning someone edited prod by hand. Look at `git diff` there before doing anything.
+- Every file that contains a `?v=` reference must be in `FILES`; `backend/test/stamp-consistency.test.js` checks it.
+
+More detail: [docs/handoff/setup-and-deploy.md](docs/handoff/setup-and-deploy.md#frontend-cache-busting).
+
+## DB roles
+
+The apps connect as least-privilege roles that own their databases (neither is a superuser): `liftlog_app` owns `liftlog` (prod) and `liftlog_test_app` owns `liftlog_test` (staging). Both connect over TCP to `127.0.0.1:5432`. The password lives only in `DATABASE_URL` in that checkout's `backend/.env`, and PUBLIC CONNECT is revoked on both DBs.
+
+- **Run migrations, `psql` and `pg_dump` as the app role**, so new objects are owned by it:
+  ```bash
+  set -a; . backend/.env; set +a
+  psql "$DATABASE_URL"
+  ```
+- Use `sudo -u postgres` (peer auth) only for admin work on the maintenance DB `postgres`: `createuser`, `createdb`, `dropdb`, `REVOKE CONNECT`. Anything `postgres` creates inside an app DB is owned by `postgres`, and the app then gets "permission denied".
+- After re-cloning staging from prod, run `/root/liftlog-db-rotation.sh reown-staging` (see [Restore](#restore)).
+
+More detail: [docs/handoff/setup-and-deploy.md](docs/handoff/setup-and-deploy.md#db-roles).
 
 ## Backups
 

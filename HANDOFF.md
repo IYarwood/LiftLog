@@ -26,7 +26,7 @@ liftlog/
 │           └── sessions.js  # All session/exercise/set routes
 ├── ecosystem.config.js     # PM2 config
 ├── deploy.sh               # Run on VPS after git pull
-└── Caddyfile.snippet       # Already applied to /etc/caddy/Caddyfile on VPS
+└── deploy/Caddyfile.liftlog # Read-only copy of the live /etc/caddy/Caddyfile blocks
 ```
 
 ## Stack
@@ -40,8 +40,19 @@ liftlog/
 ## VPS context
 - Hostinger VPS running Ubuntu
 - Deploy path: `/var/work/LiftLog`
-- Caddy config: `/etc/caddy/Caddyfile` — already configured for `liftlog.ianyarwood.com`
+- Caddy config: `/etc/caddy/Caddyfile` — already configured for `liftlog.ianyarwood.com` and `test.liftlog.ianyarwood.com` (snapshot: `deploy/Caddyfile.liftlog`)
 - PM2 and Caddy are installed and running
+
+## DB roles
+- **Least-privilege roles:** the apps connect as roles that each own their database, and neither is a superuser.
+  - Prod: `liftlog_app` owns `liftlog`.
+  - Staging: `liftlog_test_app` owns `liftlog_test`.
+  - Both connect over TCP to `127.0.0.1:5432`. `DATABASE_URL` in each checkout's `backend/.env` is the only place their passwords live. PUBLIC CONNECT is revoked on both DBs.
+- **Manual work:** for psql, pg_dump and migrations, use `set -a; . backend/.env; set +a` and then `psql "$DATABASE_URL"`. Run migrations as the app role, so new tables are owned by it.
+  - Avoid `sudo -u postgres psql -d liftlog`: pg_hba requires a password for the `liftlog` DB, and anything `postgres` creates is owned by `postgres`, which `liftlog_app` cannot use.
+- **Superuser:** the `postgres` password is in `/root/.secrets/postgres-superuser.pw` (0600). Use `sudo -u postgres` (peer auth) only for admin work against the maintenance DB `postgres`: `createuser`, `createdb`, `dropdb`, `REVOKE CONNECT`.
+- **Restores:** always restore as the app role. See README "Backups → Restore".
+  - After re-cloning staging from prod (`createdb liftlog_test --template liftlog`, or restoring a prod dump), run `/root/liftlog-db-rotation.sh reown-staging`.
 
 ---
 
@@ -62,18 +73,21 @@ cd backend && npm install --omit=dev && cd ..
 # 3. Set up environment
 cp backend/.env.example backend/.env
 nano backend/.env
-# Set: DATABASE_URL=postgresql://postgres:YOURPASSWORD@localhost:5432/liftlog
+# Set: DATABASE_URL=postgresql://liftlog_app:APP_PASSWORD@127.0.0.1:5432/liftlog
 
-# 4. Create DB and run schema (ONE TIME ONLY)
-sudo -u postgres psql -c "CREATE DATABASE liftlog;"
-sudo -u postgres psql -d liftlog -f /var/work/LiftLog/backend/schema.sql
+# 4. Create the app role + DB, then run schema AS the app role (ONE TIME ONLY; see "DB roles")
+sudo -u postgres createuser --pwprompt liftlog_app        # same password as in .env
+sudo -u postgres createdb -O liftlog_app liftlog
+sudo -u postgres psql -d postgres -c "REVOKE CONNECT ON DATABASE liftlog FROM PUBLIC;"
+set -a; . backend/.env; set +a
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/schema.sql
 
 # 5. Start with PM2
 pm2 start ecosystem.config.js
 pm2 save
 pm2 startup  # follow the printed command to enable on reboot
 
-# 6. Reload Caddy (Caddyfile.snippet already applied)
+# 6. Reload Caddy (blocks already in /etc/caddy/Caddyfile; copy in deploy/Caddyfile.liftlog)
 sudo systemctl reload caddy
 ```
 
@@ -120,8 +134,9 @@ cd backend && npm install            # pulls in bcryptjs, jsonwebtoken
 # 1. Add a JWT secret to backend/.env (one line):
 echo "JWT_SECRET=$(openssl rand -hex 32)" >> .env
 
-# 2. Apply idempotent schema changes (safe to re-run):
-sudo -u postgres psql -d liftlog -f schema.sql
+# 2. Apply idempotent schema changes (safe to re-run), as the app role:
+set -a; . ./.env; set +a
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f schema.sql
 
 # 3. Create the owner account:
 node src/scripts/create-user.js ian <password>
@@ -277,7 +292,7 @@ default-exercise seed doesn't re-add library exercises that were removed.
 cd /var/work/LiftLog
 git pull
 cd backend
-set -a; . ./.env; set +a                       # DATABASE_URL (prod DB needs the password)
+set -a; . ./.env; set +a                       # DATABASE_URL (app role liftlog_app)
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/2026-11-21-friends.sql
 psql "$DATABASE_URL" -c '\d friendships'       # verify
 pm2 restart liftlog

@@ -1,5 +1,12 @@
 # Database Auth Fix — June 2026
 
+> **Superseded (2026-12-29):** the apps no longer connect as `postgres`.
+> - Prod uses the least-privilege role `liftlog_app` and staging uses `liftlog_test_app`. Each owns its DB, and both connect over TCP `127.0.0.1:5432` (pg_hba rule `host all all 127.0.0.1/32 scram-sha-256`).
+> - The `postgres` superuser password was rotated.
+> - The `local liftlog postgres scram-sha-256` rule in section 4 still exists. It only matters if someone connects to `liftlog` as `postgres` over the socket, which nothing should do now.
+> - Section 6's `DATABASE_URL` format is outdated; see `backend/.env.example`.
+> - See HANDOFF.md "DB roles" for current practice. This page is kept as history.
+
 ## Problem
 
 The backend was failing on every request to `/api/exercises` (and all other DB-backed routes) with:
@@ -27,6 +34,8 @@ env_file: './backend/.env',
 ```
 
 The missing dot meant PM2 could never find the env file, so `DATABASE_URL` was `undefined` when the process started.
+
+> **Update (2026-12):** PM2 ignores `env_file` in `ecosystem.config.js`, so this key never had any effect and has been removed. Fix #2 below (the explicit dotenv path in `index.js`) is what actually loads `backend/.env`.
 
 ### 2. `backend/src/index.js` — `dotenv.config()` used wrong working directory
 

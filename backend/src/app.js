@@ -5,7 +5,7 @@ const requireAuth = require('./middleware/auth');
 
 const app = express();
 
-// Behind Caddy on localhost (see Caddyfile.snippet). Trust exactly that one
+// Behind Caddy on localhost (see deploy/Caddyfile.liftlog). Trust exactly that one
 // loopback hop so req.ip resolves to the real client from X-Forwarded-For.
 // Without this the login limiter keys every request on 127.0.0.1 (one global
 // bucket). Use 'loopback' — not `true`, which express-rate-limit rejects as

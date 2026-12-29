@@ -1,0 +1,1949 @@
+{
+  "auth.me": {
+    "status": 200,
+    "body": {
+      "username": "zzgold_ann"
+    }
+  },
+  "sessions.active.none": {
+    "status": 200,
+    "body": null
+  },
+  "sessions.create": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "id": "zzgold_s1"
+    }
+  },
+  "exercises.add.reps": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "id": "zzgold_e1",
+      "name": "Zzgold Press",
+      "tracks": "reps_weight"
+    }
+  },
+  "exercises.add.replay": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "id": "zzgold_e1",
+      "name": "Zzgold Press",
+      "tracks": "reps_weight"
+    }
+  },
+  "exercises.add.time": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "id": "zzgold_e2",
+      "name": "Zzgold Plank",
+      "tracks": "time"
+    }
+  },
+  "exercises.add.cardio": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "id": "zzgold_e3",
+      "name": "Zzgold Row",
+      "tracks": "cardio",
+      "unit": "km"
+    }
+  },
+  "exercises.add.superset": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "id": "zzgold_e4",
+      "name": "Zzgold Curl",
+      "tracks": "reps_weight",
+      "supersetId": "zzgoldgrp1"
+    }
+  },
+  "sets.add": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "id": "zzgold_t1"
+    }
+  },
+  "sets.save": {
+    "status": 200,
+    "body": {
+      "ok": true
+    }
+  },
+  "sets.drop.add": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "id": "zzgold_d1",
+      "dropIndex": 1
+    }
+  },
+  "sets.drop.replay": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "id": "zzgold_d1",
+      "dropIndex": 1
+    }
+  },
+  "sets.drop.save": {
+    "status": 200,
+    "body": {
+      "ok": true
+    }
+  },
+  "sets.save.time": {
+    "status": 200,
+    "body": {
+      "ok": true
+    }
+  },
+  "sets.save.cardio": {
+    "status": 200,
+    "body": {
+      "ok": true
+    }
+  },
+  "sets.add.planned": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "id": "zzgold_t4"
+    }
+  },
+  "sessions.active.full": {
+    "status": 200,
+    "body": {
+      "id": "zzgold_s1",
+      "startedAt": "<ts>",
+      "finishedAt": null,
+      "editedAt": null,
+      "editableUntil": null,
+      "fromUsername": null,
+      "exercises": [
+        {
+          "id": "zzgold_e1",
+          "name": "Zzgold Press",
+          "tracks": "reps_weight",
+          "supersetId": "zzgoldgrp1",
+          "sets": [
+            {
+              "id": "zzgold_t1",
+              "reps": 8,
+              "weight": 135,
+              "savedAt": "<ts>",
+              "targetReps": null,
+              "targetWeight": null,
+              "duration": null,
+              "targetDuration": null,
+              "drops": [
+                {
+                  "id": "zzgold_d1",
+                  "reps": 6,
+                  "weight": 115,
+                  "savedAt": "<ts>",
+                  "targetReps": null,
+                  "targetWeight": 115,
+                  "duration": null,
+                  "targetDuration": null,
+                  "dropIndex": 1
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "zzgold_e4",
+          "name": "Zzgold Curl",
+          "tracks": "reps_weight",
+          "supersetId": "zzgoldgrp1",
+          "sets": [
+            {
+              "id": "zzgold_t4",
+              "reps": null,
+              "weight": null,
+              "savedAt": null,
+              "targetReps": 10,
+              "targetWeight": 30,
+              "duration": null,
+              "targetDuration": null
+            }
+          ]
+        },
+        {
+          "id": "zzgold_e2",
+          "name": "Zzgold Plank",
+          "tracks": "time",
+          "sets": [
+            {
+              "id": "zzgold_t2",
+              "reps": null,
+              "weight": null,
+              "savedAt": "<ts>",
+              "targetReps": null,
+              "targetWeight": null,
+              "duration": 60,
+              "targetDuration": null
+            }
+          ]
+        },
+        {
+          "id": "zzgold_e3",
+          "name": "Zzgold Row",
+          "tracks": "cardio",
+          "unit": "km",
+          "sets": [
+            {
+              "id": "zzgold_t3",
+              "reps": null,
+              "weight": null,
+              "savedAt": "<ts>",
+              "targetReps": null,
+              "targetWeight": null,
+              "duration": 600,
+              "targetDuration": null,
+              "distance": 2.5,
+              "incline": 1,
+              "targetDistance": null,
+              "targetIncline": null
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "exercises.order": {
+    "status": 200,
+    "body": {
+      "ok": true
+    }
+  },
+  "exercises.swap.split": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "mode": "split",
+      "exerciseId": "<gen:1>",
+      "session": {
+        "id": "zzgold_s1",
+        "startedAt": "<ts>",
+        "finishedAt": null,
+        "editedAt": null,
+        "editableUntil": null,
+        "fromUsername": null,
+        "exercises": [
+          {
+            "id": "zzgold_e1",
+            "name": "Zzgold Press",
+            "tracks": "reps_weight",
+            "supersetId": "zzgoldgrp1",
+            "sets": [
+              {
+                "id": "zzgold_t1",
+                "reps": 8,
+                "weight": 135,
+                "savedAt": "<ts>",
+                "targetReps": null,
+                "targetWeight": null,
+                "duration": null,
+                "targetDuration": null,
+                "drops": [
+                  {
+                    "id": "zzgold_d1",
+                    "reps": 6,
+                    "weight": 115,
+                    "savedAt": "<ts>",
+                    "targetReps": null,
+                    "targetWeight": 115,
+                    "duration": null,
+                    "targetDuration": null,
+                    "dropIndex": 1
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "zzgold_e4",
+            "name": "Zzgold Curl",
+            "tracks": "reps_weight",
+            "supersetId": "zzgoldgrp1",
+            "sets": [
+              {
+                "id": "zzgold_t4",
+                "reps": null,
+                "weight": null,
+                "savedAt": null,
+                "targetReps": 10,
+                "targetWeight": 30,
+                "duration": null,
+                "targetDuration": null
+              }
+            ]
+          },
+          {
+            "id": "zzgold_e2",
+            "name": "Zzgold Plank",
+            "tracks": "time",
+            "sets": [
+              {
+                "id": "zzgold_t2",
+                "reps": null,
+                "weight": null,
+                "savedAt": "<ts>",
+                "targetReps": null,
+                "targetWeight": null,
+                "duration": 60,
+                "targetDuration": null
+              }
+            ]
+          },
+          {
+            "id": "<gen:1>",
+            "name": "Zzgold Side Plank",
+            "tracks": "time",
+            "sets": [
+              {
+                "id": "zzgold_t2b",
+                "reps": null,
+                "weight": null,
+                "savedAt": null,
+                "targetReps": null,
+                "targetWeight": null,
+                "duration": null,
+                "targetDuration": null
+              }
+            ]
+          },
+          {
+            "id": "zzgold_e3",
+            "name": "Zzgold Row",
+            "tracks": "cardio",
+            "unit": "km",
+            "sets": [
+              {
+                "id": "zzgold_t3",
+                "reps": null,
+                "weight": null,
+                "savedAt": "<ts>",
+                "targetReps": null,
+                "targetWeight": null,
+                "duration": 600,
+                "targetDuration": null,
+                "distance": 2.5,
+                "incline": 1,
+                "targetDistance": null,
+                "targetIncline": null
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "sessions.finish": {
+    "status": 200,
+    "body": {
+      "ok": true
+    }
+  },
+  "sessions.finish.again": {
+    "status": 200,
+    "body": {
+      "ok": true
+    }
+  },
+  "sessions.get": {
+    "status": 200,
+    "body": {
+      "id": "zzgold_s1",
+      "startedAt": "<ts>",
+      "finishedAt": "<ts>",
+      "editedAt": null,
+      "editableUntil": "<ts>",
+      "fromUsername": null,
+      "exercises": [
+        {
+          "id": "zzgold_e1",
+          "name": "Zzgold Press",
+          "tracks": "reps_weight",
+          "sets": [
+            {
+              "id": "zzgold_t1",
+              "reps": 8,
+              "weight": 135,
+              "savedAt": "<ts>",
+              "targetReps": null,
+              "targetWeight": null,
+              "duration": null,
+              "targetDuration": null,
+              "drops": [
+                {
+                  "id": "zzgold_d1",
+                  "reps": 6,
+                  "weight": 115,
+                  "savedAt": "<ts>",
+                  "targetReps": null,
+                  "targetWeight": 115,
+                  "duration": null,
+                  "targetDuration": null,
+                  "dropIndex": 1
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "zzgold_e2",
+          "name": "Zzgold Plank",
+          "tracks": "time",
+          "sets": [
+            {
+              "id": "zzgold_t2",
+              "reps": null,
+              "weight": null,
+              "savedAt": "<ts>",
+              "targetReps": null,
+              "targetWeight": null,
+              "duration": 60,
+              "targetDuration": null
+            }
+          ]
+        },
+        {
+          "id": "zzgold_e3",
+          "name": "Zzgold Row",
+          "tracks": "cardio",
+          "unit": "km",
+          "sets": [
+            {
+              "id": "zzgold_t3",
+              "reps": null,
+              "weight": null,
+              "savedAt": "<ts>",
+              "targetReps": null,
+              "targetWeight": null,
+              "duration": 600,
+              "targetDuration": null,
+              "distance": 2.5,
+              "incline": 1,
+              "targetDistance": null,
+              "targetIncline": null
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "sessions.list": {
+    "status": 200,
+    "body": [
+      {
+        "id": "zzgold_s1",
+        "startedAt": "<ts>",
+        "finishedAt": "<ts>",
+        "editedAt": null,
+        "editableUntil": "<ts>",
+        "fromUsername": null,
+        "exercises": [
+          {
+            "id": "zzgold_e1",
+            "name": "Zzgold Press",
+            "tracks": "reps_weight",
+            "sets": [
+              {
+                "id": "zzgold_t1",
+                "reps": 8,
+                "weight": 135,
+                "savedAt": "<ts>",
+                "targetReps": null,
+                "targetWeight": null,
+                "duration": null,
+                "targetDuration": null,
+                "drops": [
+                  {
+                    "id": "zzgold_d1",
+                    "reps": 6,
+                    "weight": 115,
+                    "savedAt": "<ts>",
+                    "targetReps": null,
+                    "targetWeight": 115,
+                    "duration": null,
+                    "targetDuration": null,
+                    "dropIndex": 1
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "zzgold_e2",
+            "name": "Zzgold Plank",
+            "tracks": "time",
+            "sets": [
+              {
+                "id": "zzgold_t2",
+                "reps": null,
+                "weight": null,
+                "savedAt": "<ts>",
+                "targetReps": null,
+                "targetWeight": null,
+                "duration": 60,
+                "targetDuration": null
+              }
+            ]
+          },
+          {
+            "id": "zzgold_e3",
+            "name": "Zzgold Row",
+            "tracks": "cardio",
+            "unit": "km",
+            "sets": [
+              {
+                "id": "zzgold_t3",
+                "reps": null,
+                "weight": null,
+                "savedAt": "<ts>",
+                "targetReps": null,
+                "targetWeight": null,
+                "duration": 600,
+                "targetDuration": null,
+                "distance": 2.5,
+                "incline": 1,
+                "targetDistance": null,
+                "targetIncline": null
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "sets.edit.finished": {
+    "status": 200,
+    "body": {
+      "ok": true
+    }
+  },
+  "sessions.get.edited": {
+    "status": 200,
+    "body": {
+      "id": "zzgold_s1",
+      "startedAt": "<ts>",
+      "finishedAt": "<ts>",
+      "editedAt": "<ts>",
+      "editableUntil": "<ts>",
+      "fromUsername": null,
+      "exercises": [
+        {
+          "id": "zzgold_e1",
+          "name": "Zzgold Press",
+          "tracks": "reps_weight",
+          "sets": [
+            {
+              "id": "zzgold_t1",
+              "reps": 9,
+              "weight": 135,
+              "savedAt": "<ts>",
+              "targetReps": null,
+              "targetWeight": null,
+              "duration": null,
+              "targetDuration": null,
+              "drops": [
+                {
+                  "id": "zzgold_d1",
+                  "reps": 6,
+                  "weight": 115,
+                  "savedAt": "<ts>",
+                  "targetReps": null,
+                  "targetWeight": 115,
+                  "duration": null,
+                  "targetDuration": null,
+                  "dropIndex": 1
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "zzgold_e2",
+          "name": "Zzgold Plank",
+          "tracks": "time",
+          "sets": [
+            {
+              "id": "zzgold_t2",
+              "reps": null,
+              "weight": null,
+              "savedAt": "<ts>",
+              "targetReps": null,
+              "targetWeight": null,
+              "duration": 60,
+              "targetDuration": null
+            }
+          ]
+        },
+        {
+          "id": "zzgold_e3",
+          "name": "Zzgold Row",
+          "tracks": "cardio",
+          "unit": "km",
+          "sets": [
+            {
+              "id": "zzgold_t3",
+              "reps": null,
+              "weight": null,
+              "savedAt": "<ts>",
+              "targetReps": null,
+              "targetWeight": null,
+              "duration": 600,
+              "targetDuration": null,
+              "distance": 2.5,
+              "incline": 1,
+              "targetDistance": null,
+              "targetIncline": null
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "sets.delete": {
+    "status": 200,
+    "body": {
+      "ok": true
+    }
+  },
+  "exercises.delete": {
+    "status": 200,
+    "body": {
+      "ok": true
+    }
+  },
+  "sessions.delete": {
+    "status": 200,
+    "body": {
+      "ok": true
+    }
+  },
+  "plans.create.plan": {
+    "status": 200,
+    "body": {
+      "id": "<plan:leg>",
+      "kind": "plan",
+      "name": "Leg day",
+      "plannedFor": "2099-06-01",
+      "exercises": [
+        {
+          "name": "Zzgold Press",
+          "sets": 2,
+          "reps": 5,
+          "weight": 100,
+          "drops": [
+            {
+              "reps": 3,
+              "weight": 80
+            }
+          ],
+          "dropsOn": "last"
+        },
+        {
+          "name": "Zzgold Plank",
+          "sets": 1,
+          "reps": null,
+          "weight": null,
+          "duration": 45
+        },
+        {
+          "name": "Zzgold Row",
+          "sets": 1,
+          "reps": null,
+          "weight": null,
+          "duration": 300,
+          "intervals": [
+            {
+              "incline": 2,
+              "distance": 1,
+              "duration": 300
+            }
+          ],
+          "unit": "km"
+        },
+        {
+          "name": "Zzgold Curl",
+          "sets": 2,
+          "reps": 10,
+          "weight": null,
+          "superset": 1
+        },
+        {
+          "name": "Zzgold Dip",
+          "sets": 2,
+          "reps": 8,
+          "weight": null,
+          "superset": 1
+        }
+      ]
+    }
+  },
+  "plans.create.routine": {
+    "status": 200,
+    "body": {
+      "id": "<plan:push>",
+      "kind": "routine",
+      "name": "Push",
+      "plannedFor": null,
+      "exercises": [
+        {
+          "name": "Zzgold Press",
+          "sets": 3,
+          "reps": 8,
+          "weight": null
+        }
+      ]
+    }
+  },
+  "plans.list": {
+    "status": 200,
+    "body": {
+      "plans": [
+        {
+          "id": "<plan:leg>",
+          "kind": "plan",
+          "name": "Leg day",
+          "plannedFor": "2099-06-01",
+          "exercises": [
+            {
+              "name": "Zzgold Press",
+              "sets": 2,
+              "reps": 5,
+              "weight": 100,
+              "drops": [
+                {
+                  "reps": 3,
+                  "weight": 80
+                }
+              ],
+              "dropsOn": "last"
+            },
+            {
+              "name": "Zzgold Plank",
+              "sets": 1,
+              "reps": null,
+              "weight": null,
+              "duration": 45
+            },
+            {
+              "name": "Zzgold Row",
+              "sets": 1,
+              "reps": null,
+              "weight": null,
+              "duration": 300,
+              "intervals": [
+                {
+                  "incline": 2,
+                  "distance": 1,
+                  "duration": 300
+                }
+              ],
+              "unit": "km"
+            },
+            {
+              "name": "Zzgold Curl",
+              "sets": 2,
+              "reps": 10,
+              "weight": null,
+              "superset": 1
+            },
+            {
+              "name": "Zzgold Dip",
+              "sets": 2,
+              "reps": 8,
+              "weight": null,
+              "superset": 1
+            }
+          ]
+        }
+      ],
+      "routines": [
+        {
+          "id": "<plan:push>",
+          "kind": "routine",
+          "name": "Push",
+          "plannedFor": null,
+          "exercises": [
+            {
+              "name": "Zzgold Press",
+              "sets": 3,
+              "reps": 8,
+              "weight": null
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "plans.get": {
+    "status": 200,
+    "body": {
+      "id": "<plan:leg>",
+      "kind": "plan",
+      "name": "Leg day",
+      "plannedFor": "2099-06-01",
+      "exercises": [
+        {
+          "name": "Zzgold Press",
+          "sets": 2,
+          "reps": 5,
+          "weight": 100,
+          "drops": [
+            {
+              "reps": 3,
+              "weight": 80
+            }
+          ],
+          "dropsOn": "last"
+        },
+        {
+          "name": "Zzgold Plank",
+          "sets": 1,
+          "reps": null,
+          "weight": null,
+          "duration": 45
+        },
+        {
+          "name": "Zzgold Row",
+          "sets": 1,
+          "reps": null,
+          "weight": null,
+          "duration": 300,
+          "intervals": [
+            {
+              "incline": 2,
+              "distance": 1,
+              "duration": 300
+            }
+          ],
+          "unit": "km"
+        },
+        {
+          "name": "Zzgold Curl",
+          "sets": 2,
+          "reps": 10,
+          "weight": null,
+          "superset": 1
+        },
+        {
+          "name": "Zzgold Dip",
+          "sets": 2,
+          "reps": 8,
+          "weight": null,
+          "superset": 1
+        }
+      ]
+    }
+  },
+  "plans.update": {
+    "status": 200,
+    "body": {
+      "id": "<plan:leg>",
+      "kind": "plan",
+      "name": "Leg day 2",
+      "plannedFor": "2099-06-01",
+      "exercises": [
+        {
+          "name": "Zzgold Press",
+          "sets": 2,
+          "reps": 5,
+          "weight": 100,
+          "drops": [
+            {
+              "reps": 3,
+              "weight": 80
+            }
+          ],
+          "dropsOn": "last"
+        },
+        {
+          "name": "Zzgold Plank",
+          "sets": 1,
+          "reps": null,
+          "weight": null,
+          "duration": 45
+        },
+        {
+          "name": "Zzgold Row",
+          "sets": 1,
+          "reps": null,
+          "weight": null,
+          "duration": 300,
+          "intervals": [
+            {
+              "incline": 2,
+              "distance": 1,
+              "duration": 300
+            }
+          ],
+          "unit": "km"
+        },
+        {
+          "name": "Zzgold Curl",
+          "sets": 2,
+          "reps": 10,
+          "weight": null,
+          "superset": 1
+        },
+        {
+          "name": "Zzgold Dip",
+          "sets": 2,
+          "reps": 8,
+          "weight": null,
+          "superset": 1
+        }
+      ]
+    }
+  },
+  "plans.start": {
+    "status": 200,
+    "body": {
+      "id": "<gen:2>",
+      "startedAt": "<ts>",
+      "finishedAt": null,
+      "editedAt": null,
+      "exercises": [
+        {
+          "id": "<gen:3>",
+          "name": "Zzgold Press",
+          "tracks": "reps_weight",
+          "sets": [
+            {
+              "id": "<gen:4>",
+              "reps": null,
+              "weight": null,
+              "savedAt": null,
+              "targetReps": 5,
+              "targetWeight": 100,
+              "duration": null,
+              "targetDuration": null
+            },
+            {
+              "id": "<gen:5>",
+              "reps": null,
+              "weight": null,
+              "savedAt": null,
+              "targetReps": 5,
+              "targetWeight": 100,
+              "duration": null,
+              "targetDuration": null,
+              "drops": [
+                {
+                  "id": "<gen:6>",
+                  "reps": null,
+                  "weight": null,
+                  "savedAt": null,
+                  "targetReps": 3,
+                  "targetWeight": 80,
+                  "duration": null,
+                  "targetDuration": null,
+                  "dropIndex": 1
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "<gen:7>",
+          "name": "Zzgold Plank",
+          "tracks": "time_weight",
+          "sets": [
+            {
+              "id": "<gen:8>",
+              "reps": null,
+              "weight": null,
+              "savedAt": null,
+              "targetReps": null,
+              "targetWeight": null,
+              "duration": null,
+              "targetDuration": 45
+            }
+          ]
+        },
+        {
+          "id": "<gen:9>",
+          "name": "Zzgold Row",
+          "tracks": "cardio",
+          "unit": "km",
+          "sets": [
+            {
+              "id": "<gen:10>",
+              "reps": null,
+              "weight": null,
+              "savedAt": null,
+              "targetReps": null,
+              "targetWeight": null,
+              "duration": null,
+              "targetDuration": 300,
+              "distance": null,
+              "incline": null,
+              "targetDistance": 1,
+              "targetIncline": 2
+            }
+          ]
+        },
+        {
+          "id": "<gen:11>",
+          "name": "Zzgold Curl",
+          "tracks": "reps_weight",
+          "supersetId": "<gen:12>",
+          "sets": [
+            {
+              "id": "<gen:13>",
+              "reps": null,
+              "weight": null,
+              "savedAt": null,
+              "targetReps": 10,
+              "targetWeight": null,
+              "duration": null,
+              "targetDuration": null
+            },
+            {
+              "id": "<gen:14>",
+              "reps": null,
+              "weight": null,
+              "savedAt": null,
+              "targetReps": 10,
+              "targetWeight": null,
+              "duration": null,
+              "targetDuration": null
+            }
+          ]
+        },
+        {
+          "id": "<gen:15>",
+          "name": "Zzgold Dip",
+          "tracks": "reps_weight",
+          "supersetId": "<gen:12>",
+          "sets": [
+            {
+              "id": "<gen:16>",
+              "reps": null,
+              "weight": null,
+              "savedAt": null,
+              "targetReps": 8,
+              "targetWeight": null,
+              "duration": null,
+              "targetDuration": null
+            },
+            {
+              "id": "<gen:17>",
+              "reps": null,
+              "weight": null,
+              "savedAt": null,
+              "targetReps": 8,
+              "targetWeight": null,
+              "duration": null,
+              "targetDuration": null
+            }
+          ]
+        }
+      ],
+      "editableUntil": null,
+      "fromUsername": null
+    }
+  },
+  "plans.start.save": {
+    "status": 200,
+    "body": {
+      "ok": true
+    }
+  },
+  "plans.list.while-live": {
+    "status": 200,
+    "body": {
+      "plans": [],
+      "routines": [
+        {
+          "id": "<plan:push>",
+          "kind": "routine",
+          "name": "Push",
+          "plannedFor": null,
+          "exercises": [
+            {
+              "name": "Zzgold Press",
+              "sets": 3,
+              "reps": 8,
+              "weight": null
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "plans.finish.kept": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "keptPlanId": "<plan:leg>"
+    }
+  },
+  "plans.list.done": {
+    "status": 200,
+    "body": {
+      "plans": [
+        {
+          "id": "<plan:leg>",
+          "kind": "plan",
+          "name": "Leg day 2",
+          "plannedFor": "2099-06-01",
+          "exercises": [
+            {
+              "name": "Zzgold Press",
+              "sets": 2,
+              "reps": 5,
+              "weight": 100,
+              "drops": [
+                {
+                  "reps": 3,
+                  "weight": 80
+                }
+              ],
+              "dropsOn": "last"
+            },
+            {
+              "name": "Zzgold Plank",
+              "sets": 1,
+              "reps": null,
+              "weight": null,
+              "duration": 45
+            },
+            {
+              "name": "Zzgold Row",
+              "sets": 1,
+              "reps": null,
+              "weight": null,
+              "duration": 300,
+              "intervals": [
+                {
+                  "incline": 2,
+                  "distance": 1,
+                  "duration": 300
+                }
+              ],
+              "unit": "km"
+            },
+            {
+              "name": "Zzgold Curl",
+              "sets": 2,
+              "reps": 10,
+              "weight": null,
+              "superset": 1
+            },
+            {
+              "name": "Zzgold Dip",
+              "sets": 2,
+              "reps": 8,
+              "weight": null,
+              "superset": 1
+            }
+          ],
+          "done": true
+        }
+      ],
+      "routines": [
+        {
+          "id": "<plan:push>",
+          "kind": "routine",
+          "name": "Push",
+          "plannedFor": null,
+          "exercises": [
+            {
+              "name": "Zzgold Press",
+              "sets": 3,
+              "reps": 8,
+              "weight": null
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "plans.delete": {
+    "status": 200,
+    "body": {
+      "ok": true
+    }
+  },
+  "sessions.discard.routine": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "planRestored": false
+    }
+  },
+  "sessions.discard.empty.planRestored": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "planRestored": true
+    }
+  },
+  "feed.planned": {
+    "status": 200,
+    "body": {
+      "items": []
+    }
+  },
+  "friends.plans": {
+    "status": 200,
+    "body": {
+      "items": [
+        {
+          "id": "<plan:arms>",
+          "name": "Arms",
+          "plannedFor": "2099-06-01",
+          "exercises": [
+            {
+              "name": "Zzgold Curl",
+              "sets": 1,
+              "reps": 12,
+              "weight": null
+            }
+          ],
+          "username": "zzgold_ann"
+        }
+      ]
+    }
+  },
+  "plans.start.friend": {
+    "status": 200,
+    "body": {
+      "id": "<gen:18>",
+      "startedAt": "<ts>",
+      "finishedAt": null,
+      "editedAt": null,
+      "exercises": [
+        {
+          "id": "<gen:19>",
+          "name": "Zzgold Curl",
+          "tracks": "reps_weight",
+          "sets": [
+            {
+              "id": "<gen:20>",
+              "reps": null,
+              "weight": null,
+              "savedAt": null,
+              "targetReps": 12,
+              "targetWeight": null,
+              "duration": null,
+              "targetDuration": null
+            }
+          ]
+        }
+      ],
+      "editableUntil": null,
+      "fromUsername": "zzgold_ann"
+    }
+  },
+  "sessions.discard.friend-copy": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "planRestored": false
+    }
+  },
+  "plans.get.after-friend": {
+    "status": 200,
+    "body": {
+      "id": "<plan:arms>",
+      "kind": "plan",
+      "name": "Arms",
+      "plannedFor": "2099-06-01",
+      "exercises": [
+        {
+          "name": "Zzgold Curl",
+          "sets": 1,
+          "reps": 12,
+          "weight": null
+        }
+      ]
+    }
+  },
+  "err.get.404.unknown": {
+    "status": 404,
+    "body": {
+      "error": "Not found"
+    }
+  },
+  "err.get.404.other-user": {
+    "status": 404,
+    "body": {
+      "error": "Not found"
+    }
+  },
+  "err.auth.401.no-token": {
+    "status": 401,
+    "body": {
+      "error": "Unauthorized"
+    }
+  },
+  "err.create.400.missing": {
+    "status": 400,
+    "body": {
+      "error": "id and startedAt required"
+    }
+  },
+  "err.create.409.active": {
+    "status": 409,
+    "body": {
+      "error": "a workout is already in progress",
+      "activeId": "zzgold_s2"
+    }
+  },
+  "err.finish.404": {
+    "status": 404,
+    "body": {
+      "error": "Not found"
+    }
+  },
+  "err.finish.404.other-user": {
+    "status": 404,
+    "body": {
+      "error": "Not found"
+    }
+  },
+  "err.finish.409.empty": {
+    "status": 409,
+    "body": {
+      "error": "nothing logged in this workout",
+      "code": "empty_workout"
+    }
+  },
+  "err.delete.404": {
+    "status": 404,
+    "body": {
+      "error": "Not found"
+    }
+  },
+  "err.delete.403.closed": {
+    "status": 403,
+    "body": {
+      "error": "Editing closed: a workout can only be changed within 7 days of finishing it.",
+      "code": "edit_window_closed"
+    }
+  },
+  "err.discard.400.mode": {
+    "status": 400,
+    "body": {
+      "error": "discard must be '1' or 'empty'"
+    }
+  },
+  "err.discard.404": {
+    "status": 404,
+    "body": {
+      "error": "Not found"
+    }
+  },
+  "err.discard.409.finished": {
+    "status": 409,
+    "body": {
+      "error": "this workout was already finished",
+      "code": "already_finished"
+    }
+  },
+  "err.discard.409.has-sets": {
+    "status": 409,
+    "body": {
+      "error": "this workout has logged sets",
+      "code": "has_sets"
+    }
+  },
+  "err.ex.add.400.id": {
+    "status": 400,
+    "body": {
+      "error": "id required"
+    }
+  },
+  "err.ex.add.400.name-empty": {
+    "status": 400,
+    "body": {
+      "error": "name required"
+    }
+  },
+  "err.ex.add.400.name-long": {
+    "status": 400,
+    "body": {
+      "error": "name must be at most 60 characters"
+    }
+  },
+  "err.ex.add.400.supersetWith": {
+    "status": 400,
+    "body": {
+      "error": "supersetWith must be an exercise id"
+    }
+  },
+  "err.ex.add.400.tracks": {
+    "status": 400,
+    "body": {
+      "error": "tracks must be one of: reps_weight, time, time_weight, cardio"
+    }
+  },
+  "err.ex.add.400.unit": {
+    "status": 400,
+    "body": {
+      "error": "unit must be one of: mi, km, m"
+    }
+  },
+  "err.ex.add.400.group-id": {
+    "status": 400,
+    "body": {
+      "error": "bad superset group id"
+    }
+  },
+  "err.ex.add.404.session": {
+    "status": 404,
+    "body": {
+      "error": "Not found"
+    }
+  },
+  "err.ex.add.404.other-user": {
+    "status": 404,
+    "body": {
+      "error": "Not found"
+    }
+  },
+  "err.ex.add.409.live-finished": {
+    "status": 409,
+    "body": {
+      "error": "this workout was already finished",
+      "code": "already_finished"
+    }
+  },
+  "err.ex.add.403.closed": {
+    "status": 403,
+    "body": {
+      "error": "Editing closed: a workout can only be changed within 7 days of finishing it.",
+      "code": "edit_window_closed"
+    }
+  },
+  "err.ex.add.409.id-in-use": {
+    "status": 409,
+    "body": {
+      "error": "exercise id already in use"
+    }
+  },
+  "err.ex.add.409.duplicate-name": {
+    "status": 409,
+    "body": {
+      "error": "that exercise is already in this workout",
+      "id": "zzgold_x1",
+      "name": "Zzgold Press"
+    }
+  },
+  "err.ex.add.404.anchor": {
+    "status": 404,
+    "body": {
+      "error": "Not found"
+    }
+  },
+  "err.order.400.ids": {
+    "status": 400,
+    "body": {
+      "error": "ids must be a list of exercise ids"
+    }
+  },
+  "err.order.400.supersets-shape": {
+    "status": 400,
+    "body": {
+      "error": "supersets must be an object of exercise id -> group id"
+    }
+  },
+  "err.order.400.superset-split": {
+    "status": 400,
+    "body": {
+      "error": "a superset must be exercises next to each other",
+      "code": "superset_split"
+    }
+  },
+  "err.order.404": {
+    "status": 404,
+    "body": {
+      "error": "Not found"
+    }
+  },
+  "err.order.409.finished": {
+    "status": 409,
+    "body": {
+      "error": "this workout was already finished",
+      "code": "already_finished"
+    }
+  },
+  "err.order.400.mismatch": {
+    "status": 400,
+    "body": {
+      "error": "the list doesn't match this workout's exercises",
+      "code": "order_mismatch"
+    }
+  },
+  "err.swap.400.name": {
+    "status": 400,
+    "body": {
+      "error": "name required"
+    }
+  },
+  "err.swap.400.tracks": {
+    "status": 400,
+    "body": {
+      "error": "tracks must be one of: reps_weight, time, time_weight, cardio"
+    }
+  },
+  "err.swap.400.unit": {
+    "status": 400,
+    "body": {
+      "error": "unit must be one of: mi, km, m"
+    }
+  },
+  "err.swap.404.session": {
+    "status": 404,
+    "body": {
+      "error": "Not found"
+    }
+  },
+  "err.swap.409.finished": {
+    "status": 409,
+    "body": {
+      "error": "this workout was already finished",
+      "code": "already_finished"
+    }
+  },
+  "err.swap.404.exercise": {
+    "status": 404,
+    "body": {
+      "error": "Not found"
+    }
+  },
+  "err.swap.400.same": {
+    "status": 400,
+    "body": {
+      "error": "pick a different exercise to swap to"
+    }
+  },
+  "err.ex.delete.409.live-finished": {
+    "status": 409,
+    "body": {
+      "error": "this workout was already finished",
+      "code": "already_finished"
+    }
+  },
+  "err.ex.delete.404": {
+    "status": 404,
+    "body": {
+      "error": "Not found"
+    }
+  },
+  "err.ex.delete.403.closed": {
+    "status": 403,
+    "body": {
+      "error": "Editing closed: a workout can only be changed within 7 days of finishing it.",
+      "code": "edit_window_closed"
+    }
+  },
+  "err.set.add.400.id": {
+    "status": 400,
+    "body": {
+      "error": "id required"
+    }
+  },
+  "err.set.add.400.parent-type": {
+    "status": 400,
+    "body": {
+      "error": "parentSetId must be a set id"
+    }
+  },
+  "err.set.add.400.targets-not-live": {
+    "status": 400,
+    "body": {
+      "error": "targetReps/targetDuration/targetWeight are for a live workout (?live=1)"
+    }
+  },
+  "err.set.add.400.reps-and-duration": {
+    "status": 400,
+    "body": {
+      "error": "a planned row has targetReps or targetDuration, not both"
+    }
+  },
+  "err.set.add.400.target-reps": {
+    "status": 400,
+    "body": {
+      "error": "targetReps must be a whole number from 1 to 100"
+    }
+  },
+  "err.set.add.400.target-duration": {
+    "status": 400,
+    "body": {
+      "error": "targetDuration must be a whole number of seconds from 1 to 35999"
+    }
+  },
+  "err.set.add.400.target-weight-alone": {
+    "status": 400,
+    "body": {
+      "error": "targetWeight must be 0–9999.99, with targetReps or targetDuration"
+    }
+  },
+  "err.set.add.400.target-distance": {
+    "status": 400,
+    "body": {
+      "error": "targetDistance must be more than 0 and at most 99999.99, with targetDuration"
+    }
+  },
+  "err.set.add.400.target-incline": {
+    "status": 400,
+    "body": {
+      "error": "targetIncline must be 0–40, with targetDuration"
+    }
+  },
+  "err.set.add.409.live-finished": {
+    "status": 409,
+    "body": {
+      "error": "this workout was already finished",
+      "code": "already_finished"
+    }
+  },
+  "err.set.add.404.exercise": {
+    "status": 404,
+    "body": {
+      "error": "Not found"
+    }
+  },
+  "err.set.add.403.closed": {
+    "status": 403,
+    "body": {
+      "error": "Editing closed: a workout can only be changed within 7 days of finishing it.",
+      "code": "edit_window_closed"
+    }
+  },
+  "err.set.add.400.timed-reps": {
+    "status": 400,
+    "body": {
+      "error": "this exercise logs time: use targetDuration"
+    }
+  },
+  "err.set.add.400.reps-duration": {
+    "status": 400,
+    "body": {
+      "error": "this exercise doesn't log time: use targetReps"
+    }
+  },
+  "err.set.add.400.weight-on-time-only": {
+    "status": 400,
+    "body": {
+      "error": "this exercise doesn't log weight: no targetWeight",
+      "code": "wrong_field"
+    }
+  },
+  "err.set.add.400.distance-not-cardio": {
+    "status": 400,
+    "body": {
+      "error": "this exercise isn't cardio: no targetDistance / targetIncline",
+      "code": "wrong_field"
+    }
+  },
+  "err.drop.400.distance": {
+    "status": 400,
+    "body": {
+      "error": "a drop has no distance or incline",
+      "code": "no_drops"
+    }
+  },
+  "err.drop.400.targets-not-live": {
+    "status": 400,
+    "body": {
+      "error": "targetReps/targetDuration/targetWeight are for a live workout (?live=1)"
+    }
+  },
+  "err.drop.409.live-finished": {
+    "status": 409,
+    "body": {
+      "error": "this workout was already finished",
+      "code": "already_finished"
+    }
+  },
+  "err.drop.404.exercise": {
+    "status": 404,
+    "body": {
+      "error": "Not found"
+    }
+  },
+  "err.drop.403.closed": {
+    "status": 403,
+    "body": {
+      "error": "Editing closed: a workout can only be changed within 7 days of finishing it.",
+      "code": "edit_window_closed"
+    }
+  },
+  "err.drop.400.no-weight": {
+    "status": 400,
+    "body": {
+      "error": "drop sets are for exercises that log a weight (reps + lb, time + lb)",
+      "code": "no_drops"
+    }
+  },
+  "err.drop.400.timed-reps": {
+    "status": 400,
+    "body": {
+      "error": "this exercise logs time: use targetDuration"
+    }
+  },
+  "err.drop.400.reps-duration": {
+    "status": 400,
+    "body": {
+      "error": "this exercise doesn't log time: use targetReps"
+    }
+  },
+  "err.drop.404.parent": {
+    "status": 404,
+    "body": {
+      "error": "Not found"
+    }
+  },
+  "err.drop.409.parent-moved": {
+    "status": 409,
+    "body": {
+      "error": "this set moved to another exercise",
+      "code": "moved",
+      "exId": "zzgold_x2"
+    }
+  },
+  "err.drop.400.drop-of-drop": {
+    "status": 400,
+    "body": {
+      "error": "a drop can't have drops of its own",
+      "code": "drop_of_drop"
+    }
+  },
+  "err.drop.400.too-many": {
+    "status": 400,
+    "body": {
+      "error": "a set can have at most 3 drops",
+      "code": "too_many_drops"
+    }
+  },
+  "err.drop.409.id-in-use": {
+    "status": 409,
+    "body": {
+      "error": "set id already in use"
+    }
+  },
+  "err.set.patch.400.value": {
+    "status": 400,
+    "body": {
+      "error": "reps must be a whole number from 0 to 9999"
+    }
+  },
+  "err.set.patch.409.live-finished": {
+    "status": 409,
+    "body": {
+      "error": "this workout was already finished",
+      "code": "already_finished"
+    }
+  },
+  "err.set.patch.409.exercise-gone-set-moved": {
+    "status": 409,
+    "body": {
+      "error": "this set moved to another exercise",
+      "code": "moved",
+      "exId": "zzgold_x1"
+    }
+  },
+  "err.set.patch.404": {
+    "status": 404,
+    "body": {
+      "error": "Not found"
+    }
+  },
+  "err.set.patch.403.closed": {
+    "status": 403,
+    "body": {
+      "error": "Editing closed: a workout can only be changed within 7 days of finishing it.",
+      "code": "edit_window_closed"
+    }
+  },
+  "err.set.patch.400.finished-clear": {
+    "status": 400,
+    "body": {
+      "error": "a finished workout's set can't be cleared — enter a value or delete the set"
+    }
+  },
+  "err.set.patch.400.wrong-field": {
+    "status": 400,
+    "body": {
+      "error": "reps isn't logged for this exercise (it tracks time)",
+      "code": "wrong_field"
+    }
+  },
+  "err.set.patch.404.save-missing": {
+    "status": 404,
+    "body": {
+      "error": "Not found"
+    }
+  },
+  "err.set.patch.400.parent-unsaved": {
+    "status": 400,
+    "body": {
+      "error": "save the set before its drop",
+      "code": "parent_unsaved"
+    }
+  },
+  "err.set.patch.400.empty-drop": {
+    "status": 400,
+    "body": {
+      "error": "enter reps before saving the drop",
+      "code": "empty_set"
+    }
+  },
+  "err.set.patch.400.empty-timed": {
+    "status": 400,
+    "body": {
+      "error": "enter a time before saving the set",
+      "code": "empty_set"
+    }
+  },
+  "err.set.patch.400.empty-reps": {
+    "status": 400,
+    "body": {
+      "error": "enter reps or weight before saving the set",
+      "code": "empty_set"
+    }
+  },
+  "err.set.patch.409.moved": {
+    "status": 409,
+    "body": {
+      "error": "this set moved to another exercise",
+      "code": "moved",
+      "exId": "zzgold_x1"
+    }
+  },
+  "err.set.delete.409.live-finished": {
+    "status": 409,
+    "body": {
+      "error": "this workout was already finished",
+      "code": "already_finished"
+    }
+  },
+  "err.set.delete.404": {
+    "status": 404,
+    "body": {
+      "error": "Not found"
+    }
+  },
+  "err.set.delete.403.closed": {
+    "status": 403,
+    "body": {
+      "error": "Editing closed: a workout can only be changed within 7 days of finishing it.",
+      "code": "edit_window_closed"
+    }
+  },
+  "err.plans.get.404.not-a-number": {
+    "status": 404,
+    "body": {
+      "error": "Not found"
+    }
+  },
+  "err.plans.get.404.unknown": {
+    "status": 404,
+    "body": {
+      "error": "Not found"
+    }
+  },
+  "err.plans.get.404.other-user": {
+    "status": 404,
+    "body": {
+      "error": "Not found"
+    }
+  },
+  "err.plans.create.400.kind": {
+    "status": 400,
+    "body": {
+      "error": "kind must be 'plan' or 'routine'"
+    }
+  },
+  "err.plans.create.400.sets": {
+    "status": 400,
+    "body": {
+      "error": "sets must be a whole number from 1 to 20"
+    }
+  },
+  "err.plans.create.400.no-drops": {
+    "status": 400,
+    "body": {
+      "error": "Zzgold Lib Plank: drop sets are for exercises that log a weight (reps + lb, time + lb)",
+      "code": "no_drops"
+    }
+  },
+  "err.plans.update.404.not-a-number": {
+    "status": 404,
+    "body": {
+      "error": "Not found"
+    }
+  },
+  "err.plans.update.404.other-user": {
+    "status": 404,
+    "body": {
+      "error": "Not found"
+    }
+  },
+  "err.plans.update.400.body": {
+    "status": 400,
+    "body": {
+      "error": "add at least one exercise"
+    }
+  },
+  "err.plans.update.400.no-drops": {
+    "status": 400,
+    "body": {
+      "error": "Zzgold Lib Plank: drop sets are for exercises that log a weight (reps + lb, time + lb)",
+      "code": "no_drops"
+    }
+  },
+  "err.plans.delete.404.not-a-number": {
+    "status": 404,
+    "body": {
+      "error": "Not found"
+    }
+  },
+  "err.plans.delete.404.other-user": {
+    "status": 404,
+    "body": {
+      "error": "Not found"
+    }
+  },
+  "err.plans.start.404.not-a-number": {
+    "status": 404,
+    "body": {
+      "error": "Not found"
+    }
+  },
+  "err.plans.start.404.stranger": {
+    "status": 404,
+    "body": {
+      "error": "Not found"
+    }
+  },
+  "err.plans.start.409.active": {
+    "status": 409,
+    "body": {
+      "error": "finish the workout in progress first",
+      "activeId": "zzgold_s2"
+    }
+  },
+  "err.plans.create.400.cap": {
+    "status": 400,
+    "body": {
+      "error": "you can keep at most 200 plans and routines"
+    }
+  }
+}

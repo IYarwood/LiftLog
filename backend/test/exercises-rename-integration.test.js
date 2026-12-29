@@ -5,20 +5,12 @@
 // "_test" (e.g. liftlog_test) and is skipped otherwise — never against prod.
 const { test, before, after, describe } = require('node:test');
 const assert = require('node:assert');
-const path = require('node:path');
 
-process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret';
-require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
-
-const dbName = (() => {
-  try { return new URL(process.env.DATABASE_URL).pathname.slice(1); } catch { return ''; }
-})();
-const skip = /_test$/.test(dbName) ? false : `DATABASE_URL is not a *_test database (got "${dbName}")`;
+const { skip, makeUser } = require('./helpers/db');
 
 const request = require('supertest');
 const pool = require('../src/db/pool');
 const app = require('../src/app');
-const { signToken } = require('../src/auth/tokens');
 
 const tag = Math.random().toString(36).slice(2, 8);
 // Starts with a capital so Title Casing (validation/exerciseName.js) leaves it as typed.
@@ -41,11 +33,7 @@ async function cleanup() {
 describe('exercise rename (integration, real test DB)', { skip }, () => {
   before(async () => {
     await cleanup();   // leftovers from a crashed run
-    const u = await pool.query(
-      "INSERT INTO users (username, password_hash) VALUES ($1, 'x') RETURNING id", [`zzex_user_${tag}`]
-    );
-    userId = u.rows[0].id;
-    token = signToken({ userId, username: `zzex_user_${tag}` });
+    ({ id: userId, token } = await makeUser(`zzex_user_${tag}`));
     for (const n of ['alpha', 'beta', 'gamma']) {
       await pool.query('INSERT INTO exercises (name) VALUES ($1)', [N(n)]);
     }

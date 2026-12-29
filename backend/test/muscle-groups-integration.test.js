@@ -11,13 +11,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 
-process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret';
-require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
-
-const dbName = (() => {
-  try { return new URL(process.env.DATABASE_URL).pathname.slice(1); } catch { return ''; }
-})();
-const skip = /_test$/.test(dbName) ? false : `DATABASE_URL is not a *_test database (got "${dbName}")`;
+const { skip } = require('./helpers/db');
 
 const request = require('supertest');
 const pool = require('../src/db/pool');

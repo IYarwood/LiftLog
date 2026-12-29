@@ -7,20 +7,12 @@
 // "_test" (e.g. liftlog_test) and is skipped otherwise — never against prod.
 const { test, before, after, describe } = require('node:test');
 const assert = require('node:assert');
-const path = require('node:path');
 
-process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret';
-require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
-
-const dbName = (() => {
-  try { return new URL(process.env.DATABASE_URL).pathname.slice(1); } catch { return ''; }
-})();
-const skip = /_test$/.test(dbName) ? false : `DATABASE_URL is not a *_test database (got "${dbName}")`;
+const { skip, makeUser } = require('./helpers/db');
 
 const request = require('supertest');
 const pool = require('../src/db/pool');
 const app = require('../src/app');
-const { signToken } = require('../src/auth/tokens');
 
 const tag = Math.random().toString(36).slice(2, 8);
 const ID = (s) => `zzsx_${tag}_${s}`;
@@ -58,11 +50,7 @@ async function cleanup() {
 describe('session exercises (integration, real test DB)', { skip }, () => {
   before(async () => {
     await cleanup();
-    const u = await pool.query(
-      "INSERT INTO users (username, password_hash) VALUES ($1, 'x') RETURNING id", [`zzsx_user_${tag}`]
-    );
-    userId = u.rows[0].id;
-    token = signToken({ userId: u.rows[0].id, username: `zzsx_user_${tag}` });
+    ({ id: userId, token } = await makeUser(`zzsx_user_${tag}`));
   });
 
   after(async () => {
@@ -247,11 +235,9 @@ describe('session exercises (integration, real test DB)', { skip }, () => {
   });
 
   test("another user's session → 404", async () => {
-    const other = await pool.query(
-      "INSERT INTO users (username, password_hash) VALUES ($1, 'x') RETURNING id", [`zzsx_other_${tag}`]
-    );
+    const other = await makeUser(`zzsx_other_${tag}`);
     const sid = ID('foreign');
-    await pool.query('INSERT INTO sessions (id, started_at, user_id) VALUES ($1, NOW(), $2)', [sid, other.rows[0].id]);
+    await pool.query('INSERT INTO sessions (id, started_at, user_id) VALUES ($1, NOW(), $2)', [sid, other.id]);
     assert.strictEqual((await addEx(sid, ID('h1'), 'Squat')).status, 404);
   });
 });

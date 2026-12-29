@@ -4,20 +4,12 @@
 // in "_test" (e.g. liftlog_test) and are skipped otherwise — never against prod.
 const { test, before, after, describe } = require('node:test');
 const assert = require('node:assert');
-const path = require('node:path');
 
-process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret';
-require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
-
-const dbName = (() => {
-  try { return new URL(process.env.DATABASE_URL).pathname.slice(1); } catch { return ''; }
-})();
-const skip = /_test$/.test(dbName) ? false : `DATABASE_URL is not a *_test database (got "${dbName}")`;
+const { skip, makeUser } = require('./helpers/db');
 
 const request = require('supertest');
 const pool = require('../src/db/pool');
 const app = require('../src/app');
-const { signToken } = require('../src/auth/tokens');
 
 const tag = Math.random().toString(36).slice(2, 8);
 const names = { alice: `zzfr_alice_${tag}`, bob: `zzfr_bob_${tag}`, carol: `zzfr_carol_${tag}` };
@@ -26,12 +18,8 @@ const U = {};   // name -> { id, username, token }
 const auth = (who) => ({ Authorization: `Bearer ${U[who].token}` });
 const get = (who, url) => request(app).get(url).set(auth(who));
 
-async function makeUser(key) {
-  const r = await pool.query(
-    "INSERT INTO users (username, password_hash) VALUES ($1, 'x') RETURNING id",
-    [names[key]]
-  );
-  U[key] = { id: r.rows[0].id, username: names[key], token: signToken({ userId: r.rows[0].id, username: names[key] }) };
+async function addUser(key) {
+  U[key] = await makeUser(names[key]);
 }
 
 async function makeSession(key, id, { finished, at }) {
@@ -52,7 +40,7 @@ async function makeSession(key, id, { finished, at }) {
 describe('friends (integration, real test DB)', { skip }, () => {
   before(async () => {
     await pool.query("DELETE FROM users WHERE username LIKE 'zzfr\\_%'");   // leftovers from a crashed run
-    for (const k of Object.keys(names)) await makeUser(k);
+    for (const k of Object.keys(names)) await addUser(k);
     await makeSession('bob', `zzfr_${tag}_b1`, { finished: true, at: '2026-01-01T10:00:00Z' });
     await makeSession('bob', `zzfr_${tag}_b2`, { finished: true, at: '2026-01-02T10:00:00Z' });
     await makeSession('bob', `zzfr_${tag}_b3`, { finished: true, at: '2026-01-03T10:00:00Z' });

@@ -10,20 +10,12 @@
 // Safety: only runs when DATABASE_URL points at a *_test database.
 const { test, before, after, describe } = require('node:test');
 const assert = require('node:assert');
-const path = require('node:path');
 
-process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret';
-require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
-
-const dbName = (() => {
-  try { return new URL(process.env.DATABASE_URL).pathname.slice(1); } catch { return ''; }
-})();
-const skip = /_test$/.test(dbName) ? false : `DATABASE_URL is not a *_test database (got "${dbName}")`;
+const { skip, makeUser } = require('./helpers/db');
 
 const request = require('supertest');
 const pool = require('../src/db/pool');
 const app = require('../src/app');
-const { signToken } = require('../src/auth/tokens');
 
 const tag = Math.random().toString(36).slice(2, 8);
 const L = (s) => `Zztr_${tag} ${s}`;
@@ -41,8 +33,7 @@ describe('timed sets: review round 1 (integration, real test DB)', { skip }, () 
     await pool.query("DELETE FROM users WHERE username LIKE 'zztr\\_%'");
     for (const k of ['ann', 'ben']) {
       const name = `zztr_${k}_${tag}`;
-      const r = await pool.query("INSERT INTO users (username, password_hash) VALUES ($1, 'x') RETURNING id", [name]);
-      U[k] = { id: r.rows[0].id, token: signToken({ userId: r.rows[0].id, username: name }) };
+      U[k] = await makeUser(name);
     }
     await pool.query("INSERT INTO friendships (requester_id, addressee_id, status, accepted_at) VALUES ($1, $2, 'accepted', NOW())", [U.ann.id, U.ben.id]);
   });

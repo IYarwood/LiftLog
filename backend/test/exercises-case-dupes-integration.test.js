@@ -10,18 +10,11 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 
-process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret';
-require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
-
-const dbName = (() => {
-  try { return new URL(process.env.DATABASE_URL).pathname.slice(1); } catch { return ''; }
-})();
-const skip = /_test$/.test(dbName) ? false : `DATABASE_URL is not a *_test database (got "${dbName}")`;
+const { skip, makeUser } = require('./helpers/db');
 
 const request = require('supertest');
 const pool = require('../src/db/pool');
 const app = require('../src/app');
-const { signToken } = require('../src/auth/tokens');
 
 const MIGRATION = fs.readFileSync(
   path.resolve(__dirname, '../migrations/2026-11-22-exercise-name-ci-unique.sql'), 'utf8'
@@ -51,10 +44,7 @@ async function cleanup() {
 describe('case-insensitive exercise names (integration, real test DB)', { skip }, () => {
   before(async () => {
     await cleanup();
-    const u = await pool.query(
-      "INSERT INTO users (username, password_hash) VALUES ($1, 'x') RETURNING id", [`zzdup_user_${tag}`]
-    );
-    token = signToken({ userId: u.rows[0].id, username: `zzdup_user_${tag}` });
+    ({ token } = await makeUser(`zzdup_user_${tag}`));
   });
 
   after(async () => {

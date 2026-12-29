@@ -3,30 +3,20 @@
 // Safety: they only run when DATABASE_URL names a *_test database.
 const { test, before, after, describe } = require('node:test');
 const assert = require('node:assert');
-const path = require('node:path');
 
-process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret';
-require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
-
-const dbName = (() => {
-  try { return new URL(process.env.DATABASE_URL).pathname.slice(1); } catch { return ''; }
-})();
-const skip = /_test$/.test(dbName) ? false : `DATABASE_URL is not a *_test database (got "${dbName}")`;
+const { skip, makeUser } = require('./helpers/db');
 
 const request = require('supertest');
 const pool = require('../src/db/pool');
 const app = require('../src/app');
-const { signToken } = require('../src/auth/tokens');
 const { pointsBoard } = require('../src/routes/leaderboard');
 
 const tag = Math.random().toString(36).slice(2, 8);
 const U = {};   // key -> { id, username, token }
 let seq = 0;
 
-async function makeUser(key) {
-  const username = `zzlb_${key}_${tag}`;
-  const r = await pool.query("INSERT INTO users (username, password_hash) VALUES ($1, 'x') RETURNING id", [username]);
-  U[key] = { id: r.rows[0].id, username, token: signToken({ userId: r.rows[0].id, username }) };
+async function addUser(key) {
+  U[key] = await makeUser(`zzlb_${key}_${tag}`);
 }
 async function befriend(a, b, status = 'accepted') {
   await pool.query(
@@ -62,7 +52,7 @@ const names = (body) => body.entries.map(e => e.username);
 describe('leaderboard (integration, real test DB)', { skip }, () => {
   before(async () => {
     await pool.query("DELETE FROM users WHERE username LIKE 'zzlb\\_%'");   // leftovers from a crashed run
-    for (const k of ['alice', 'bob', 'v', 'f', 'g', 'p', 's', 'u']) await makeUser(k);
+    for (const k of ['alice', 'bob', 'v', 'f', 'g', 'p', 's', 'u']) await addUser(k);
   });
   after(async () => {
     await pool.query('DELETE FROM users WHERE id = ANY($1)', [Object.values(U).map(u => u.id)]);
@@ -176,7 +166,7 @@ describe('leaderboard (integration, real test DB)', { skip }, () => {
   describe('returning exercises (pinned clock)', () => {
     const opts = { now: new Date('2026-11-21T20:00:00Z'), tz: 'America/New_York' };
     before(async () => {
-      await makeUser('ret');
+      await addUser('ret');
       // Front Squat in August (before the 8-week baseline window), again this week.
       await makeSession('ret', '2026-08-03T15:00:00Z', [['Front Squat', 5, 100]]);
       await makeSession('ret', '2026-11-18T15:00:00Z', [['Front Squat', 5, 105], ['Hack Squat', 5, 200], ['Lunge', 5, 50]]);
@@ -197,7 +187,7 @@ describe('leaderboard (integration, real test DB)', { skip }, () => {
   describe('typo lift in the period (pinned clock)', () => {
     const opts = { now: new Date('2026-11-21T20:00:00Z'), tz: 'America/New_York' };
     before(async () => {
-      await makeUser('typo');
+      await addUser('typo');
       await makeSession('typo', '2026-11-10T15:00:00Z', [['Squat', 5, 200]]);           // baseline e1RM 233.3
       await makeSession('typo', '2026-11-17T15:00:00Z', [['Squat', 5, 205], ['Squat', 5, 205]]);   // real +2.5%
       await makeSession('typo', '2026-11-19T15:00:00Z', [['Squat', 5, 2050]]);           // typo

@@ -3,20 +3,12 @@
 // throwaway users prefixed "zzed_" are deleted afterwards (sessions cascade).
 const { test, before, after, describe } = require('node:test');
 const assert = require('node:assert');
-const path = require('node:path');
 
-process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret';
-require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
-
-const dbName = (() => {
-  try { return new URL(process.env.DATABASE_URL).pathname.slice(1); } catch { return ''; }
-})();
-const skip = /_test$/.test(dbName) ? false : `DATABASE_URL is not a *_test database (got "${dbName}")`;
+const { skip, makeUser } = require('./helpers/db');
 
 const request = require('supertest');
 const pool = require('../src/db/pool');
 const app = require('../src/app');
-const { signToken } = require('../src/auth/tokens');
 const { EDIT_WINDOW_DAYS } = require('../src/db/editWindow');
 
 const tag = Math.random().toString(36).slice(2, 8);
@@ -25,10 +17,8 @@ let seq = 0;
 const ago = (mins) => new Date(Date.now() - mins * 60e3);
 const DAY = 24 * 60;
 
-async function makeUser(key) {
-  const username = `zzed_${key}_${tag}`;
-  const r = await pool.query("INSERT INTO users (username, password_hash) VALUES ($1, 'x') RETURNING id", [username]);
-  U[key] = { id: r.rows[0].id, username, token: signToken({ userId: r.rows[0].id, username }) };
+async function addUser(key) {
+  U[key] = await makeUser(`zzed_${key}_${tag}`);
 }
 // Returns { id, ex: { name: exId }, set: { name: [setIds] } }
 async function makeSession(key, finishedAt, lifts) {
@@ -56,7 +46,7 @@ describe('editing finished workouts (integration, real test DB)', { skip }, () =
   let recent, old, active, lift;
   before(async () => {
     await pool.query("DELETE FROM users WHERE username LIKE 'zzed\\_%'");
-    for (const k of ['owner', 'friend', 'stranger']) await makeUser(k);
+    for (const k of ['owner', 'friend', 'stranger']) await addUser(k);
     await pool.query("INSERT INTO friendships (requester_id, addressee_id, status, accepted_at) VALUES ($1, $2, 'accepted', NOW())",
       [U.owner.id, U.friend.id]);
     recent = await makeSession('owner', ago(2 * DAY), [['Bench Press', 5, 200], ['Bench Press', 5, 210], ['Row', 8, 100]]);

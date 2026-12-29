@@ -2,3 +2,31 @@ node_modules/
 .env
 docs/superpowers/
 docs/bugfixes/
+
+# Secrets and local credentials (the remote is public)
+.env.*
+!.env.example
+TEST_CREDENTIALS.txt
+*.pem
+*.key
+
+# DB dumps and backups (real user data). Not *.sql: schema.sql and
+# migrations/*.sql are tracked.
+*.dump
+*.dump.partial
+*.sql.gz
+liftlog-backup-*.sql
+*.bak
+*.orig
+
+# Local design mockups (not part of the app)
+mockups/
+
+# Editor / OS files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db

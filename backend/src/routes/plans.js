@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 const router = require('express').Router();
 const pool = require('../db/pool');
+const { withTransaction } = require('../db/transaction');
 const { hydrateSessions } = require('../db/hydrate');
 const { PLAN_COLS, NOT_LIVE_SQL, TODAY_SQL, hydratePlans, planOwnerName } = require('../db/plans');
 const { TIMEZONE } = require('../leaderboard/points');
@@ -86,27 +87,6 @@ async function dropsError(exercises) {
   return bad ? `${bad.name}: drop sets are for exercises that log a weight (reps + lb, time + lb)` : '';
 }
 
-// Run fn(client) in a transaction; ROLLBACK on any error.
-async function tx(fn) {
-  const client = await pool.connect();
-  let broken;
-  try {
-    await client.query('BEGIN');
-    const out = await fn(client);
-    await client.query('COMMIT');
-    return out;
-  } catch (err) {
-    try {
-      await client.query('ROLLBACK');
-    } catch (rbErr) {
-      broken = rbErr;
-    }
-    throw err;
-  } finally {
-    client.release(broken);
-  }
-}
-
 // GET /api/plans — { plans: [...one-off, soonest first], routines: [...by name] }
 router.get('/', async (req, res) => {
   try {
@@ -147,7 +127,7 @@ router.post('/', async (req, res) => {
   try {
     const dErr = await dropsError(plan.exercises);
     if (dErr) return res.status(400).json({ error: dErr, code: 'no_drops' });
-    const id = await tx(async (client) => {
+    const id = await withTransaction(async (client) => {
       // Serialise this user's creates so the cap can't be raced past.
       await client.query('SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE', [req.userId]);
       // Done plans (kept after their workout) don't count: they pile up
@@ -188,7 +168,7 @@ router.put('/:id', async (req, res) => {
     if (error) return res.status(400).json({ error });
     const dErr = await dropsError(plan.exercises);
     if (dErr) return res.status(400).json({ error: dErr, code: 'no_drops' });
-    const ok = await tx(async (client) => {
+    const ok = await withTransaction(async (client) => {
       const u = await client.query(
         `UPDATE plans p SET name = $1, planned_for = $2, updated_at = NOW()
           WHERE p.id = $3 AND p.user_id = $4 AND ${NOT_LIVE_SQL()}`,
@@ -247,7 +227,7 @@ router.post('/:id/start', async (req, res) => {
   const id = planId(req.params.id);
   if (!id) return res.status(404).json({ error: 'Not found' });
   try {
-    const out = await tx(async (client) => {
+    const out = await withTransaction(async (client) => {
       // Lock the user so two starts (double tap, two devices) can't both
       // create a workout, and the plan so it can't be edited/deleted meanwhile.
       await client.query('SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE', [req.userId]);

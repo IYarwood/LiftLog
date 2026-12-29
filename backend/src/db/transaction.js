@@ -7,6 +7,11 @@ const pool = require('./pool');
 //    sending a 4xx): ROLLBACK is sent at once, no COMMIT follows, and
 //    withTransaction resolves to undefined whatever fn returns. Anything fn
 //    does after rollback() runs outside the transaction (still on this client).
+//  - fn must do ALL its queries on `client`, never pool.query() (or a helper
+//    that uses the pool): waiting for a second connection while holding this
+//    one deadlocks the pool once enough requests do it at once (every
+//    connection held, each waiting for another). Follow-up reads after
+//    rollback() go on `client` too. test/pool-deadlock-integration.test.js
 //  - Any error (from fn, BEGIN or COMMIT) → ROLLBACK, then the same error is
 //    rethrown.
 //  - The client is released exactly once, in every path. If ROLLBACK itself

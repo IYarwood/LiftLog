@@ -73,7 +73,7 @@ Each step is one PR. [T] = tests first. [WRITE] = touches DB write paths. Work i
      - `createdb -O <role>` as `postgres` through peer auth on the maintenance DB;
      - then `pg_restore --no-owner --no-acl` as the role over TCP, with `PGPASSWORD` from `backend/.env`.
      - Restoring as `postgres` leaves every table owned by `postgres`, and the app gets "permission denied".
-     - Staging restores end with `/root/liftlog-db-rotation.sh reown-staging`.
+     - Staging restores end with the rotation script's `reown-staging` step (kept on the server, not in the repo).
 2. **Git hygiene.**
    - Extend `.gitignore`: credentials, dumps, backups, `mockups/` and editor files.
    - Move the staging worktree onto a branch from `origin/main`.

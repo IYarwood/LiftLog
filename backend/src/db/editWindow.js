@@ -3,8 +3,7 @@
 // baseline to farm leaderboard points. In-progress workouts are never limited.
 const EDIT_WINDOW_DAYS = 7;
 
-const EDIT_CLOSED_MSG =
-  `Editing closed: a workout can only be changed within ${EDIT_WINDOW_DAYS} days of finishing it.`;
+const EDIT_CLOSED_MSG = `Editing closed: a workout can only be changed within ${EDIT_WINDOW_DAYS} days of finishing it.`;
 
 // When editing closes for a workout finished at `finishedAt` (null if in progress).
 function editableUntil(finishedAt) {

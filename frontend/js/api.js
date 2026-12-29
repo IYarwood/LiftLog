@@ -13,11 +13,19 @@ export const DEFAULT_TIMEOUT_MS = 15000;
 // The full workout history (GET /sessions) can be large: slow but fine.
 export const LONG_TIMEOUT_MS = 60000;
 let defaultTimeoutMs = DEFAULT_TIMEOUT_MS;
-export function setApiTimeout(ms) { defaultTimeoutMs = ms; }
+export function setApiTimeout(ms) {
+  defaultTimeoutMs = ms;
+}
 
-export function getToken() { return localStorage.getItem(TOKEN_KEY); }
-export function setToken(token) { localStorage.setItem(TOKEN_KEY, token); }
-export function clearToken() { localStorage.removeItem(TOKEN_KEY); }
+export function getToken() {
+  return localStorage.getItem(TOKEN_KEY);
+}
+export function setToken(token) {
+  localStorage.setItem(TOKEN_KEY, token);
+}
+export function clearToken() {
+  localStorage.removeItem(TOKEN_KEY);
+}
 
 export async function api(method, path, body, { timeoutMs = defaultTimeoutMs } = {}) {
   const token = getToken();
@@ -28,7 +36,12 @@ export async function api(method, path, body, { timeoutMs = defaultTimeoutMs } =
   const ctrl = timeoutMs > 0 && typeof AbortController === 'function' ? new AbortController() : null;
   let timedOut = false;
   let gotStatus = 0;
-  const timer = ctrl && setTimeout(() => { timedOut = true; ctrl.abort(); }, timeoutMs);
+  const timer =
+    ctrl &&
+    setTimeout(() => {
+      timedOut = true;
+      ctrl.abort();
+    }, timeoutMs);
   try {
     const res = await fetch(API + path, {
       method,
@@ -46,7 +59,7 @@ export async function api(method, path, body, { timeoutMs = defaultTimeoutMs } =
     if (!res.ok) {
       const err = new Error(`API ${method} ${path} failed: ${res.status}`);
       err.status = res.status;
-      err.body = await res.json().catch(() => null);   // e.g. 409 { error, name }
+      err.body = await res.json().catch(() => null); // e.g. 409 { error, name }
       throw err;
     }
     return await res.json();
@@ -69,8 +82,8 @@ export async function api(method, path, body, { timeoutMs = defaultTimeoutMs } =
   }
 }
 
-export const GET    = (path, opts)       => api('GET', path, undefined, opts);
-export const POST   = (path, body, opts) => api('POST', path, body, opts);
-export const PUT    = (path, body, opts) => api('PUT', path, body, opts);
-export const PATCH  = (path, body, opts) => api('PATCH', path, body, opts);
-export const DELETE = (path, opts)       => api('DELETE', path, undefined, opts);
+export const GET = (path, opts) => api('GET', path, undefined, opts);
+export const POST = (path, body, opts) => api('POST', path, body, opts);
+export const PUT = (path, body, opts) => api('PUT', path, body, opts);
+export const PATCH = (path, body, opts) => api('PATCH', path, body, opts);
+export const DELETE = (path, opts) => api('DELETE', path, undefined, opts);

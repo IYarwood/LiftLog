@@ -19,8 +19,8 @@ app.use(express.json());
 // /api/auth/me (hit on every app boot) stays unthrottled. Under test the ceiling
 // is raised so the suite's repeated logins don't trip a 429.
 const loginLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,                              // 15 minutes
-  max: process.env.NODE_ENV === 'test' ? 1000 : 10,     // attempts per IP per window
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: process.env.NODE_ENV === 'test' ? 1000 : 10, // attempts per IP per window
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many attempts, try again later' },

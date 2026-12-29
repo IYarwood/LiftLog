@@ -12,10 +12,7 @@ async function createUser(pool, usernameRaw, password) {
   }
 
   const passwordHash = await bcrypt.hash(password, 10);
-  await pool.query(
-    'INSERT INTO users (username, password_hash) VALUES ($1, $2)',
-    [username, passwordHash]
-  );
+  await pool.query('INSERT INTO users (username, password_hash) VALUES ($1, $2)', [username, passwordHash]);
   return username;
 }
 
@@ -27,7 +24,12 @@ if (require.main === module) {
   const pool = require('../db/pool');
   const [, , username, password] = process.argv;
   createUser(pool, username, password)
-    .then((u) => { console.log(`Created user "${u}"`); })
-    .catch((err) => { console.error(err.message); process.exitCode = 1; })
+    .then((u) => {
+      console.log(`Created user "${u}"`);
+    })
+    .catch((err) => {
+      console.error(err.message);
+      process.exitCode = 1;
+    })
     .finally(() => pool.end());
 }

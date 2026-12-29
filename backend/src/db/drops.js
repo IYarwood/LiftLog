@@ -11,7 +11,7 @@
 // Only exercises that log a weight have drops: reps + lb and time + lb.
 
 const DROP_TRACKS = ['reps_weight', 'time_weight'];
-const MAX_DROPS = 3;   // per set; enforced by POST .../sets (and plans)
+const MAX_DROPS = 3; // per set; enforced by POST .../sets (and plans)
 
 // tracks: the stored value (NULL = reps + lb).
 const canDrop = (tracks) => DROP_TRACKS.includes(tracks || 'reps_weight');
@@ -28,7 +28,7 @@ function nestSets(rows, toJson) {
     byId.set(r.id, j);
     out.push(j);
   }
-  const drops = rows.filter(r => r.parent_set_id).sort((a, b) => a.drop_index - b.drop_index);
+  const drops = rows.filter((r) => r.parent_set_id).sort((a, b) => a.drop_index - b.drop_index);
   for (const d of drops) {
     const p = byId.get(d.parent_set_id);
     if (!p) continue;

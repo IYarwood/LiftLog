@@ -8,7 +8,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 
 process.env.JWT_SECRET = 'test-secret';
-process.env.NODE_ENV = 'production';   // real login limit (auth-routes.test.js raises it)
+process.env.NODE_ENV = 'production'; // real login limit (auth-routes.test.js raises it)
 const request = require('supertest');
 const pool = require('../src/db/pool');
 const app = require('../src/app');
@@ -41,11 +41,17 @@ for (const [name, header] of [
   ['expired token', `Bearer ${jwt.sign({ userId: 7, username: 'ann' }, SECRET, { expiresIn: -10 })}`],
   ['token signed with another secret', `Bearer ${jwt.sign({ userId: 7, username: 'ann' }, 'other-secret')}`],
   ['unsigned (alg none) token', `Bearer ${b64({ alg: 'none', typ: 'JWT' })}.${b64({ userId: 7, username: 'ann' })}.`],
-  ['tampered payload', (() => {
-    const [h, , s] = signToken({ userId: 7, username: 'ann' }).split('.');
-    return `Bearer ${h}.${b64({ userId: 1, username: 'admin' })}.${s}`;
-  })()],
-  ['not-yet-valid token (nbf in the future)', `Bearer ${jwt.sign({ userId: 7, username: 'ann' }, SECRET, { notBefore: 3600 })}`],
+  [
+    'tampered payload',
+    (() => {
+      const [h, , s] = signToken({ userId: 7, username: 'ann' }).split('.');
+      return `Bearer ${h}.${b64({ userId: 1, username: 'admin' })}.${s}`;
+    })(),
+  ],
+  [
+    'not-yet-valid token (nbf in the future)',
+    `Bearer ${jwt.sign({ userId: 7, username: 'ann' }, SECRET, { notBefore: 3600 })}`,
+  ],
 ]) {
   test(`401 { error: 'Unauthorized' } for ${name}`, async () => {
     const res = await me(header);
@@ -55,7 +61,14 @@ for (const [name, header] of [
 }
 
 test('every protected router refuses a missing token with the same 401', async () => {
-  for (const url of ['/api/sessions', '/api/plans', '/api/exercises', '/api/friends', '/api/feed', '/api/leaderboard/strength']) {
+  for (const url of [
+    '/api/sessions',
+    '/api/plans',
+    '/api/exercises',
+    '/api/friends',
+    '/api/feed',
+    '/api/leaderboard/strength',
+  ]) {
     const res = await request(app).get(url);
     assert.strictEqual(res.status, 401, url);
     assert.deepStrictEqual(res.body, { error: 'Unauthorized' }, url);
@@ -79,7 +92,9 @@ test('login: the JWT payload is frozen as { userId, username, iat, exp }, 30 day
 });
 
 test('login: 400 for a missing username or password, before any DB query', async () => {
-  const q = mock.method(pool, 'query', async () => { throw new Error('must not query'); });
+  const q = mock.method(pool, 'query', async () => {
+    throw new Error('must not query');
+  });
   for (const body of [{}, { username: 'ann' }, { password: 'pw' }, { username: '', password: 'pw' }]) {
     const res = await request(app).post('/api/auth/login').send(body);
     assert.strictEqual(res.status, 400, JSON.stringify(body));
@@ -88,11 +103,15 @@ test('login: 400 for a missing username or password, before any DB query', async
   assert.strictEqual(q.mock.callCount(), 0);
 });
 
-test('login: a non-string username should be a 400, not a 500', { todo: 'routes/auth.js calls username.toLowerCase() on any truthy value; a number gives 500 "Login failed" today' }, async () => {
-  mock.method(pool, 'query', async () => ({ rows: [] }));
-  const res = await request(app).post('/api/auth/login').send({ username: 5, password: 'pw' });
-  assert.strictEqual(res.status, 400);
-});
+test(
+  'login: a non-string username should be a 400, not a 500',
+  { todo: 'routes/auth.js calls username.toLowerCase() on any truthy value; a number gives 500 "Login failed" today' },
+  async () => {
+    mock.method(pool, 'query', async () => ({ rows: [] }));
+    const res = await request(app).post('/api/auth/login').send({ username: 5, password: 'pw' });
+    assert.strictEqual(res.status, 400);
+  },
+);
 
 // Keep last: it uses up this process's login budget.
 test('login rate limit: the 11th attempt in the window is 429; /me is not throttled', async () => {

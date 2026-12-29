@@ -12,7 +12,10 @@ test('schema creates users table idempotently', () => {
 });
 
 test('schema adds nullable user_id to sessions, idempotently and indexed', () => {
-  assert.match(sql, /ALTER TABLE sessions\s+ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users\(id\) ON DELETE CASCADE/);
+  assert.match(
+    sql,
+    /ALTER TABLE sessions\s+ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users\(id\) ON DELETE CASCADE/,
+  );
   assert.match(sql, /CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions\(user_id\)/);
 });
 
@@ -25,7 +28,10 @@ test('schema creates friendships table idempotently', () => {
 });
 
 test('schema enforces one friendship row per unordered pair, idempotently', () => {
-  assert.match(sql, /CREATE UNIQUE INDEX IF NOT EXISTS idx_friendships_pair\s+ON friendships \(LEAST\(requester_id, addressee_id\), GREATEST\(requester_id, addressee_id\)\)/);
+  assert.match(
+    sql,
+    /CREATE UNIQUE INDEX IF NOT EXISTS idx_friendships_pair\s+ON friendships \(LEAST\(requester_id, addressee_id\), GREATEST\(requester_id, addressee_id\)\)/,
+  );
   assert.match(sql, /CREATE INDEX IF NOT EXISTS idx_friendships_addressee/);
   assert.match(sql, /CREATE INDEX IF NOT EXISTS idx_sessions_user_finished/);
 });
@@ -37,13 +43,19 @@ function statements(text) {
   const out = [];
   let cur = '';
   for (const p of parts) {
-    if (p.startsWith('$$')) { cur += p; continue; }
+    if (p.startsWith('$$')) {
+      cur += p;
+      continue;
+    }
     const pieces = p.split(';');
     cur += pieces.shift();
-    for (const piece of pieces) { out.push(cur); cur = piece; }
+    for (const piece of pieces) {
+      out.push(cur);
+      cur = piece;
+    }
   }
   out.push(cur);
-  return out.map(x => x.trim()).filter(Boolean);
+  return out.map((x) => x.trim()).filter(Boolean);
 }
 const norm = (s) => s.replace(/--.*$/gm, '').replace(/\s+/g, ' ').trim();
 
@@ -65,14 +77,17 @@ for (const [file, minStmts] of [
     const stmts = statements(mig);
     assert.ok(stmts.length >= minStmts, `expected >= ${minStmts} statements, got ${stmts.length}`);
     for (const stmt of stmts) {
-      if (/^SET /i.test(stmt)) continue;            // session setting (lock_timeout), not schema
+      if (/^SET /i.test(stmt)) continue; // session setting (lock_timeout), not schema
       assert.ok(norm(sql).includes(norm(stmt)), `schema.sql is missing: ${stmt.slice(0, 60)}`);
     }
     for (const stmt of stmts) {
-      if (/^DO \$\$/.test(stmt)) continue;          // read-only guard block
+      if (/^DO \$\$/.test(stmt)) continue; // read-only guard block
       if (/^SET /i.test(stmt)) continue;
       // A data backfill is idempotent when it only ever fills a NULL.
-      if (/^UPDATE /i.test(stmt)) { assert.match(stmt, /WHERE [\s\S]*\bIS NULL\b/); continue; }
+      if (/^UPDATE /i.test(stmt)) {
+        assert.match(stmt, /WHERE [\s\S]*\bIS NULL\b/);
+        continue;
+      }
       assert.match(stmt, /IF NOT EXISTS/);
     }
   });

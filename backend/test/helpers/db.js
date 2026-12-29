@@ -11,7 +11,11 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret';
 require('dotenv').config({ path: path.resolve(__dirname, '../../.env') });
 
 const dbName = (() => {
-  try { return new URL(process.env.DATABASE_URL).pathname.slice(1); } catch { return ''; }
+  try {
+    return new URL(process.env.DATABASE_URL).pathname.slice(1);
+  } catch {
+    return '';
+  }
 })();
 const isTestDb = /_test$/.test(dbName);
 const skip = isTestDb ? false : `DATABASE_URL is not a *_test database (got "${dbName}")`;

@@ -19,9 +19,9 @@
 
 const TRACKING = {
   reps_weight: { fields: ['reps', 'weight'], label: 'reps + lb' },
-  time:        { fields: ['duration'], label: 'time' },
+  time: { fields: ['duration'], label: 'time' },
   time_weight: { fields: ['duration', 'weight'], label: 'time + lb' },
-  cardio:      { fields: ['duration', 'distance', 'incline'], label: 'cardio' },
+  cardio: { fields: ['duration', 'distance', 'incline'], label: 'cardio' },
 };
 const TRACKS = Object.keys(TRACKING);
 const DEFAULT_TRACKS = 'reps_weight';
@@ -62,8 +62,9 @@ const MAX_DISTANCE = 99999.99;
 const TO_MI = { mi: 1, km: 1 / 1.609344, m: 1 / 1609.344 };
 function convertDistance(d, from, to) {
   if (d === null || d === undefined) return null;
-  const f = unitOf(from), t = unitOf(to);
-  const v = f === t ? Number(d) : Math.round((Number(d) * TO_MI[f] / TO_MI[t]) * 100) / 100;
+  const f = unitOf(from),
+    t = unitOf(to);
+  const v = f === t ? Number(d) : Math.round(((Number(d) * TO_MI[f]) / TO_MI[t]) * 100) / 100;
   return v > 0 && v <= MAX_DISTANCE ? v : null;
 }
 const MAX_INCLINE = 40;
@@ -82,6 +83,21 @@ function parseTracks(raw) {
 }
 
 module.exports = {
-  TRACKING, TRACKS, DEFAULT_TRACKS, ALL_FIELDS, MAX_DURATION, MAX_DISTANCE, MAX_INCLINE,
-  UNITS, DEFAULT_UNIT, unitOf, parseUnit, convertDistance, tracksOf, fieldsOf, isTimed, isCardio, parseTracks,
+  TRACKING,
+  TRACKS,
+  DEFAULT_TRACKS,
+  ALL_FIELDS,
+  MAX_DURATION,
+  MAX_DISTANCE,
+  MAX_INCLINE,
+  UNITS,
+  DEFAULT_UNIT,
+  unitOf,
+  parseUnit,
+  convertDistance,
+  tracksOf,
+  fieldsOf,
+  isTimed,
+  isCardio,
+  parseTracks,
 };

@@ -15,8 +15,10 @@ function toWeight(w) {
 function cardioSetFields(tracks, s) {
   if (!isCardio(tracks)) return {};
   return {
-    distance: toWeight(s.distance), incline: toWeight(s.incline),
-    targetDistance: toWeight(s.target_distance), targetIncline: toWeight(s.target_incline),
+    distance: toWeight(s.distance),
+    incline: toWeight(s.incline),
+    targetDistance: toWeight(s.target_distance),
+    targetIncline: toWeight(s.target_incline),
   };
 }
 function cardioExFields(ex) {
@@ -45,17 +47,17 @@ function setJson(tracks, s) {
 // hydrateSession() in routes/sessions.js, plus `username` when the row has one.
 async function hydrateSessions(rows) {
   if (!rows.length) return [];
-  const ids = rows.map(r => r.id);
+  const ids = rows.map((r) => r.id);
 
   const exRes = await pool.query(
     'SELECT * FROM session_exercises WHERE session_id = ANY($1) ORDER BY position ASC, created_at ASC, id ASC',
-    [ids]
+    [ids],
   );
-  const exIds = exRes.rows.map(e => e.id);
+  const exIds = exRes.rows.map((e) => e.id);
   const setRes = exIds.length
     ? await pool.query(
         'SELECT * FROM sets WHERE session_exercise_id = ANY($1) ORDER BY position ASC, created_at ASC, id ASC',
-        [exIds]
+        [exIds],
       )
     : { rows: [] };
 
@@ -74,13 +76,13 @@ async function hydrateSessions(rows) {
       // What it logs (validation/tracking.js), as copied when it was added.
       tracks: tracksOf(ex.tracks),
       ...cardioExFields(ex),
-      ...(ex.superset_id ? { supersetId: ex.superset_id } : {}),   // only when linked
+      ...(ex.superset_id ? { supersetId: ex.superset_id } : {}), // only when linked
       ...(ex.superset_id && ex.round_offset > 0 ? { roundOffset: ex.round_offset } : {}),
       sets: nestSets(rowsByEx.get(ex.id) || [], (s) => setJson(ex.tracks, s)),
     });
   }
 
-  return rows.map(r => {
+  return rows.map((r) => {
     const out = {
       id: r.id,
       startedAt: r.started_at,

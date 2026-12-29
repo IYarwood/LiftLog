@@ -17,10 +17,7 @@ router.post('/login', async (req, res) => {
     return res.status(400).json({ error: 'username and password required' });
   }
   try {
-    const result = await pool.query(
-      'SELECT * FROM users WHERE username = $1',
-      [username.toLowerCase()]
-    );
+    const result = await pool.query('SELECT * FROM users WHERE username = $1', [username.toLowerCase()]);
     const user = result.rows[0];
     // Always run exactly one bcrypt.compare — against the real hash when the
     // user exists, against DUMMY_HASH otherwise — so both branches cost the

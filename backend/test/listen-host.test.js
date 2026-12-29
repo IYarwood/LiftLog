@@ -36,9 +36,15 @@ function canConnect(host, port) {
   return new Promise((resolve) => {
     const sock = net.connect({ host, port });
     sock.setTimeout(2000);
-    sock.once('connect', () => { sock.destroy(); resolve(true); });
+    sock.once('connect', () => {
+      sock.destroy();
+      resolve(true);
+    });
     sock.once('error', () => resolve(false));
-    sock.once('timeout', () => { sock.destroy(); resolve(false); });
+    sock.once('timeout', () => {
+      sock.destroy();
+      resolve(false);
+    });
   });
 }
 
@@ -53,10 +59,18 @@ function startServer(extraEnv) {
     child.stdout.on('data', (d) => {
       out += d;
       const m = out.match(/LiftLog API running on port (\d+) \(host ([^)]+)\)/);
-      if (m) { clearTimeout(timer); resolve(`${m[2]}:${m[1]}`); }
+      if (m) {
+        clearTimeout(timer);
+        resolve(`${m[2]}:${m[1]}`);
+      }
     });
-    child.stderr.on('data', (d) => { out += d; });
-    child.once('exit', (code) => { clearTimeout(timer); reject(new Error(`server exited ${code}: ${out}`)); });
+    child.stderr.on('data', (d) => {
+      out += d;
+    });
+    child.once('exit', (code) => {
+      clearTimeout(timer);
+      reject(new Error(`server exited ${code}: ${out}`));
+    });
   });
   return { child, ready };
 }

@@ -55,8 +55,11 @@ test('parseExerciseName collapses repeated internal whitespace', () => {
 
 test('POST /api/sessions/:id/exercises stores and returns the Title Cased name', async () => {
   const { insert } = mockOwnedSession();
-  const res = await auth(request(app).post('/api/sessions/s1/exercises'))
-    .send({ id: 'ex1', name: ' leg  curl ', position: 0 });
+  const res = await auth(request(app).post('/api/sessions/s1/exercises')).send({
+    id: 'ex1',
+    name: ' leg  curl ',
+    position: 0,
+  });
   assert.strictEqual(res.status, 200);
   assert.deepStrictEqual(res.body, { ok: true, id: 'ex1', name: 'Leg Curl', tracks: 'reps_weight' });
   assert.strictEqual(insert().params[2], 'Leg Curl');
@@ -79,7 +82,9 @@ for (const [method, url] of [
 ]) {
   test(`${method.toUpperCase()} ${url} rejects a dots-only name with 400 and no DB access`, async () => {
     const q = mock.method(pool, 'query', async () => ({ rows: [] }));
-    const c = mock.method(pool, 'connect', async () => { throw new Error('should not connect'); });
+    const c = mock.method(pool, 'connect', async () => {
+      throw new Error('should not connect');
+    });
     const res = await auth(request(app)[method](url)).send({ id: 'ex1', name: '..' });
     assert.strictEqual(res.status, 400);
     assert.strictEqual(res.body.error, 'name cannot be only dots');
@@ -102,23 +107,32 @@ function mockOwnedSession() {
     release() {},
   };
   const q = mock.method(pool, 'connect', async () => client);
-  mock.method(pool, 'query', async (sql, params) => { calls.push({ sql, params }); return { rows: [] }; });
-  return { q, insert: () => calls.find(c => /INSERT INTO session_exercises/.test(c.sql)) };
+  mock.method(pool, 'query', async (sql, params) => {
+    calls.push({ sql, params });
+    return { rows: [] };
+  });
+  return { q, insert: () => calls.find((c) => /INSERT INTO session_exercises/.test(c.sql)) };
 }
 
 test('POST /api/sessions/:id/exercises adds a library exercise unchanged', async () => {
   const { insert } = mockOwnedSession();
-  const res = await auth(request(app).post('/api/sessions/s1/exercises'))
-    .send({ id: 'ex1', name: 'Bench Press', position: 2 });
+  const res = await auth(request(app).post('/api/sessions/s1/exercises')).send({
+    id: 'ex1',
+    name: 'Bench Press',
+    position: 2,
+  });
   assert.strictEqual(res.status, 200);
   // position is assigned server-side (MAX + 1), the client's value is ignored
-  assert.deepStrictEqual(insert().params, ['ex1', 's1', 'Bench Press', 'reps_weight', null]);   // + what it tracks (library, else reps + lb), unit (cardio only)
+  assert.deepStrictEqual(insert().params, ['ex1', 's1', 'Bench Press', 'reps_weight', null]); // + what it tracks (library, else reps + lb), unit (cardio only)
 });
 
 test('POST /api/sessions/:id/exercises trims the name before inserting', async () => {
   const { insert } = mockOwnedSession();
-  const res = await auth(request(app).post('/api/sessions/s1/exercises'))
-    .send({ id: 'ex1', name: '  Front Squat \n', position: 0 });
+  const res = await auth(request(app).post('/api/sessions/s1/exercises')).send({
+    id: 'ex1',
+    name: '  Front Squat \n',
+    position: 0,
+  });
   assert.strictEqual(res.status, 200);
   assert.strictEqual(insert().params[2], 'Front Squat');
 });
@@ -126,8 +140,11 @@ test('POST /api/sessions/:id/exercises trims the name before inserting', async (
 test('POST /api/sessions/:id/exercises accepts exactly 60 chars (padding trimmed first)', async () => {
   const { insert } = mockOwnedSession();
   const name = 'B'.repeat(60);
-  const res = await auth(request(app).post('/api/sessions/s1/exercises'))
-    .send({ id: 'ex1', name: `  ${name}  `, position: 0 });
+  const res = await auth(request(app).post('/api/sessions/s1/exercises')).send({
+    id: 'ex1',
+    name: `  ${name}  `,
+    position: 0,
+  });
   assert.strictEqual(res.status, 200);
   assert.strictEqual(insert().params[2], name);
 });
@@ -196,7 +213,7 @@ test('POST session exercise: a failing ROLLBACK on the 404 path is a 500 and des
   const client = {
     query: async (sql) => {
       if (sql === 'ROLLBACK') throw new Error('connection lost');
-      return { rows: [], rowCount: 0 };   // ownership check finds nothing → 404 path
+      return { rows: [], rowCount: 0 }; // ownership check finds nothing → 404 path
     },
     release: (err) => released.push(err),
   };

@@ -17,7 +17,7 @@ const LIST = [
   { name: 'Leg Press', group: 'quads' },
   { name: 'Overhead Press', group: 'shoulders' },
   { name: 'Sled Push', group: 'misc' },
-  { name: 'Weird', group: 'legs' },          // not a known group: treated as none
+  { name: 'Weird', group: 'legs' }, // not a known group: treated as none
 ];
 
 test('the list matches the backend, all first for chips', async () => {
@@ -30,7 +30,10 @@ test('the list matches the backend, all first for chips', async () => {
 test('libraryFrom + groupFor: null/unknown group = misc, unknown name = undefined, any case', async () => {
   const { libraryFrom, groupFor } = await load();
   const { names, groups } = libraryFrom(LIST);
-  assert.deepStrictEqual(names, LIST.map(e => e.name));
+  assert.deepStrictEqual(
+    names,
+    LIST.map((e) => e.name),
+  );
   assert.strictEqual(groupFor(groups, 'bench press'), 'chest');
   assert.strictEqual(groupFor(groups, '  BARBELL ROW '), 'back');
   assert.strictEqual(groupFor(groups, 'Farmer Carry'), 'misc');
@@ -54,13 +57,23 @@ test('sheetView "all": A to Z, search filters, no other-groups block', async () 
   const { libraryFrom, sheetView } = await load();
   const { names, groups } = libraryFrom(LIST);
   assert.deepStrictEqual(sheetView(names, groups, 'all', ''), { main: names, others: [], inChip: 9, total: 9 });
-  assert.deepStrictEqual(sheetView(names, groups, 'all', ' PRESS ').main, ['Bench Press', 'Dumbbell Press', 'Leg Press', 'Overhead Press']);
+  assert.deepStrictEqual(sheetView(names, groups, 'all', ' PRESS ').main, [
+    'Bench Press',
+    'Dumbbell Press',
+    'Leg Press',
+    'Overhead Press',
+  ]);
 });
 
 test('sheetView chip only: just that group, with counts for the footer', async () => {
   const { libraryFrom, sheetView } = await load();
   const { names, groups } = libraryFrom(LIST);
-  assert.deepStrictEqual(sheetView(names, groups, 'back', ''), { main: ['Barbell Row', 'Cable Row'], others: [], inChip: 2, total: 9 });
+  assert.deepStrictEqual(sheetView(names, groups, 'back', ''), {
+    main: ['Barbell Row', 'Cable Row'],
+    others: [],
+    inChip: 2,
+    total: 9,
+  });
   // misc holds both "no group" and explicit misc (and unknown values)
   assert.deepStrictEqual(sheetView(names, groups, 'misc', '').main, ['Farmer Carry', 'Sled Push', 'Weird']);
 });
@@ -87,7 +100,16 @@ test('chipCounts', async () => {
   const { libraryFrom, chipCounts } = await load();
   const { names, groups } = libraryFrom(LIST);
   assert.deepStrictEqual(chipCounts(names, groups), {
-    all: 9, chest: 2, back: 2, shoulders: 1, arms: 0, quads: 1, 'hams/glutes': 0, core: 0, cardio: 0, misc: 3,
+    all: 9,
+    chest: 2,
+    back: 2,
+    shoulders: 1,
+    arms: 0,
+    quads: 1,
+    'hams/glutes': 0,
+    core: 0,
+    cardio: 0,
+    misc: 3,
   });
 });
 
@@ -95,9 +117,14 @@ test('manageSections: fixed group order, empty groups skipped, search applies', 
   const { libraryFrom, manageSections } = await load();
   const { names, groups } = libraryFrom(LIST);
   const secs = manageSections(names, groups, 'all', '');
-  assert.deepStrictEqual(secs.map(x => x.group), ['chest', 'back', 'shoulders', 'quads', 'misc']);
+  assert.deepStrictEqual(
+    secs.map((x) => x.group),
+    ['chest', 'back', 'shoulders', 'quads', 'misc'],
+  );
   assert.deepStrictEqual(secs[0].names, ['Bench Press', 'Dumbbell Press']);
-  assert.deepStrictEqual(manageSections(names, groups, 'all', 'row'), [{ group: 'back', names: ['Barbell Row', 'Cable Row'] }]);
+  assert.deepStrictEqual(manageSections(names, groups, 'all', 'row'), [
+    { group: 'back', names: ['Barbell Row', 'Cable Row'] },
+  ]);
 });
 
 test('manageSections with a chip: one section (even empty); kept rows stay visible', async () => {
@@ -107,8 +134,9 @@ test('manageSections with a chip: one section (even empty); kept rows stay visib
   assert.deepStrictEqual(manageSections(names, groups, 'back', 'cable'), [{ group: 'back', names: ['Cable Row'] }]);
   // Barbell Row is being edited (filter no longer matches) and Bench Press was
   // just moved out of "back": both still show in the viewed section.
-  assert.deepStrictEqual(manageSections(names, groups, 'back', 'cable', ['Barbell Row', 'Bench Press', null]),
-    [{ group: 'back', names: ['Barbell Row', 'Bench Press', 'Cable Row'] }]);
+  assert.deepStrictEqual(manageSections(names, groups, 'back', 'cable', ['Barbell Row', 'Bench Press', null]), [
+    { group: 'back', names: ['Barbell Row', 'Bench Press', 'Cable Row'] },
+  ]);
   // In "all", a kept row shows in its own group's section, filter or not.
   const all = manageSections(names, groups, 'all', 'zzz', ['Leg Press']);
   assert.deepStrictEqual(all, [{ group: 'quads', names: ['Leg Press'] }]);
@@ -119,8 +147,12 @@ test('workoutGroups: fixed order, de-duplicated, misc and unknown names left out
   const { groups } = libraryFrom(LIST);
   const ex = (name) => ({ name, sets: [] });
   assert.deepStrictEqual(
-    workoutGroups([ex('overhead press'), ex('Bench Press'), ex('Dumbbell Press'), ex('Farmer Carry'), ex('Gone'), ex('Cable Row')], groups),
-    ['chest', 'back', 'shoulders']);
+    workoutGroups(
+      [ex('overhead press'), ex('Bench Press'), ex('Dumbbell Press'), ex('Farmer Carry'), ex('Gone'), ex('Cable Row')],
+      groups,
+    ),
+    ['chest', 'back', 'shoulders'],
+  );
   assert.deepStrictEqual(workoutGroups([ex('Sled Push')], groups), []);
   assert.deepStrictEqual(workoutGroups(undefined, groups), []);
 });
@@ -132,11 +164,18 @@ test('loadChip / saveChip: remembered per device, safe when storage throws or is
   assert.strictEqual(loadChip(storage), 'all');
   saveChip(storage, 'back');
   assert.strictEqual(loadChip(storage), 'back');
-  saveChip(storage, 'legs');                       // not a chip: ignored
+  saveChip(storage, 'legs'); // not a chip: ignored
   assert.strictEqual(loadChip(storage), 'back');
   store.set('liftlog.addChip', 'garbage');
   assert.strictEqual(loadChip(storage), 'all');
-  const broken = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); } };
+  const broken = {
+    getItem() {
+      throw new Error('denied');
+    },
+    setItem() {
+      throw new Error('denied');
+    },
+  };
   assert.strictEqual(loadChip(broken), 'all');
   assert.doesNotThrow(() => saveChip(broken, 'chest'));
   assert.strictEqual(loadChip(null), 'all');

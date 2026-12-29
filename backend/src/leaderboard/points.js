@@ -13,7 +13,8 @@ const TIMEZONE = process.env.LEADERBOARD_TZ || 'America/New_York';
 // (Node's ICU and Postgres share the IANA database, so a zone accepted here is
 // one Postgres's AT TIME ZONE accepts.)
 function checkTimezone(tz) {
-  const fix = 'Set LEADERBOARD_TZ in backend/.env to an IANA zone such as America/New_York, or remove it to use the default.';
+  const fix =
+    'Set LEADERBOARD_TZ in backend/.env to an IANA zone such as America/New_York, or remove it to use the default.';
   if (typeof tz !== 'string' || !tz.trim() || tz !== tz.trim()) {
     throw new Error(`Invalid LEADERBOARD_TZ ${JSON.stringify(tz)}. ${fix}`);
   }
@@ -80,7 +81,7 @@ function gainPct(baseline, best) {
 function countedBest(baseline, e1rms) {
   const top = Math.max(...e1rms);
   if (!(baseline > 0)) return { best: top, ignored: null };
-  const plausible = e1rms.filter(x => gainPct(baseline, x) <= MAX_PLAUSIBLE_GAIN_PCT);
+  const plausible = e1rms.filter((x) => gainPct(baseline, x) <= MAX_PLAUSIBLE_GAIN_PCT);
   if (!plausible.length) return { best: top, ignored: null };
   const best = Math.max(...plausible);
   return { best, ignored: top > best ? top : null };
@@ -122,7 +123,8 @@ function assignRanks(rows, sameAs) {
 // Are two weights within CROWN_MAX_JUMP_PCT of each other (the heavier at most
 // that much above the lighter)? Exactly +50% still counts.
 function withinCrownJump(a, b) {
-  const hi = Math.max(a, b), lo = Math.min(a, b);
+  const hi = Math.max(a, b),
+    lo = Math.min(a, b);
   return hi <= lo * (1 + CROWN_MAX_JUMP_PCT / 100) + 1e-9;
 }
 
@@ -131,13 +133,17 @@ function withinCrownJump(a, b) {
 // the exercise. Verified iff one of them is within the jump margin. A heavier
 // outlier doesn't vouch for a lift (9999 can't back up 2250).
 function isVerifiedLift(weight, otherWeights) {
-  return otherWeights.some(w => withinCrownJump(weight, w));
+  return otherWeights.some((w) => withinCrownJump(weight, w));
 }
 
 // Strength order: heavier → more reps at that weight → done first → name.
 function compareLifts(a, b) {
-  return b.weight - a.weight || b.reps - a.reps ||
-    new Date(a.date) - new Date(b.date) || a.username.localeCompare(b.username);
+  return (
+    b.weight - a.weight ||
+    b.reps - a.reps ||
+    new Date(a.date) - new Date(b.date) ||
+    a.username.localeCompare(b.username)
+  );
 }
 
 // rows: each user's best lift PER WORKOUT for ONE exercise, as
@@ -153,11 +159,16 @@ function strengthStandings(rows) {
     if (!byUser.has(r.userId)) byUser.set(r.userId, []);
     byUser.get(r.userId).push(r);
   }
-  const ranked = [], unverified = [];
+  const ranked = [],
+    unverified = [];
   for (const lifts of byUser.values()) {
     lifts.sort(compareLifts);
     const idx = lifts.findIndex((l, i) =>
-      isVerifiedLift(l.weight, lifts.filter((_, j) => j !== i).map(o => o.weight)));
+      isVerifiedLift(
+        l.weight,
+        lifts.filter((_, j) => j !== i).map((o) => o.weight),
+      ),
+    );
     if (idx >= 0) {
       ranked.push(lifts[idx]);
       unverified.push(...lifts.slice(0, idx));
@@ -180,15 +191,20 @@ const round1 = (n) => (n === null || n === undefined ? null : Math.round(n * 10)
 //           period's e1RMs, so a typo among them can be skipped (countedBest)
 //   days:   Map userId -> distinct workout days in the period
 function buildBoard({ users, lifts, days, period, viewerId }) {
-  const byUser = new Map(users.map(u => [u.id, {
-    id: u.id,
-    username: u.username,
-    isYou: u.id === viewerId,
-    total: 0,
-    progress: 0,
-    consistency: null,
-    exercises: [],
-  }]));
+  const byUser = new Map(
+    users.map((u) => [
+      u.id,
+      {
+        id: u.id,
+        username: u.username,
+        isYou: u.id === viewerId,
+        total: 0,
+        progress: 0,
+        consistency: null,
+        exercises: [],
+      },
+    ]),
+  );
   for (const l of lifts) {
     const e = byUser.get(l.userId);
     if (!e) continue;
@@ -199,7 +215,7 @@ function buildBoard({ users, lifts, days, period, viewerId }) {
       name: l.name,
       baseline: round1(l.baseline),
       best: round1(c.best),
-      ignored: round1(c.ignored),   // a higher e1RM skipped as a likely typo
+      ignored: round1(c.ignored), // a higher e1RM skipped as a likely typo
       pct: p.pct === null ? null : Math.round(p.pct * 10) / 10,
       points: p.points,
       status: p.status,
@@ -216,13 +232,33 @@ function buildBoard({ users, lifts, days, period, viewerId }) {
     e.exercises.sort((a, b) => b.points - a.points || a.name.localeCompare(b.name));
   }
   entries.sort((a, b) => b.total - a.total || a.username.localeCompare(b.username));
-  for (const e of entries) delete e.id;   // user ids are never sent to the client
+  for (const e of entries) delete e.id; // user ids are never sent to the client
   return assignRanks(entries, (a, b) => a.total === b.total);
 }
 
 module.exports = {
-  TIMEZONE, checkTimezone, E1RM_MIN_REPS, E1RM_MAX_REPS, BASELINE_WEEKS, POINTS_PER_PERCENT,
-  PROGRESS_CAP, PROGRESS_TOTAL_CAP, MAX_PLAUSIBLE_GAIN_PCT, POINTS_PER_DAY, DAYS_CAP, PERIODS, CROWN_MAX_JUMP_PCT,
-  e1rm, gainPct, countedBest, progressPoints, consistencyPoints, assignRanks, buildBoard, round1,
-  withinCrownJump, isVerifiedLift, strengthStandings,
+  TIMEZONE,
+  checkTimezone,
+  E1RM_MIN_REPS,
+  E1RM_MAX_REPS,
+  BASELINE_WEEKS,
+  POINTS_PER_PERCENT,
+  PROGRESS_CAP,
+  PROGRESS_TOTAL_CAP,
+  MAX_PLAUSIBLE_GAIN_PCT,
+  POINTS_PER_DAY,
+  DAYS_CAP,
+  PERIODS,
+  CROWN_MAX_JUMP_PCT,
+  e1rm,
+  gainPct,
+  countedBest,
+  progressPoints,
+  consistencyPoints,
+  assignRanks,
+  buildBoard,
+  round1,
+  withinCrownJump,
+  isVerifiedLift,
+  strengthStandings,
 };

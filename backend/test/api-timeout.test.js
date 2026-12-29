@@ -55,7 +55,7 @@ test('a stalled request times out with a network-like error (no status)', async 
   await assert.rejects(PATCH('/sessions/s/exercises/e/sets/x', { reps: 5 }, { timeoutMs: 50 }), (err) => {
     assert.strictEqual(err.timeout, true);
     assert.strictEqual(err.name, 'TimeoutError');
-    assert.strictEqual(err.status, undefined);   // not a 4xx: the save queue retries it
+    assert.strictEqual(err.status, undefined); // not a 4xx: the save queue retries it
     return true;
   });
   assert.ok(Date.now() - t0 < 1000);
@@ -71,13 +71,23 @@ test('setApiTimeout changes the default for every call', async () => {
 
 test('a body that stalls after the headers also times out', async () => {
   const { GET } = await load();
-  global.fetch = (url, init) => Promise.resolve({
-    ok: true, status: 200,
-    json: () => new Promise((_, reject) => init.signal.addEventListener('abort', () => {
-      const e = new Error('aborted'); e.name = 'AbortError'; reject(e);
-    })),
-  });
-  await assert.rejects(GET('/sessions', { timeoutMs: 40 }), (err) => err.timeout === true && err.status === undefined && err.responseStatus === 200);
+  global.fetch = (url, init) =>
+    Promise.resolve({
+      ok: true,
+      status: 200,
+      json: () =>
+        new Promise((_, reject) =>
+          init.signal.addEventListener('abort', () => {
+            const e = new Error('aborted');
+            e.name = 'AbortError';
+            reject(e);
+          }),
+        ),
+    });
+  await assert.rejects(
+    GET('/sessions', { timeoutMs: 40 }),
+    (err) => err.timeout === true && err.status === undefined && err.responseStatus === 200,
+  );
 });
 
 test('a slow-but-OK call within its limit succeeds; timer is cleared', async () => {
@@ -89,7 +99,10 @@ test('a slow-but-OK call within its limit succeeds; timer is cleared', async () 
 test('timeoutMs: 0 means no limit', async () => {
   const { GET } = await load();
   const calls = [];
-  global.fetch = (url, init) => { calls.push(init); return Promise.resolve(ok({ a: 1 })); };
+  global.fetch = (url, init) => {
+    calls.push(init);
+    return Promise.resolve(ok({ a: 1 }));
+  };
   assert.deepStrictEqual(await GET('/x', { timeoutMs: 0 }), { a: 1 });
   assert.strictEqual(calls[0].signal, undefined);
 });
@@ -122,12 +135,13 @@ test('save queue: a timed-out save is kept and retried, not dropped', async () =
     return Promise.resolve(ok({ ok: true }));
   };
   const rejected = [];
-  const q = createSaveQueue((t, fields) => PATCH(`/sets/${t.setId}`, fields, { timeoutMs: 30 }), 10_000,
-    { onRejected: (...a) => rejected.push(a) });
+  const q = createSaveQueue((t, fields) => PATCH(`/sets/${t.setId}`, fields, { timeoutMs: 30 }), 10_000, {
+    onRejected: (...a) => rejected.push(a),
+  });
   q.schedule('x', { setId: 'x' }, { reps: '8', weight: '135' });
-  assert.strictEqual(await q.flushAll(), false);   // timed out: still unsaved
+  assert.strictEqual(await q.flushAll(), false); // timed out: still unsaved
   assert.deepStrictEqual(q.pendingFields('x'), { reps: '8', weight: '135' });
-  assert.strictEqual(rejected.length, 0);           // not treated as permanent
+  assert.strictEqual(rejected.length, 0); // not treated as permanent
   stall = false;
   assert.strictEqual(await q.flushAll(), true);
   assert.deepStrictEqual(sent, [{ reps: '8', weight: '135' }]);
@@ -135,12 +149,19 @@ test('save queue: a timed-out save is kept and retried, not dropped', async () =
 
 test('an HTTP error whose body stalls keeps its status (not a TimeoutError)', async () => {
   const { PATCH } = await load();
-  global.fetch = (url, init) => Promise.resolve({
-    ok: false, status: 409,
-    json: () => new Promise((_, reject) => init.signal.addEventListener('abort', () => {
-      const e = new Error('aborted'); e.name = 'AbortError'; reject(e);
-    })),
-  });
+  global.fetch = (url, init) =>
+    Promise.resolve({
+      ok: false,
+      status: 409,
+      json: () =>
+        new Promise((_, reject) =>
+          init.signal.addEventListener('abort', () => {
+            const e = new Error('aborted');
+            e.name = 'AbortError';
+            reject(e);
+          }),
+        ),
+    });
   await assert.rejects(PATCH('/sessions/s/finish', undefined, { timeoutMs: 40 }), (err) => {
     assert.strictEqual(err.status, 409);
     assert.strictEqual(err.body, null);

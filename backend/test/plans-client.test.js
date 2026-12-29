@@ -18,34 +18,57 @@ test('finishedCopy matches the server finish: fill partial planned rows, drop un
   const { finishedCopy } = await load();
   const t = { targetReps: 8, targetWeight: 225 };
   const sess = {
-    id: 's', exercises: [
-      { id: 'a', name: 'Squat', sets: [
-        { id: 1, reps: '5', weight: '100', savedAt: 'x', ...t },
-        { id: 2, reps: '', weight: '', savedAt: null, ...t },            // untouched planned → gone
-        { id: 3, reps: '6', weight: '', savedAt: null, ...t },           // partial planned → weight from target
-        { id: 4, reps: '', weight: '200', savedAt: null, ...t },         // partial planned → reps from target
-        { id: 5, reps: '', weight: '', savedAt: null, targetReps: null }, // normal blank → gone
-        { id: 6, reps: '0', weight: '0', savedAt: null },                // typed 0/0 → gone
-        { id: 7, reps: '0', weight: '0', savedAt: 'x' },                 // saved (old data) → kept
-      ] },
+    id: 's',
+    exercises: [
+      {
+        id: 'a',
+        name: 'Squat',
+        sets: [
+          { id: 1, reps: '5', weight: '100', savedAt: 'x', ...t },
+          { id: 2, reps: '', weight: '', savedAt: null, ...t }, // untouched planned → gone
+          { id: 3, reps: '6', weight: '', savedAt: null, ...t }, // partial planned → weight from target
+          { id: 4, reps: '', weight: '200', savedAt: null, ...t }, // partial planned → reps from target
+          { id: 5, reps: '', weight: '', savedAt: null, targetReps: null }, // normal blank → gone
+          { id: 6, reps: '0', weight: '0', savedAt: null }, // typed 0/0 → gone
+          { id: 7, reps: '0', weight: '0', savedAt: 'x' }, // saved (old data) → kept
+        ],
+      },
       { id: 'b', name: 'Bench', sets: [{ id: 8, reps: null, weight: null, savedAt: null, ...t }] },
-      { id: 'c', name: 'Dips', sets: [{ id: 9, reps: '10', weight: '', savedAt: null, targetReps: 10, targetWeight: null }] },
-      { id: 'd', name: 'Curl', sets: [] },                                // no sets at all → kept as before
+      {
+        id: 'c',
+        name: 'Dips',
+        sets: [{ id: 9, reps: '10', weight: '', savedAt: null, targetReps: 10, targetWeight: null }],
+      },
+      { id: 'd', name: 'Curl', sets: [] }, // no sets at all → kept as before
     ],
   };
   const out = finishedCopy(sess);
-  assert.deepStrictEqual(out.exercises.map(e => [e.name, e.sets.map(s => [s.id, s.reps, s.weight])]), [
-    ['Squat', [[1, '5', '100'], [3, 6, 225], [4, 8, 200], [7, '0', '0']]],
-    ['Dips', [[9, 10, 0]]],
-    ['Curl', []],
-  ]);
+  assert.deepStrictEqual(
+    out.exercises.map((e) => [e.name, e.sets.map((s) => [s.id, s.reps, s.weight])]),
+    [
+      [
+        'Squat',
+        [
+          [1, '5', '100'],
+          [3, 6, 225],
+          [4, 8, 200],
+          [7, '0', '0'],
+        ],
+      ],
+      ['Dips', [[9, 10, 0]]],
+      ['Curl', []],
+    ],
+  );
   assert.strictEqual(sess.exercises[0].sets.length, 7, 'input not mutated');
 });
 
 test('setSaveValues rounds weight to 2 decimals', async () => {
   const { setSaveValues } = await load();
   assert.deepStrictEqual(setSaveValues({ reps: '5', weight: '100.456' }), { reps: 5, weight: 100.46 });
-  assert.deepStrictEqual(setSaveValues({ reps: '', weight: '', targetReps: 5, targetWeight: 102.25 }), { reps: 5, weight: 102.25 });
+  assert.deepStrictEqual(setSaveValues({ reps: '', weight: '', targetReps: 5, targetWeight: 102.25 }), {
+    reps: 5,
+    weight: 102.25,
+  });
 });
 
 test('targetError / stepTarget stay within 1–20 sets and 1–100 reps', async () => {
@@ -72,16 +95,27 @@ test('dates and target text', async () => {
   assert.strictEqual(planDate('2026-12-01').getDate(), 1, 'local date, not shifted by UTC');
 });
 
-test('save fills a planned row\'s blank fields from its target', async () => {
+test("save fills a planned row's blank fields from its target", async () => {
   const { setSaveValues } = await load();
   const planned = { targetReps: 8, targetWeight: 225 };
-  assert.deepStrictEqual(setSaveValues({ reps: '', weight: '', ...planned }), { reps: 8, weight: 225 }, 'untouched → the target');
+  assert.deepStrictEqual(
+    setSaveValues({ reps: '', weight: '', ...planned }),
+    { reps: 8, weight: 225 },
+    'untouched → the target',
+  );
   assert.deepStrictEqual(setSaveValues({ reps: null, weight: null, ...planned }), { reps: 8, weight: 225 });
-  assert.deepStrictEqual(setSaveValues({ reps: '6', weight: '', ...planned }), { reps: 6, weight: 225 }, 'typed reps kept, weight from target');
+  assert.deepStrictEqual(
+    setSaveValues({ reps: '6', weight: '', ...planned }),
+    { reps: 6, weight: 225 },
+    'typed reps kept, weight from target',
+  );
   assert.deepStrictEqual(setSaveValues({ reps: '', weight: '200,5', ...planned }), { reps: 8, weight: 200.5 });
   assert.deepStrictEqual(setSaveValues({ reps: '5', weight: '185', ...planned }), { reps: 5, weight: 185 });
   // No target weight: blank weight saves as 0, like a normal row (bodyweight).
-  assert.deepStrictEqual(setSaveValues({ reps: '', weight: '', targetReps: 12, targetWeight: null }), { reps: 12, weight: 0 });
+  assert.deepStrictEqual(setSaveValues({ reps: '', weight: '', targetReps: 12, targetWeight: null }), {
+    reps: 12,
+    weight: 0,
+  });
 });
 
 test('a normal row with both fields blank (or 0 × 0) is not saved', async () => {
@@ -89,7 +123,11 @@ test('a normal row with both fields blank (or 0 × 0) is not saved', async () =>
   assert.strictEqual(setSaveValues({ reps: '', weight: '', targetReps: null }), null);
   assert.strictEqual(setSaveValues({ reps: null, weight: null }), null);
   assert.strictEqual(setSaveValues({ reps: '0', weight: '0' }), null);
-  assert.strictEqual(setSaveValues({ reps: '0', weight: '', targetReps: 8, targetWeight: null }), null, 'typed 0 is not blank');
+  assert.strictEqual(
+    setSaveValues({ reps: '0', weight: '', targetReps: 8, targetWeight: null }),
+    null,
+    'typed 0 is not blank',
+  );
   assert.deepStrictEqual(setSaveValues({ reps: '10', weight: '' }), { reps: 10, weight: 0 });
   assert.deepStrictEqual(setSaveValues({ reps: '', weight: '135' }), { reps: 0, weight: 135 });
 });
@@ -98,9 +136,34 @@ test('hasLoggedSet: unfilled planned rows and blank rows are not "logged"', asyn
   const { hasLoggedSet } = await load();
   const t = { targetReps: 8, targetWeight: null };
   assert.strictEqual(hasLoggedSet({ exercises: [] }), false);
-  assert.strictEqual(hasLoggedSet({ exercises: [{ sets: [{ reps: '', weight: '', savedAt: null, ...t }, { reps: '', weight: '' }] }] }), false);
+  assert.strictEqual(
+    hasLoggedSet({
+      exercises: [
+        {
+          sets: [
+            { reps: '', weight: '', savedAt: null, ...t },
+            { reps: '', weight: '' },
+          ],
+        },
+      ],
+    }),
+    false,
+  );
   assert.strictEqual(hasLoggedSet({ exercises: [{ sets: [{ reps: '0', weight: '0', savedAt: 'x' }] }] }), false);
-  assert.strictEqual(hasLoggedSet({ exercises: [{ sets: [{ reps: '', weight: '', ...t }, { reps: '5', weight: '', savedAt: null }] }] }), true, 'typed, not yet saved');
+  assert.strictEqual(
+    hasLoggedSet({
+      exercises: [
+        {
+          sets: [
+            { reps: '', weight: '', ...t },
+            { reps: '5', weight: '', savedAt: null },
+          ],
+        },
+      ],
+    }),
+    true,
+    'typed, not yet saved',
+  );
   assert.strictEqual(hasLoggedSet({ exercises: [{ sets: [{ reps: 5, weight: 100, savedAt: 'x', ...t }] }] }), true);
 });
 
@@ -117,7 +180,10 @@ test('plural and "in N days"', async () => {
 test('index.html: finishing keeps the one-off plan and asks Keep this plan / Delete it (keep is the default)', () => {
   const html = require('node:fs').readFileSync(path.resolve(__dirname, '../../frontend/index.html'), 'utf8');
   // FINISH reads keptPlanId from PATCH /finish and puts the question on "workout saved".
-  assert.match(html, /const fr = await PATCH\(`\/sessions\/\$\{sess\.id\}\/finish`\);\n\s*keptPlanId = fr && Number\.isInteger\(fr\.keptPlanId\)/);
+  assert.match(
+    html,
+    /const fr = await PATCH\(`\/sessions\/\$\{sess\.id\}\/finish`\);\n\s*keptPlanId = fr && Number\.isInteger\(fr\.keptPlanId\)/,
+  );
   assert.match(html, /keptPlan = keptPlanId \? \{ id: keptPlanId, sessionId: sess\.id, state: 'ask' \} : null;/);
   const card = html.slice(html.indexOf('function keptPlanHtml('), html.indexOf('async function deleteFinishedPlan('));
   assert.match(card, />keep</);
@@ -125,17 +191,27 @@ test('index.html: finishing keeps the one-off plan and asks Keep this plan / Del
   // Keep sends nothing (the server already kept it); Delete it deletes the plan.
   const keep = card.slice(card.indexOf('function keepFinishedPlan('));
   assert.doesNotMatch(keep, /DELETE|PATCH|POST/);
-  const del = html.slice(html.indexOf('async function deleteFinishedPlan('), html.indexOf('async function deleteFinishedPlan(') + 800);
+  const del = html.slice(
+    html.indexOf('async function deleteFinishedPlan('),
+    html.indexOf('async function deleteFinishedPlan(') + 800,
+  );
   assert.match(del, /await DELETE\(`\/plans\/\$\{Number\(kp\.id\)\}`\)/);
   assert.match(html, /dismissFinished, keepFinishedPlan, deleteFinishedPlan,/, 'handlers exposed on window');
   // Dismissing the card (×) keeps the plan.
-  assert.match(html, /function dismissFinished\(\) \{ justFinishedId = null; keptPlan = null; renderFinishedCard\(\); \}/);
+  assert.match(
+    html,
+    /function dismissFinished\(\) \{ justFinishedId = null; keptPlan = null; renderFinishedCard\(\); \}/,
+  );
 });
 
 test('index.html: done plans are marked done, sink below upcoming, and are not on Home', () => {
   const html = require('node:fs').readFileSync(path.resolve(__dirname, '../../frontend/index.html'), 'utf8');
   assert.match(html, /const tag = isRoutine \? 'routine' : done \? 'done' :/);
-  assert.match(html, /const startBtn = start && !\(done && !friend\)/, 'no start on your own done plan; friends can still copy it');
+  assert.match(
+    html,
+    /const startBtn = start && !\(done && !friend\)/,
+    'no start on your own done plan; friends can still copy it',
+  );
   assert.match(html, /myPlans\.plans\.filter\(p => p\.plannedFor >= today && !p\.done\)/, 'Home: upcoming to-dos only');
   assert.match(html, /const todo = \(p\) => p\.plannedFor >= today && !p\.done;/);
 });

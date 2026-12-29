@@ -18,9 +18,9 @@
 
 export const TRACKING = {
   reps_weight: { fields: ['reps', 'weight'], label: 'reps + lb', tag: '' },
-  time:        { fields: ['duration'], label: 'time', tag: 'time' },
+  time: { fields: ['duration'], label: 'time', tag: 'time' },
   time_weight: { fields: ['duration', 'weight'], label: 'time + lb', tag: 'time + lb' },
-  cardio:      { fields: ['duration', 'distance', 'incline'], label: 'cardio', tag: 'cardio' },
+  cardio: { fields: ['duration', 'distance', 'incline'], label: 'cardio', tag: 'cardio' },
 };
 export const TRACKS = Object.keys(TRACKING);
 export const DEFAULT_TRACKS = 'reps_weight';
@@ -43,13 +43,17 @@ export const MAX_TIME_DIGITS = 5;
 // The digits of what was typed: leading zeros dropped, at most 5 (more typing
 // is ignored, like a microwave that's full).
 export function timeDigits(raw) {
-  return String(raw ?? '').replace(/\D/g, '').replace(/^0+/, '').slice(0, MAX_TIME_DIGITS);
+  return String(raw ?? '')
+    .replace(/\D/g, '')
+    .replace(/^0+/, '')
+    .slice(0, MAX_TIME_DIGITS);
 }
 // Digits as the box shows them: '' | "0:03" | "1:30" | "13:00" | "1:30:00".
 export function fmtTimeDigits(digits) {
   if (!digits) return '';
   const d = digits.padStart(3, '0');
-  const ss = d.slice(-2), rest = d.slice(0, -2);
+  const ss = d.slice(-2),
+    rest = d.slice(0, -2);
   if (rest.length <= 2) return `${Number(rest)}:${ss}`;
   return `${Number(rest.slice(0, -2))}:${rest.slice(-2)}:${ss}`;
 }
@@ -60,7 +64,9 @@ export const timeInputText = (raw) => fmtTimeDigits(timeDigits(raw));
 export function fmtSecs(sec) {
   if (sec === null || sec === undefined || sec === '' || !Number.isFinite(Number(sec))) return '';
   const t = Math.max(0, Math.round(Number(sec)));
-  const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
+  const h = Math.floor(t / 3600),
+    m = Math.floor((t % 3600) / 60),
+    s = t % 60;
   const p = (n) => String(n).padStart(2, '0');
   return h ? `${h}:${p(m)}:${p(s)}` : `${m}:${p(s)}`;
 }
@@ -82,7 +88,9 @@ export function parseDuration(val) {
   }
   if (/^\d+$/.test(t)) {
     const d = t.replace(/^0+/, '') || '0';
-    const s = Number(d.slice(-2)), m = Number(d.slice(-4, -2) || 0), h = Number(d.slice(0, -4) || 0);
+    const s = Number(d.slice(-2)),
+      m = Number(d.slice(-4, -2) || 0),
+      h = Number(d.slice(0, -4) || 0);
     return h * 3600 + m * 60 + s;
   }
   return NaN;
@@ -122,7 +130,8 @@ export function stepDuration(val, dir) {
 export function targetDurationError(val) {
   const s = parseDuration(val);
   return Number.isInteger(s) && s >= PLAN_DURATION[0] && s <= PLAN_DURATION[1]
-    ? '' : `Time: 0:01–${fmtSecs(PLAN_DURATION[1])}.`;
+    ? ''
+    : `Time: 0:01–${fmtSecs(PLAN_DURATION[1])}.`;
 }
 
 // ─── New exercises: a starting type from the name ────────────────────────────
@@ -134,7 +143,8 @@ export function targetDurationError(val) {
 const GUESS = /\b(planks?|holds?|hangs?|wall[ -]?sits?|carry|carries|farmer'?s? walks?)\b/i;
 // A word starts at a word boundary and must not run on into more letters
 // ("Treadmill2", "Rower-B" match; "Ergonomic", "Spinal", "Runway" don't).
-const CARDIO_GUESS = /\b(treadmill|elliptical|cross ?trainer|bike|cycling|cycle|spin|rower|rowing|erg|ski ?erg|stair ?(?:master|climber|mill)s?|stairs|step ?mill|run|running|jog|jogging|sprints?|swim|swimming|hike|hiking|airdyne|cardio)(?![a-z])/i;
+const CARDIO_GUESS =
+  /\b(treadmill|elliptical|cross ?trainer|bike|cycling|cycle|spin|rower|rowing|erg|ski ?erg|stair ?(?:master|climber|mill)s?|stairs|step ?mill|run|running|jog|jogging|sprints?|swim|swimming|hike|hiking|airdyne|cardio)(?![a-z])/i;
 const METRE_GUESS = /\b(rower|rowing|erg|ski ?erg|swim|swimming)(?![a-z])/i;
 export function guessTracks(name) {
   const n = String(name || '');
@@ -159,7 +169,7 @@ export function guessUnit(name) {
 export const UNITS = {
   mi: { label: 'mi', long: 'miles', pace: '/mi', per: 1, minPace: 1, toMi: 1, dp: 2 },
   km: { label: 'km', long: 'km', pace: '/km', per: 1, minPace: 1.609344, toMi: 1 / 1.609344, dp: 2 },
-  m:  { label: 'm', long: 'metres', pace: '/500m', per: 500, minPace: 500, toMi: 1 / 1609.344, dp: 0 },
+  m: { label: 'm', long: 'metres', pace: '/500m', per: 500, minPace: 500, toMi: 1 / 1609.344, dp: 0 },
 };
 export const UNIT_KEYS = Object.keys(UNITS);
 export const DEFAULT_UNIT = 'mi';
@@ -192,10 +202,12 @@ export function fmtDistance(d, unit) {
   return u.dp === 0 ? r.toLocaleString('en-US') : String(r);
 }
 // "1.42 mi", "4,000 m"
-export const fmtDistUnit = (d, unit) => (numOrNull(d) > 0 ? `${fmtDistance(d, unit)} ${UNITS[unitOf(unit)].label}` : '');
+export const fmtDistUnit = (d, unit) =>
+  numOrNull(d) > 0 ? `${fmtDistance(d, unit)} ${UNITS[unitOf(unit)].label}` : '';
 // Pace in seconds per unit (per 500 m for metres), or null without a distance.
 export function paceSecs(duration, distance, unit) {
-  const d = parseDuration(duration), x = numOrNull(distance);
+  const d = parseDuration(duration),
+    x = numOrNull(distance);
   if (!(d > 0) || !(x > 0)) return null;
   return (d / x) * UNITS[unitOf(unit)].per;
 }
@@ -220,18 +232,20 @@ export function fmtCardioSet(set, unit) {
 }
 
 // Intervals with a time (the only ones that count): [{ d, x, inc }].
-const cardioRows = (sets) => (sets || []).map(s => ({ d: parseDuration(s && s.duration), x: numOrNull(s && s.distance), inc: numOrNull(s && s.incline) }))
-  .filter(s => s.d > 0);
+const cardioRows = (sets) =>
+  (sets || [])
+    .map((s) => ({ d: parseDuration(s && s.duration), x: numOrNull(s && s.distance), inc: numOrNull(s && s.incline) }))
+    .filter((s) => s.d > 0);
 // Totals of one exercise's intervals: total time, total distance, average
 // pace (time / distance over the intervals that have a distance; null if
 // none), highest incline. null if nothing has a time.
 export function cardioTotals(sets, unit) {
   const rows = cardioRows(sets);
   if (!rows.length) return null;
-  const withX = rows.filter(r => r.x > 0);
+  const withX = rows.filter((r) => r.x > 0);
   const dist = withX.reduce((a, r) => a + r.x, 0);
   const tWithX = withX.reduce((a, r) => a + r.d, 0);
-  const incs = rows.map(r => r.inc).filter(v => v !== null);
+  const incs = rows.map((r) => r.inc).filter((v) => v !== null);
   return {
     time: rows.reduce((a, r) => a + r.d, 0),
     distance: dist > 0 ? Math.round(dist * 100) / 100 : null,
@@ -246,10 +260,10 @@ export function cardioStats(sets, unit) {
   const rows = cardioRows(sets);
   if (!rows.length) return null;
   const u = UNITS[unitOf(unit)];
-  const paces = rows.filter(r => r.x >= u.minPace).map(r => (r.d / r.x) * u.per);
-  const xs = rows.map(r => r.x).filter(x => x > 0);
+  const paces = rows.filter((r) => r.x >= u.minPace).map((r) => (r.d / r.x) * u.per);
+  const xs = rows.map((r) => r.x).filter((x) => x > 0);
   return {
-    longest: Math.max(...rows.map(r => r.d)),
+    longest: Math.max(...rows.map((r) => r.d)),
     farthest: xs.length ? Math.max(...xs) : null,
     bestPace: paces.length ? Math.min(...paces) : null,
   };
@@ -264,7 +278,7 @@ export function cardioPrs(sets, prior, unit) {
   if (!earlier.length) return none;
   const u = UNITS[unitOf(unit)];
   const best = cardioStats(prior, unit);
-  const rows = (sets || []).map(s => ({ d: parseDuration(s && s.duration), x: numOrNull(s && s.distance) }));
+  const rows = (sets || []).map((s) => ({ d: parseDuration(s && s.duration), x: numOrNull(s && s.distance) }));
   const out = { ...none };
   rows.forEach((r, i) => {
     if (!(r.d > 0)) return;
@@ -293,7 +307,10 @@ export function tracksFrom(list) {
 }
 
 // ─── Showing a logged timed set ──────────────────────────────────────────────
-const num = (v) => { const n = Number(v); return v === null || v === undefined || v === '' || !Number.isFinite(n) ? 0 : n; };
+const num = (v) => {
+  const n = Number(v);
+  return v === null || v === undefined || v === '' || !Number.isFinite(n) ? 0 : n;
+};
 // "0:30 × 10" (time + lb with a weight), "0:30" (no weight / time only).
 export function fmtTimedSet(set) {
   const d = parseDuration(set && set.duration);
@@ -308,11 +325,10 @@ export function fmtTimedSet(set) {
 //   longest: the longest time ever; avg: the mean time (rounded);
 //   at: the longest time at `atWeight` lb or heavier (null when no weight).
 export function timedStats(sets, atWeight = null) {
-  const timed = (sets || []).map(s => ({ d: parseDuration(s.duration), w: num(s.weight) }))
-    .filter(s => s.d > 0);
+  const timed = (sets || []).map((s) => ({ d: parseDuration(s.duration), w: num(s.weight) })).filter((s) => s.d > 0);
   if (!timed.length) return null;
-  const ds = timed.map(s => s.d);
-  const heavy = atWeight > 0 ? timed.filter(s => s.w >= atWeight).map(s => s.d) : [];
+  const ds = timed.map((s) => s.d);
+  const heavy = atWeight > 0 ? timed.filter((s) => s.w >= atWeight).map((s) => s.d) : [];
   return {
     longest: Math.max(...ds),
     avg: Math.round(ds.reduce((a, b) => a + b, 0) / ds.length),
@@ -327,16 +343,22 @@ export function timedStats(sets, atWeight = null) {
 // Returns the index of this workout's PR set (the longest that qualifies,
 // heavier on a tie, first on a full tie), or -1.
 export function timedPrIndex(sets, prior) {
-  const earlier = (prior || []).map(s => ({ d: parseDuration(s.duration), w: num(s.weight) })).filter(s => s.d > 0);
+  const earlier = (prior || []).map((s) => ({ d: parseDuration(s.duration), w: num(s.weight) })).filter((s) => s.d > 0);
   if (!earlier.length) return -1;
   let idx = -1;
   (sets || []).forEach((s, i) => {
-    const d = parseDuration(s.duration), w = num(s.weight);
+    const d = parseDuration(s.duration),
+      w = num(s.weight);
     if (!(d > 0)) return;
-    const best = Math.max(0, ...earlier.filter(p => p.w >= w).map(p => p.d));
+    const best = Math.max(0, ...earlier.filter((p) => p.w >= w).map((p) => p.d));
     if (!(d > best)) return;
-    if (idx === -1) { idx = i; return; }
-    const b = sets[idx], bd = parseDuration(b.duration), bw = num(b.weight);
+    if (idx === -1) {
+      idx = i;
+      return;
+    }
+    const b = sets[idx],
+      bd = parseDuration(b.duration),
+      bw = num(b.weight);
     if (d > bd || (d === bd && w > bw)) idx = i;
   });
   return idx;
@@ -367,12 +389,22 @@ export function loadTimer(storage) {
   try {
     const t = JSON.parse((storage && storage.getItem(TIMER_KEY)) || 'null');
     if (t && typeof t.sessionId === 'string' && typeof t.setId === 'string' && Number.isFinite(t.startedAt)) return t;
-  } catch { /* bad JSON / blocked storage */ }
+  } catch {
+    /* bad JSON / blocked storage */
+  }
   return null;
 }
 export function saveTimer(storage, t) {
-  try { if (storage) storage.setItem(TIMER_KEY, JSON.stringify(t)); } catch { /* ignore */ }
+  try {
+    if (storage) storage.setItem(TIMER_KEY, JSON.stringify(t));
+  } catch {
+    /* ignore */
+  }
 }
 export function clearTimer(storage) {
-  try { if (storage) storage.removeItem(TIMER_KEY); } catch { /* ignore */ }
+  try {
+    if (storage) storage.removeItem(TIMER_KEY);
+  } catch {
+    /* ignore */
+  }
 }

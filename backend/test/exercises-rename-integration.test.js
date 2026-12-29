@@ -18,21 +18,22 @@ const N = (s) => `Zzex_${tag}_${s}`;
 let token, userId;
 const sessId = `zzex_${tag}_sess`;
 
-const rename = (from, to) => request(app)
-  .patch('/api/exercises/' + encodeURIComponent(from))
-  .set('Authorization', `Bearer ${token}`)
-  .send({ name: to });
+const rename = (from, to) =>
+  request(app)
+    .patch('/api/exercises/' + encodeURIComponent(from))
+    .set('Authorization', `Bearer ${token}`)
+    .send({ name: to });
 const libNames = async () =>
-  (await pool.query("SELECT name FROM exercises WHERE name ILIKE 'zzex\\_%' ORDER BY name")).rows.map(r => r.name);
+  (await pool.query("SELECT name FROM exercises WHERE name ILIKE 'zzex\\_%' ORDER BY name")).rows.map((r) => r.name);
 
 async function cleanup() {
   await pool.query("DELETE FROM exercises WHERE name ILIKE 'zzex\\_%'");
-  await pool.query("DELETE FROM users WHERE username LIKE 'zzex\\_%'");   // cascades sessions → exercises → sets
+  await pool.query("DELETE FROM users WHERE username LIKE 'zzex\\_%'"); // cascades sessions → exercises → sets
 }
 
 describe('exercise rename (integration, real test DB)', { skip }, () => {
   before(async () => {
-    await cleanup();   // leftovers from a crashed run
+    await cleanup(); // leftovers from a crashed run
     ({ id: userId, token } = await makeUser(`zzex_user_${tag}`));
     for (const n of ['alpha', 'beta', 'gamma']) {
       await pool.query('INSERT INTO exercises (name) VALUES ($1)', [N(n)]);
@@ -40,12 +41,13 @@ describe('exercise rename (integration, real test DB)', { skip }, () => {
     // A finished workout that logged "alpha" — its name must survive renames.
     await pool.query(
       "INSERT INTO sessions (id, started_at, finished_at, user_id) VALUES ($1, '2026-01-01T10:00:00Z', '2026-01-01T11:00:00Z', $2)",
-      [sessId, userId]
+      [sessId, userId],
     );
-    await pool.query(
-      'INSERT INTO session_exercises (id, session_id, name, position) VALUES ($1, $2, $3, 0)',
-      [`${sessId}_ex`, sessId, N('alpha')]
-    );
+    await pool.query('INSERT INTO session_exercises (id, session_id, name, position) VALUES ($1, $2, $3, 0)', [
+      `${sessId}_ex`,
+      sessId,
+      N('alpha'),
+    ]);
   });
 
   after(async () => {
@@ -54,7 +56,9 @@ describe('exercise rename (integration, real test DB)', { skip }, () => {
   });
 
   test('401 without a token', async () => {
-    const res = await request(app).patch('/api/exercises/' + encodeURIComponent(N('alpha'))).send({ name: N('x') });
+    const res = await request(app)
+      .patch('/api/exercises/' + encodeURIComponent(N('alpha')))
+      .send({ name: N('x') });
     assert.strictEqual(res.status, 401);
     assert.ok((await libNames()).includes(N('alpha')));
   });
@@ -111,9 +115,12 @@ describe('exercise rename (integration, real test DB)', { skip }, () => {
     // and the owner's history API still reports the original name
     const api = await request(app).get('/api/sessions').set('Authorization', `Bearer ${token}`);
     assert.strictEqual(api.status, 200);
-    const s = api.body.find(x => x.id === sessId);
+    const s = api.body.find((x) => x.id === sessId);
     assert.ok(s, 'session should be listed');
-    assert.deepStrictEqual(s.exercises.map(e => e.name), [N('alpha')]);
+    assert.deepStrictEqual(
+      s.exercises.map((e) => e.name),
+      [N('alpha')],
+    );
   });
 
   test('the old name is now free: renaming it again is a 404', async () => {

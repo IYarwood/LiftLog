@@ -21,10 +21,20 @@ afterEach(() => mock.restoreAll());
 
 const migration = fs.readFileSync(path.resolve(__dirname, '../migrations/2026-12-07-muscle-groups.sql'), 'utf8');
 // [name, group] pairs from the migration's VALUES list.
-const mapping = [...migration.replace(/--.*$/gm, '').matchAll(/\('([^']+)',\s*'([^']+)'\)/g)].map(m => [m[1], m[2]]);
+const mapping = [...migration.replace(/--.*$/gm, '').matchAll(/\('([^']+)',\s*'([^']+)'\)/g)].map((m) => [m[1], m[2]]);
 
 test('the fixed list, in display order', () => {
-  assert.deepStrictEqual(MUSCLE_GROUPS, ['chest', 'back', 'shoulders', 'arms', 'quads', 'hams/glutes', 'core', 'cardio', 'misc']);
+  assert.deepStrictEqual(MUSCLE_GROUPS, [
+    'chest',
+    'back',
+    'shoulders',
+    'arms',
+    'quads',
+    'hams/glutes',
+    'core',
+    'cardio',
+    'misc',
+  ]);
 });
 
 test('parseMuscleGroup: absent, null, valid (any case / padding), invalid', () => {
@@ -40,11 +50,17 @@ test('parseMuscleGroup: absent, null, valid (any case / padding), invalid', () =
 test('migration CHECK constraint lists exactly the same groups (cardio added by the cardio migration)', () => {
   const m = /CHECK \(muscle_group IN \(([^)]*)\)\)/.exec(migration);
   assert.ok(m, 'CHECK constraint present');
-  assert.deepStrictEqual(m[1].split(',').map(x => x.trim().replace(/'/g, '')), MUSCLE_GROUPS.filter(g => g !== 'cardio'));
+  assert.deepStrictEqual(
+    m[1].split(',').map((x) => x.trim().replace(/'/g, '')),
+    MUSCLE_GROUPS.filter((g) => g !== 'cardio'),
+  );
   const cardio = fs.readFileSync(path.resolve(__dirname, '../migrations/2026-12-11-cardio.sql'), 'utf8');
   const c = /'exercises_muscle_group_check',\s*\$l\$\(([^)]*)\)\$l\$/.exec(cardio);
   assert.ok(c, 'the cardio migration widens the CHECK');
-  assert.deepStrictEqual(c[1].split(',').map(x => x.trim().replace(/'/g, '')), MUSCLE_GROUPS);
+  assert.deepStrictEqual(
+    c[1].split(',').map((x) => x.trim().replace(/'/g, '')),
+    MUSCLE_GROUPS,
+  );
 });
 
 test('mapping: keys lower-case, trimmed and unique; every group valid and not misc', () => {
@@ -81,16 +97,29 @@ test('migration backfill only fills NULLs and matches case-insensitively', () =>
 
 // ─── API (mocked DB) ──────────────────────────────────────────────────────────
 test('GET /api/exercises keeps the plain name list', async () => {
-  mock.method(pool, 'query', async () => ({ rows: [{ name: 'Bench', muscle_group: 'chest' }, { name: 'Sled', muscle_group: null }] }));
+  mock.method(pool, 'query', async () => ({
+    rows: [
+      { name: 'Bench', muscle_group: 'chest' },
+      { name: 'Sled', muscle_group: null },
+    ],
+  }));
   const res = await auth(request(app).get('/api/exercises'));
   assert.deepStrictEqual(res.body, ['Bench', 'Sled']);
 });
 
 test('GET /api/exercises?groups=1 returns { name, group } (null = no group)', async () => {
-  mock.method(pool, 'query', async () => ({ rows: [{ name: 'Bench', muscle_group: 'chest' }, { name: 'Sled', muscle_group: null }] }));
+  mock.method(pool, 'query', async () => ({
+    rows: [
+      { name: 'Bench', muscle_group: 'chest' },
+      { name: 'Sled', muscle_group: null },
+    ],
+  }));
   const res = await auth(request(app).get('/api/exercises?groups=1'));
   assert.strictEqual(res.status, 200);
-  assert.deepStrictEqual(res.body, [{ name: 'Bench', group: 'chest', tracks: 'reps_weight' }, { name: 'Sled', group: null, tracks: 'reps_weight' }]);
+  assert.deepStrictEqual(res.body, [
+    { name: 'Bench', group: 'chest', tracks: 'reps_weight' },
+    { name: 'Sled', group: null, tracks: 'reps_weight' },
+  ]);
 });
 
 for (const q of ['?groups=0', '?groups=false', '?groups=']) {
@@ -103,7 +132,10 @@ for (const q of ['?groups=0', '?groups=false', '?groups=']) {
 
 test('POST /api/exercises with a group stores it (normalised) and returns it', async () => {
   let captured;
-  mock.method(pool, 'query', async (sql, params) => { captured = params; return { rows: [{ name: params[0], muscle_group: params[1] }] }; });
+  mock.method(pool, 'query', async (sql, params) => {
+    captured = params;
+    return { rows: [{ name: params[0], muscle_group: params[1] }] };
+  });
   const res = await auth(request(app).post('/api/exercises')).send({ name: 'seal row', group: 'BACK' });
   assert.strictEqual(res.status, 200);
   assert.deepStrictEqual(captured, ['Seal Row', 'back', null, null]);
@@ -138,7 +170,7 @@ test('PATCH /api/exercises/:name with a group sets name and group together', asy
   const res = await auth(request(app).patch('/api/exercises/Leg%20Press')).send({ name: 'Leg Press', group: 'quads' });
   assert.strictEqual(res.status, 200);
   assert.deepStrictEqual(res.body, { ok: true, name: 'Leg Press', group: 'quads', tracks: 'reps_weight' });
-  const upd = calls.find(c => /UPDATE/.test(c.sql));
+  const upd = calls.find((c) => /UPDATE/.test(c.sql));
   assert.match(upd.sql, /SET name = \$1, muscle_group = \$3/);
   assert.deepStrictEqual(upd.params, ['Leg Press', 3, 'quads']);
 });
@@ -147,7 +179,10 @@ test('PATCH /api/exercises/:name with group null clears it', async () => {
   let upd;
   mock.method(pool, 'query', async (sql, params) => {
     if (/SELECT id FROM exercises/.test(sql)) return { rows: [{ id: 3 }] };
-    if (/UPDATE/.test(sql)) { upd = params; return { rows: [{ muscle_group: null }], rowCount: 1 }; }
+    if (/UPDATE/.test(sql)) {
+      upd = params;
+      return { rows: [{ muscle_group: null }], rowCount: 1 };
+    }
     return { rows: [] };
   });
   const res = await auth(request(app).patch('/api/exercises/Sled')).send({ name: 'Sled', group: null });
@@ -162,7 +197,9 @@ test('PATCH /api/exercises/:name with only { group } keeps the stored name exact
     calls.push({ sql, params });
     return { rows: [{ name: params[0], muscle_group: params[1] }], rowCount: 1 };
   });
-  const res = await auth(request(app).patch('/api/exercises/' + encodeURIComponent('leg curl'))).send({ group: 'hams/glutes' });
+  const res = await auth(request(app).patch('/api/exercises/' + encodeURIComponent('leg curl'))).send({
+    group: 'hams/glutes',
+  });
   assert.strictEqual(res.status, 200);
   assert.deepStrictEqual(res.body, { ok: true, name: 'leg curl', group: 'hams/glutes', tracks: 'reps_weight' });
   assert.strictEqual(calls.length, 1);
@@ -172,9 +209,9 @@ test('PATCH /api/exercises/:name with only { group } keeps the stored name exact
 });
 
 test('PATCH /api/exercises/:name with only { group: null } clears it; unknown name is 404', async () => {
-  mock.method(pool, 'query', async (sql, params) => (params[0] === 'Gone'
-    ? { rows: [], rowCount: 0 }
-    : { rows: [{ name: params[0], muscle_group: null }], rowCount: 1 }));
+  mock.method(pool, 'query', async (sql, params) =>
+    params[0] === 'Gone' ? { rows: [], rowCount: 0 } : { rows: [{ name: params[0], muscle_group: null }], rowCount: 1 },
+  );
   let res = await auth(request(app).patch('/api/exercises/Sled')).send({ group: null });
   assert.deepStrictEqual(res.body, { ok: true, name: 'Sled', group: null, tracks: 'reps_weight' });
   res = await auth(request(app).patch('/api/exercises/Gone')).send({ group: 'core' });

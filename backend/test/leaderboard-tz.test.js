@@ -14,11 +14,15 @@ test('checkTimezone accepts IANA zones', () => {
 
 test('checkTimezone rejects anything else with a clear message', () => {
   for (const tz of ['Not/AZone', 'America/NewYork', 'EST+5', ' UTC', '', '   ', undefined]) {
-    assert.throws(() => checkTimezone(tz), (err) => {
-      assert.match(err.message, /Invalid LEADERBOARD_TZ/);
-      assert.match(err.message, /IANA/);
-      return true;
-    }, String(tz));
+    assert.throws(
+      () => checkTimezone(tz),
+      (err) => {
+        assert.match(err.message, /Invalid LEADERBOARD_TZ/);
+        assert.match(err.message, /IANA/);
+        return true;
+      },
+      String(tz),
+    );
   }
 });
 
@@ -41,6 +45,6 @@ test('the server refuses to start with an invalid LEADERBOARD_TZ', () => {
 });
 
 test('the server starts with a valid LEADERBOARD_TZ', () => {
-  const r = startServer('Europe/Berlin');   // killed by the timeout once it is up
+  const r = startServer('Europe/Berlin'); // killed by the timeout once it is up
   assert.match(r.stdout, /LiftLog API running on port/, r.stderr);
 });

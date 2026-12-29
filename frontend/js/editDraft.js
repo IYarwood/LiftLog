@@ -19,10 +19,12 @@ const norm = fieldNumber;
 export function makeDraft(session) {
   return {
     ...session,
-    exercises: (session.exercises || []).map(ex => ({
+    exercises: (session.exercises || []).map((ex) => ({
       ...ex,
       // Drop sets (js/drops.js) are copied with their set.
-      sets: (ex.sets || []).map(s => (Array.isArray(s.drops) ? { ...s, drops: s.drops.map(d => ({ ...d })) } : { ...s })),
+      sets: (ex.sets || []).map((s) =>
+        Array.isArray(s.drops) ? { ...s, drops: s.drops.map((d) => ({ ...d })) } : { ...s },
+      ),
     })),
   };
 }
@@ -44,9 +46,15 @@ export function draftChanges(original, draft) {
   const orig = new Map();
   // A set's drops are rows like it (same fields, same rules), plus: a drop
   // needs its reps (a timed one its time) — "Enter the drop's reps or delete it".
-  const rows = (ex) => (ex.sets || []).flatMap(s => [s, ...(Array.isArray(s.drops) ? s.drops.map(d => ({ ...d, isDrop: true })) : [])]);
+  const rows = (ex) =>
+    (ex.sets || []).flatMap((s) => [
+      s,
+      ...(Array.isArray(s.drops) ? s.drops.map((d) => ({ ...d, isDrop: true })) : []),
+    ]);
   for (const ex of original.exercises || []) for (const s of rows(ex)) orig.set(s.id, s);
-  const patches = [], invalid = [], removes = [];
+  const patches = [],
+    invalid = [],
+    removes = [];
   for (const ex of draft.exercises || []) {
     for (const s of rows(ex)) {
       const o = orig.get(s.id) || { reps: null, weight: null, duration: null, distance: null, incline: null };
@@ -55,11 +63,20 @@ export function draftChanges(original, draft) {
       const cardio = ex.tracks === 'cardio';
       for (const f of fieldsOf(ex.tracks)) {
         const err = setFieldError(f, s[f], cardio ? ex.unit : undefined);
-        if (err) { errors.push(err); continue; }
+        if (err) {
+          errors.push(err);
+          continue;
+        }
         if (norm(f, s[f]) === norm(f, o[f])) continue;
         if (isBlank(f, s[f])) {
-          if (f === 'distance' || f === 'incline') { fields[f] = null; continue; }
-          errors.push(cardio && f === 'duration' ? 'Enter a time or delete the interval.' : 'Enter a value or delete the set.'); continue;
+          if (f === 'distance' || f === 'incline') {
+            fields[f] = null;
+            continue;
+          }
+          errors.push(
+            cardio && f === 'duration' ? 'Enter a time or delete the interval.' : 'Enter a value or delete the set.',
+          );
+          continue;
         }
         fields[f] = norm(f, s[f]);
       }
@@ -68,8 +85,16 @@ export function draftChanges(original, draft) {
         if (!(norm(main, s[main]) > 0) && !setFieldError(main, s[main])) {
           // Never logged (an "↓ add drop" left empty): delete it. A LOGGED drop
           // cleared or zeroed is fixed or deleted by the user, never silently.
-          if (!(norm(main, o[main]) > 0)) { removes.push({ exId: ex.id, setId: s.id }); continue; }
-          invalid.push({ exId: ex.id, setId: s.id, message: main === 'duration' ? "Enter the drop's time or delete it." : "Enter the drop's reps or delete it." });
+          if (!(norm(main, o[main]) > 0)) {
+            removes.push({ exId: ex.id, setId: s.id });
+            continue;
+          }
+          invalid.push({
+            exId: ex.id,
+            setId: s.id,
+            message:
+              main === 'duration' ? "Enter the drop's time or delete it." : "Enter the drop's reps or delete it.",
+          });
           continue;
         }
       }

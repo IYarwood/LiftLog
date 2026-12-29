@@ -17,7 +17,8 @@ const pool = require('../src/db/pool');
 const app = require('../src/app');
 
 const MIGRATION = fs.readFileSync(
-  path.resolve(__dirname, '../migrations/2026-11-22-exercise-name-ci-unique.sql'), 'utf8'
+  path.resolve(__dirname, '../migrations/2026-11-22-exercise-name-ci-unique.sql'),
+  'utf8',
 );
 
 const tag = Math.random().toString(36).slice(2, 8);
@@ -25,16 +26,14 @@ const tag = Math.random().toString(36).slice(2, 8);
 const N = (s) => `Zzdup_${tag}_${s}`;
 let token;
 
-const add = (name) => request(app)
-  .post('/api/exercises')
-  .set('Authorization', `Bearer ${token}`)
-  .send({ name });
-const rename = (from, to) => request(app)
-  .patch('/api/exercises/' + encodeURIComponent(from))
-  .set('Authorization', `Bearer ${token}`)
-  .send({ name: to });
+const add = (name) => request(app).post('/api/exercises').set('Authorization', `Bearer ${token}`).send({ name });
+const rename = (from, to) =>
+  request(app)
+    .patch('/api/exercises/' + encodeURIComponent(from))
+    .set('Authorization', `Bearer ${token}`)
+    .send({ name: to });
 const libNames = async () =>
-  (await pool.query("SELECT name FROM exercises WHERE name ILIKE 'zzdup\\_%' ORDER BY name")).rows.map(r => r.name);
+  (await pool.query("SELECT name FROM exercises WHERE name ILIKE 'zzdup\\_%' ORDER BY name")).rows.map((r) => r.name);
 
 async function cleanup() {
   await pool.query("DELETE FROM exercises WHERE name ILIKE 'zzdup\\_%'");
@@ -54,7 +53,7 @@ describe('case-insensitive exercise names (integration, real test DB)', { skip }
 
   test('the case-insensitive unique index exists', async () => {
     const r = await pool.query(
-      "SELECT indexdef FROM pg_indexes WHERE tablename = 'exercises' AND indexname = 'idx_exercises_name_lower'"
+      "SELECT indexdef FROM pg_indexes WHERE tablename = 'exercises' AND indexname = 'idx_exercises_name_lower'",
     );
     assert.strictEqual(r.rows.length, 1, 'run migrations/2026-11-22-exercise-name-ci-unique.sql on the test DB');
     assert.match(r.rows[0].indexdef, /UNIQUE INDEX .* \(lower\(name\)\)/);
@@ -87,12 +86,12 @@ describe('case-insensitive exercise names (integration, real test DB)', { skip }
 
   test('racing case-variant creates → exactly one row, one 200, rest 409', async () => {
     const variants = ['race', 'Race', 'RACE', 'rAce', 'raCe', 'racE', 'RAce', 'rACE'].map(N);
-    const results = await Promise.all(variants.map(v => add(v)));
-    const ok = results.filter(r => r.status === 200);
-    const conflict = results.filter(r => r.status === 409);
-    assert.strictEqual(ok.length, 1, `statuses: ${results.map(r => r.status)}`);
+    const results = await Promise.all(variants.map((v) => add(v)));
+    const ok = results.filter((r) => r.status === 200);
+    const conflict = results.filter((r) => r.status === 409);
+    assert.strictEqual(ok.length, 1, `statuses: ${results.map((r) => r.status)}`);
     assert.strictEqual(conflict.length, variants.length - 1);
-    const rows = (await libNames()).filter(n => n.toLowerCase() === N('race').toLowerCase());
+    const rows = (await libNames()).filter((n) => n.toLowerCase() === N('race').toLowerCase());
     assert.deepStrictEqual(rows, [ok[0].body.name]);
     for (const r of conflict) {
       // null only if the row vanished between insert and lookup, which can't happen here
@@ -103,11 +102,11 @@ describe('case-insensitive exercise names (integration, real test DB)', { skip }
   test('the database itself rejects a case variant (23505), bypassing the API', async () => {
     await assert.rejects(
       pool.query('INSERT INTO exercises (name) VALUES ($1)', [N('SQUAT')]),
-      (err) => err.code === '23505' && /idx_exercises_name_lower/.test(err.constraint || err.message)
+      (err) => err.code === '23505' && /idx_exercises_name_lower/.test(err.constraint || err.message),
     );
     await assert.rejects(
-      pool.query("UPDATE exercises SET name = $1 WHERE name = $2", [N('RACE'), N('Squat')]),
-      (err) => err.code === '23505'
+      pool.query('UPDATE exercises SET name = $1 WHERE name = $2', [N('RACE'), N('Squat')]),
+      (err) => err.code === '23505',
     );
   });
 
@@ -123,9 +122,9 @@ describe('case-insensitive exercise names (integration, real test DB)', { skip }
     await add(N('one'));
     await add(N('two'));
     const results = await Promise.all([rename(N('one'), N('target')), rename(N('two'), N('TARGET'))]);
-    const statuses = results.map(r => r.status).sort();
+    const statuses = results.map((r) => r.status).sort();
     assert.deepStrictEqual(statuses, [200, 409]);
-    const rows = (await libNames()).filter(n => n.toLowerCase() === N('target').toLowerCase());
+    const rows = (await libNames()).filter((n) => n.toLowerCase() === N('target').toLowerCase());
     assert.strictEqual(rows.length, 1);
   });
 
@@ -159,7 +158,7 @@ describe('case-insensitive exercise names (integration, real test DB)', { skip }
     await pool.query(MIGRATION);
     await pool.query(MIGRATION);
     const r = await pool.query(
-      "SELECT count(*)::int AS n FROM pg_indexes WHERE tablename = 'exercises' AND indexname = 'idx_exercises_name_lower'"
+      "SELECT count(*)::int AS n FROM pg_indexes WHERE tablename = 'exercises' AND indexname = 'idx_exercises_name_lower'",
     );
     assert.strictEqual(r.rows[0].n, 1);
   });
@@ -181,7 +180,7 @@ describe('case-insensitive exercise names (integration, real test DB)', { skip }
       client.release();
     }
     const r = await pool.query(
-      "SELECT count(*)::int AS n FROM pg_indexes WHERE indexname = 'idx_exercises_name_lower'"
+      "SELECT count(*)::int AS n FROM pg_indexes WHERE indexname = 'idx_exercises_name_lower'",
     );
     assert.strictEqual(r.rows[0].n, 1, 'index must survive the rolled-back simulation');
   });

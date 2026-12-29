@@ -3,7 +3,22 @@
 // Limits match the server (backend/src/validation/plan.js).
 import { setFieldNumber } from './setFields.js?v=dev';
 import { normalizeGroups, supersetUnits } from './supersets.js?v=dev';
-import { isTimed, isCardio, hasWeight, parseDuration, fmtSecs, guessTracks, guessUnit, unitOf, UNITS, fmtDistUnit, fmtIncline, MAX_DISTANCE, MAX_INCLINE, PLAN_DURATION } from './timed.js?v=dev';
+import {
+  isTimed,
+  isCardio,
+  hasWeight,
+  parseDuration,
+  fmtSecs,
+  guessTracks,
+  guessUnit,
+  unitOf,
+  UNITS,
+  fmtDistUnit,
+  fmtIncline,
+  MAX_DISTANCE,
+  MAX_INCLINE,
+  PLAN_DURATION,
+} from './timed.js?v=dev';
 import { splitDropWords, planDropsFor, fmtPlanDrops, dropsOnText, dropsOf, canDrop } from './drops.js?v=dev';
 
 export const PLAN_LIMITS = { sets: [1, 20], reps: [1, 100] };
@@ -35,7 +50,7 @@ export function setSaveValues(s, carry = null, tracks = 'reps_weight') {
   if (weight === null && carry > 0 && reps > 0) weight = carry;
   if (s.targetReps != null) weight = weight ?? s.targetWeight ?? null;
   reps = reps ?? 0;
-  weight = Math.round((weight ?? 0) * 100) / 100;   // what NUMERIC(6,2) stores
+  weight = Math.round((weight ?? 0) * 100) / 100; // what NUMERIC(6,2) stores
   return reps > 0 || weight > 0 ? { reps, weight } : null;
 }
 function cardioSaveValues(s) {
@@ -44,7 +59,11 @@ function cardioSaveValues(s) {
   if (!(d > 0)) return null;
   const x = setFieldNumber(s.distance) ?? s.targetDistance ?? null;
   const inc = setFieldNumber(s.incline) ?? s.targetIncline ?? null;
-  return { duration: d, distance: x === null ? null : Math.round(x * 100) / 100, incline: inc === null ? null : Math.round(inc * 10) / 10 };
+  return {
+    duration: d,
+    distance: x === null ? null : Math.round(x * 100) / 100,
+    incline: inc === null ? null : Math.round(inc * 10) / 10,
+  };
 }
 // A timed planned row may have a target weight but no target time (an older
 // reps plan for an exercise that now tracks time): the weight still counts.
@@ -64,8 +83,11 @@ function timedSaveValues(s, carry, tracks) {
 // weight, typed or saved, once unfilled planned rows are dropped? Same rule as
 // the server's 409 empty_workout on PATCH /finish.
 export function hasLoggedSet(session) {
-  return (finishedCopy(session).exercises || []).some(ex =>
-    (ex.sets || []).some(st => setFieldNumber(st.reps) > 0 || setFieldNumber(st.weight) > 0 || parseDuration(st.duration) > 0));
+  return (finishedCopy(session).exercises || []).some((ex) =>
+    (ex.sets || []).some(
+      (st) => setFieldNumber(st.reps) > 0 || setFieldNumber(st.weight) > 0 || parseDuration(st.duration) > 0,
+    ),
+  );
 }
 
 // "1 set", "2 sets", "0 exercises".
@@ -86,14 +108,18 @@ export function plural(n, word) {
 //     no time is dropped.
 //  3. a superset left with one exercise by that is no longer a superset.
 export function finishedCopy(session) {
-  const exercises = (session.exercises || []).flatMap(ex => {
-      const before = ex.sets || [];
-      const timed = isTimed(ex.tracks);
-      const sets = before.map(st => {
+  const exercises = (session.exercises || []).flatMap((ex) => {
+    const before = ex.sets || [];
+    const timed = isTimed(ex.tracks);
+    const sets = before
+      .map((st) => {
         if (st.savedAt) return st;
         // An untouched planned set whose drop has reps (a time) typed is done
         // as planned (the server's finish step 1e): it takes its targets.
-        if (!isCardio(ex.tracks) && dropsOf(st).some(d => (timed ? parseDuration(d.duration) > 0 : setFieldNumber(d.reps) > 0))) {
+        if (
+          !isCardio(ex.tracks) &&
+          dropsOf(st).some((d) => (timed ? parseDuration(d.duration) > 0 : setFieldNumber(d.reps) > 0))
+        ) {
           if (timed && st.targetDuration != null && !(parseDuration(st.duration) > 0)) {
             return { ...st, duration: st.targetDuration, weight: setFieldNumber(st.weight) ?? st.targetWeight ?? null };
           }
@@ -103,9 +129,16 @@ export function finishedCopy(session) {
         }
         const w = setFieldNumber(st.weight);
         if (isCardio(ex.tracks)) {
-          const d = parseDuration(st.duration), x = setFieldNumber(st.distance), inc = setFieldNumber(st.incline);
+          const d = parseDuration(st.duration),
+            x = setFieldNumber(st.distance),
+            inc = setFieldNumber(st.incline);
           if (st.targetDuration == null || (d === null && x === null && inc === null)) return st;
-          return { ...st, duration: d ?? st.targetDuration, distance: x ?? st.targetDistance ?? null, incline: inc ?? st.targetIncline ?? null };
+          return {
+            ...st,
+            duration: d ?? st.targetDuration,
+            distance: x ?? st.targetDistance ?? null,
+            incline: inc ?? st.targetIncline ?? null,
+          };
         }
         if (st.targetDuration != null) {
           const d = parseDuration(st.duration);
@@ -116,11 +149,17 @@ export function finishedCopy(session) {
         const r = setFieldNumber(st.reps);
         if ((r === null) === (w === null)) return st;
         return { ...st, reps: r ?? st.targetReps, weight: w ?? st.targetWeight ?? 0 };
-      }).filter(st => st.savedAt || setFieldNumber(st.reps) > 0 || parseDuration(st.duration) > 0 ||
-        (!timed && setFieldNumber(st.weight) > 0))
-        .map(st => (dropsOf(st).length ? { ...st, drops: finishedDrops(st.drops, timed) } : st));
-      return before.length && !sets.length ? [] : [{ ...ex, sets }];
-    });
+      })
+      .filter(
+        (st) =>
+          st.savedAt ||
+          setFieldNumber(st.reps) > 0 ||
+          parseDuration(st.duration) > 0 ||
+          (!timed && setFieldNumber(st.weight) > 0),
+      )
+      .map((st) => (dropsOf(st).length ? { ...st, drops: finishedDrops(st.drops, timed) } : st));
+    return before.length && !sets.length ? [] : [{ ...ex, sets }];
+  });
   normalizeGroups(exercises, () => null);
   for (const ex of exercises) if (ex.supersetId == null) delete ex.supersetId;
   return { ...session, exercises };
@@ -130,7 +169,7 @@ export function finishedCopy(session) {
 // (a time) typed and no weight takes its target weight; one with no reps
 // (time) is dropped, saved ones stay. (Planned drop reps fill like a set's.)
 function finishedDrops(drops, timed) {
-  const out = drops.map(d => {
+  const out = drops.map((d) => {
     if (d.savedAt) return d;
     const w = setFieldNumber(d.weight);
     if (timed) {
@@ -142,7 +181,7 @@ function finishedDrops(drops, timed) {
     if (r === null && w !== null && d.targetReps != null) return { ...d, reps: d.targetReps };
     return r > 0 && w === null && d.targetWeight != null ? { ...d, weight: d.targetWeight } : d;
   });
-  const kept = out.filter(d => d.savedAt || (timed ? parseDuration(d.duration) > 0 : setFieldNumber(d.reps) > 0));
+  const kept = out.filter((d) => d.savedAt || (timed ? parseDuration(d.duration) > 0 : setFieldNumber(d.reps) > 0));
   return kept.length ? kept : undefined;
 }
 
@@ -165,19 +204,25 @@ export function stepTarget(field, val, delta) {
 // One exercise's target (reps, or a timed one's "0:30"); '—' when it has
 // neither (an older reps plan for an exercise that now tracks time).
 const noTarget = (ex) => (ex.duration == null || ex.duration === '') && (ex.reps == null || ex.reps === '');
-const targetPart = (ex) => (ex.duration != null && ex.duration !== '' ? fmtSecs(parseDuration(ex.duration))
-  : noTarget(ex) ? '—' : ex.reps);
+const targetPart = (ex) =>
+  ex.duration != null && ex.duration !== '' ? fmtSecs(parseDuration(ex.duration)) : noTarget(ex) ? '—' : ex.reps;
 // A cardio interval target: "20:00 · 1.5 mi · 8%".
 // A 0% incline is left out (it's the default: nothing to say).
 export function fmtInterval(iv, unit) {
-  return [fmtSecs(parseDuration(iv.duration)), fmtDistUnit(iv.distance, unit), Number(iv.incline) > 0 ? fmtIncline(iv.incline) : ''].filter(Boolean).join(' · ');
+  return [
+    fmtSecs(parseDuration(iv.duration)),
+    fmtDistUnit(iv.distance, unit),
+    Number(iv.incline) > 0 ? fmtIncline(iv.incline) : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 // A cardio plan exercise's intervals: "30:00 · 2 mi · 12%", or joined with
 // " → " ("5:00 → 20:00 · 8%"); the same interval N times: "3 × 5:00 · 0.5 mi".
 export function fmtIntervals(intervals, unit) {
-  const parts = (intervals || []).map(iv => fmtInterval(iv, unit));
+  const parts = (intervals || []).map((iv) => fmtInterval(iv, unit));
   if (!parts.length) return '—';
-  if (parts.length > 1 && parts.every(p => p === parts[0])) return `${parts.length} × ${parts[0]}`;
+  if (parts.length > 1 && parts.every((p) => p === parts[0])) return `${parts.length} × ${parts[0]}`;
   return parts.join(' → ');
 }
 // "4 × 8" plus " @ 225 lb" when a target weight is set; timed "3 × 0:30 @ 10 lb";
@@ -217,17 +262,26 @@ export function relativeDay(iso, today = localISODate()) {
 // weight. The live card ("target 4 rounds · 8 @ 135 + 8") and the plan line
 // ("4 × 8 @ 135 + 8") both use it.
 export function supersetParts(items) {
-  return items.map(e => !e ? '—'
-    : Array.isArray(e.intervals) ? (e.intervals.length ? fmtInterval(e.intervals[0], e.unit) : '—')
-    : e.distance != null || e.incline != null ? fmtInterval(e, e.unit)
-    : `${targetPart(e)}${e.weight != null && e.weight !== '' ? ` @ ${Number(e.weight)}` : ''}${dropsOf(e).length ? ' ' + fmtPlanDrops(e.drops, e.duration != null && e.duration !== '') : ''}`).join(' + ');
+  return items
+    .map((e) =>
+      !e
+        ? '—'
+        : Array.isArray(e.intervals)
+          ? e.intervals.length
+            ? fmtInterval(e.intervals[0], e.unit)
+            : '—'
+          : e.distance != null || e.incline != null
+            ? fmtInterval(e, e.unit)
+            : `${targetPart(e)}${e.weight != null && e.weight !== '' ? ` @ ${Number(e.weight)}` : ''}${dropsOf(e).length ? ' ' + fmtPlanDrops(e.drops, e.duration != null && e.duration !== '') : ''}`,
+    )
+    .join(' + ');
 }
 // A plan's superset as one line: "4 × 8 @ 135 + 8" (rounds × each part).
 // Rounds differ (old data only; the editor keeps one rounds count): each
 // exercise's own target, joined.
 export function fmtSupersetTarget(exs) {
-  const sets = exs.map(e => String(e.sets));
-  if (!sets.every(x => x === sets[0])) return exs.map(fmtTarget).join(' + ');
+  const sets = exs.map((e) => String(e.sets));
+  if (!sets.every((x) => x === sets[0])) return exs.map(fmtTarget).join(' + ');
   return `${sets[0]} × ${supersetParts(exs)}`;
 }
 
@@ -235,28 +289,47 @@ export function fmtSupersetTarget(exs) {
 // superset (names joined with " + ") or exercise. Plan exercises carry
 // `superset` (the server's group number).
 export function planLines(exercises) {
-  return supersetUnits(exercises || [], 'superset').map(u => u.group
-    ? { name: u.exercises.map(e => e.name).join(' + '), target: fmtSupersetTarget(u.exercises), superset: true }
-    : { name: u.exercises[0].name, target: fmtTarget(u.exercises[0]), superset: false, ...planDropsLine(u.exercises[0]) });
+  return supersetUnits(exercises || [], 'superset').map((u) =>
+    u.group
+      ? { name: u.exercises.map((e) => e.name).join(' + '), target: fmtSupersetTarget(u.exercises), superset: true }
+      : {
+          name: u.exercises[0].name,
+          target: fmtTarget(u.exercises[0]),
+          superset: false,
+          ...planDropsLine(u.exercises[0]),
+        },
+  );
 }
 // A plan exercise's drops for its line: { drops: "↓ 4 @ 135 ↓ 4 @ 115",
 // dropsWhere: "on every set" (only when not the default last set) }, or {}.
 export function planDropsLine(e) {
   if (!dropsOf(e).length) return {};
-  return { drops: fmtPlanDrops(e.drops, e.duration != null && e.duration !== ''), ...(e.dropsOn === 'every' ? { dropsWhere: 'on every set' } : {}) };
+  return {
+    drops: fmtPlanDrops(e.drops, e.duration != null && e.duration !== ''),
+    ...(e.dropsOn === 'every' ? { dropsWhere: 'on every set' } : {}),
+  };
 }
 // The add button's echo of a parsed line's drops: " ↓ 4 @ 135 on the last set".
 export function parsedDropsText(exercises) {
-  return exercises.filter(e => dropsOf(e).length)
-    .map(e => ` ${fmtPlanDrops(e.drops, e.duration != null)} ${e.dropsOn === 'every' ? 'on every set' : 'on the last set'}${exercises.length > 1 ? ` (${e.name})` : ''}`).join(';');
+  return exercises
+    .filter((e) => dropsOf(e).length)
+    .map(
+      (e) =>
+        ` ${fmtPlanDrops(e.drops, e.duration != null)} ${e.dropsOn === 'every' ? 'on every set' : 'on the last set'}${exercises.length > 1 ? ` (${e.name})` : ''}`,
+    )
+    .join(';');
 }
 
 // Library lookup that forgives case, punctuation and a plural "s":
 // "pushups" / "Push ups" -> "Push-Up".
-const looseKey = (n) => String(n).toLowerCase().replace(/[^a-z0-9]/g, '').replace(/s$/, '');
+const looseKey = (n) =>
+  String(n)
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+    .replace(/s$/, '');
 export function matchExerciseName(name, library = []) {
   const k = looseKey(name);
-  return library.find(x => looseKey(x) === k) || String(name).trim().replace(/\s+/g, ' ');
+  return library.find((x) => looseKey(x) === k) || String(name).trim().replace(/\s+/g, ' ');
 }
 
 // A typed plan line -> { exercises: [{ name, sets, reps, weight }], superset }
@@ -301,12 +374,14 @@ function parseWithDrops(text, library, tracksFor, unitFor) {
   if (!dw || !dw.any) return { result: parseLine(text, library, tracksFor, unitFor) };
   const r = parseLine(dw.text, library, tracksFor, unitFor);
   if (!r) return { result: null };
-  const per = dw.drops.length === r.exercises.length ? dw.drops
-    : r.exercises.map((_, i) => (i === r.exercises.length - 1 ? dw.drops.flat() : []));
+  const per =
+    dw.drops.length === r.exercises.length
+      ? dw.drops
+      : r.exercises.map((_, i) => (i === r.exercises.length - 1 ? dw.drops.flat() : []));
   for (let i = 0; i < r.exercises.length; i++) {
     const e = r.exercises[i];
     if (!per[i] || !per[i].length) continue;
-    if (e.intervals || !canDrop(e.duration != null ? (e.tracks || 'time_weight') : 'reps_weight')) {
+    if (e.intervals || !canDrop(e.duration != null ? e.tracks || 'time_weight' : 'reps_weight')) {
       return { result: null, problem: 'drops need a weight (reps + lb or time + lb)' };
     }
     const drops = planDropsFor(e, per[i]);
@@ -318,7 +393,9 @@ function parseWithDrops(text, library, tracksFor, unitFor) {
   return { result: r };
 }
 function parseLine(text, library = [], tracksFor = () => undefined, unitFor = () => undefined) {
-  const t = String(text || '').trim().replace(/\s+/g, ' ');
+  const t = String(text || '')
+    .trim()
+    .replace(/\s+/g, ' ');
   if (!t) return null;
   const cardio = parseCardioLine(t, library, tracksFor, unitFor);
   if (cardio !== undefined) return cardio;
@@ -338,7 +415,7 @@ function parseLine(text, library = [], tracksFor = () => undefined, unitFor = ()
     // A superset has ONE rounds count: different set counts ("Dips 3x10 +
     // Pushups 4x12") take the larger, so the editor, the stored sets and the
     // plan line all agree.
-    const rounds = Math.max(...items.map(e => e.sets));
+    const rounds = Math.max(...items.map((e) => e.sets));
     const exercises = [];
     for (const e of items) {
       const name = matchExerciseName(e.name, library);
@@ -350,14 +427,15 @@ function parseLine(text, library = [], tracksFor = () => undefined, unitFor = ()
       const n = e.explicitTime ? parseDuration(e.target) : Number(e.target);
       if (timed) {
         if (!okTime(n)) return null;
-        const tracks = isTimed(known) && !(known === 'time' && e.weight != null) ? known : e.weight != null ? 'time_weight' : 'time';
+        const tracks =
+          isTimed(known) && !(known === 'time' && e.weight != null) ? known : e.weight != null ? 'time_weight' : 'time';
         exercises.push({ name, sets: rounds, reps: null, duration: n, weight: e.weight, tracks });
       } else {
         if (!okReps(n)) return null;
         exercises.push({ name, sets: rounds, reps: n, weight: e.weight });
       }
     }
-    const keys = exercises.map(e => e.name.toLowerCase());
+    const keys = exercises.map((e) => e.name.toLowerCase());
     if (new Set(keys).size !== keys.length) return null;
     return { exercises, superset: exercises.length > 1 };
   };
@@ -371,17 +449,25 @@ function parseLine(text, library = [], tracksFor = () => undefined, unitFor = ()
   // A: names joined by "+", one sets count, targets (and weights) joined by "+".
   const a = new RegExp(`^(.+?)\\s+(\\d+)${X}(${T}(?:\\s*\\+\\s*${T})*)${W_RE}$`, 'i').exec(t);
   if (a) {
-    const names = a[1].split('+').map(x => x.trim());
+    const names = a[1].split('+').map((x) => x.trim());
     const targets = a[3].split('+').map(tgt);
-    const ws = a[4] ? a[4].split('+').map(x => x.trim()) : a[5] ? [a[5]] : [];
+    const ws = a[4] ? a[4].split('+').map((x) => x.trim()) : a[5] ? [a[5]] : [];
     // A name holding its own "3x10" means format B ("Dips 3x10 + Pushups 3x10").
-    const ownTarget = names.some(n => new RegExp(`\\d${X}\\d`, 'i').test(n));
-    if (!ownTarget && names.every(Boolean) && (targets.length === names.length || targets.length === 1) &&
-        (ws.length <= 1 || ws.length === names.length)) {
-      const r = build(names.map((name, i) => ({
-        name, sets: Number(a[2]), ...(targets.length === 1 ? targets[0] : targets[i]),
-        weight: wNum(ws.length === 1 ? ws[0] : ws[i]),
-      })));
+    const ownTarget = names.some((n) => new RegExp(`\\d${X}\\d`, 'i').test(n));
+    if (
+      !ownTarget &&
+      names.every(Boolean) &&
+      (targets.length === names.length || targets.length === 1) &&
+      (ws.length <= 1 || ws.length === names.length)
+    ) {
+      const r = build(
+        names.map((name, i) => ({
+          name,
+          sets: Number(a[2]),
+          ...(targets.length === 1 ? targets[0] : targets[i]),
+          weight: wNum(ws.length === 1 ? ws[0] : ws[i]),
+        })),
+      );
       if (r) return r;
     }
   }
@@ -418,7 +504,18 @@ function tokTime(v) {
   if (m) return Number(m[1]);
   return parseDuration(t);
 }
-const UNIT_WORDS = { mi: 'mi', mile: 'mi', miles: 'mi', km: 'km', k: 'km', m: 'm', meter: 'm', meters: 'm', metre: 'm', metres: 'm' };
+const UNIT_WORDS = {
+  mi: 'mi',
+  mile: 'mi',
+  miles: 'mi',
+  km: 'km',
+  k: 'km',
+  m: 'm',
+  meter: 'm',
+  meters: 'm',
+  metre: 'm',
+  metres: 'm',
+};
 // One interval's text after its time: distance / incline in any order,
 // separated by spaces, commas, "@" or "·". { distance: [n, unit]|null, incline|null } or null.
 function intervalParts(rest) {
@@ -432,18 +529,30 @@ function intervalParts(rest) {
     return true;
   };
   // incline: "12%", "12% incline", "incline 12", "12 incline"
-  for (const re of [/\s(\d*\.?\d+)\s*%(?:\s*incline)?(?=\s)/i, /\sincline\s*(\d*\.?\d+)(?=\s)/i, /\s(\d*\.?\d+)\s*incline(?=\s)/i]) {
+  for (const re of [
+    /\s(\d*\.?\d+)\s*%(?:\s*incline)?(?=\s)/i,
+    /\sincline\s*(\d*\.?\d+)(?=\s)/i,
+    /\s(\d*\.?\d+)\s*incline(?=\s)/i,
+  ]) {
     if (out.incline !== null) break;
-    take(re, m => { out.incline = Number(m[1]); });
+    take(re, (m) => {
+      out.incline = Number(m[1]);
+    });
   }
-  if (!take(/\s(\d*\.?\d+|\d{1,3}(?:,\d{3})+)\s*(miles?|mi|km|k|meters?|metres?|m)(?=\s)/i, m => {
-    out.distance = [Number(m[1].replace(/,/g, '')), UNIT_WORDS[m[2].toLowerCase()]];
-  })) return null;
+  if (
+    !take(/\s(\d*\.?\d+|\d{1,3}(?:,\d{3})+)\s*(miles?|mi|km|k|meters?|metres?|m)(?=\s)/i, (m) => {
+      out.distance = [Number(m[1].replace(/,/g, '')), UNIT_WORDS[m[2].toLowerCase()]];
+    })
+  )
+    return null;
   return r.trim() ? null : out;
 }
 function parseCardioPart(p, library, tracksFor, unitFor) {
   // "Name [Nx]time rest [then time rest]..."
-  const m = /^(.+?)\s+(?:(\d+)\s*[x×*]\s*)?(\d+:\d{1,2}(?::\d{1,2})?|\d+\s*(?:min|mins|minutes?)\b|\d+\s*(?:s|secs?)\b)(.*)$/i.exec(p.trim());
+  const m =
+    /^(.+?)\s+(?:(\d+)\s*[x×*]\s*)?(\d+:\d{1,2}(?::\d{1,2})?|\d+\s*(?:min|mins|minutes?)\b|\d+\s*(?:s|secs?)\b)(.*)$/i.exec(
+      p.trim(),
+    );
   if (!m) return undefined;
   const name = matchExerciseName(m[1].trim(), library);
   const lib = tracksFor(name);
@@ -475,16 +584,26 @@ function parseCardioPart(p, library, tracksFor, unitFor) {
     push(tokTime(mm[1]), parts);
   }
   const times = Number(m[2] || 1);
-  if (m[2] && intervals.length > 1) return null;   // "3x5:00 then ..." is ambiguous
+  if (m[2] && intervals.length > 1) return null; // "3x5:00 then ..." is ambiguous
   const all = m[2] ? Array.from({ length: times }, () => ({ ...intervals[0] })) : intervals;
   if (all.length < PLAN_LIMITS.sets[0] || all.length > PLAN_LIMITS.sets[1]) return null;
   for (const iv of all) {
-    if (!(Number.isInteger(iv.duration) && iv.duration >= PLAN_DURATION[0] && iv.duration <= PLAN_DURATION[1])) return null;
+    if (!(Number.isInteger(iv.duration) && iv.duration >= PLAN_DURATION[0] && iv.duration <= PLAN_DURATION[1]))
+      return null;
     if (iv.distance !== null && !(iv.distance > 0 && iv.distance <= MAX_DISTANCE)) return null;
     if (iv.incline !== null && !(iv.incline >= 0 && iv.incline <= MAX_INCLINE)) return null;
   }
   if (!name || name.length > 60) return null;
-  return { name, sets: all.length, reps: null, duration: all[0].duration, weight: null, tracks: 'cardio', unit, intervals: all };
+  return {
+    name,
+    sets: all.length,
+    reps: null,
+    duration: all[0].duration,
+    weight: null,
+    tracks: 'cardio',
+    unit,
+    intervals: all,
+  };
 }
 function parseCardioLine(t, library, tracksFor, unitFor) {
   // Split on "+" before a name (not inside a number).
@@ -494,20 +613,25 @@ function parseCardioLine(t, library, tracksFor, unitFor) {
   for (const p of parts) {
     const c = parseCardioPart(p, library, tracksFor, unitFor);
     if (c === null) return null;
-    if (c) { anyCardio = true; items.push(c); continue; }
+    if (c) {
+      anyCardio = true;
+      items.push(c);
+      continue;
+    }
     // A lift / timed part next to cardio: the usual "Name SxT [@ W]".
     if (parts.length === 1) return undefined;
     const r = parsePlanLine(p, library, tracksFor, () => undefined);
-    if (!r || r.exercises.length !== 1) return anyCardio || parts.some(x => parseCardioPart(x, library, tracksFor, unitFor)) ? null : undefined;
+    if (!r || r.exercises.length !== 1)
+      return anyCardio || parts.some((x) => parseCardioPart(x, library, tracksFor, unitFor)) ? null : undefined;
     items.push(r.exercises[0]);
   }
   if (!anyCardio) return undefined;
-  const keys = items.map(e => e.name.toLowerCase());
+  const keys = items.map((e) => e.name.toLowerCase());
   if (new Set(keys).size !== keys.length || items.length > 10) return null;
   if (items.length > 1) {
     // One rounds count for a superset: the most intervals / sets; a cardio
     // part with fewer intervals repeats its last one.
-    const rounds = Math.max(...items.map(e => e.sets));
+    const rounds = Math.max(...items.map((e) => e.sets));
     for (const e of items) {
       if (e.intervals) {
         while (e.intervals.length < rounds) e.intervals.push({ ...e.intervals[e.intervals.length - 1] });

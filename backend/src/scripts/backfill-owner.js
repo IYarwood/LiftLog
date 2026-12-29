@@ -10,10 +10,7 @@ async function backfillOwner(pool, usernameRaw) {
     throw new Error(`User "${username}" not found`);
   }
 
-  const result = await pool.query(
-    'UPDATE sessions SET user_id = $1 WHERE user_id IS NULL',
-    [user.id]
-  );
+  const result = await pool.query('UPDATE sessions SET user_id = $1 WHERE user_id IS NULL', [user.id]);
   return result.rowCount;
 }
 
@@ -25,7 +22,12 @@ if (require.main === module) {
   const pool = require('../db/pool');
   const [, , username] = process.argv;
   backfillOwner(pool, username)
-    .then((count) => { console.log(`Backfilled ${count} session(s) to "${username.toLowerCase()}"`); })
-    .catch((err) => { console.error(err.message); process.exitCode = 1; })
+    .then((count) => {
+      console.log(`Backfilled ${count} session(s) to "${username.toLowerCase()}"`);
+    })
+    .catch((err) => {
+      console.error(err.message);
+      process.exitCode = 1;
+    })
     .finally(() => pool.end());
 }

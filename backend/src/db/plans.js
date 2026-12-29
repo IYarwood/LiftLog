@@ -32,7 +32,7 @@ async function hydratePlans(rows) {
        FROM plan_exercises pe
        LEFT JOIN LATERAL (SELECT tracks, distance_unit FROM exercises x WHERE lower(x.name) = lower(pe.name) LIMIT 1) x ON true
       WHERE pe.plan_id = ANY($1) ORDER BY pe.position ASC, pe.id ASC`,
-    [rows.map(r => r.id)]
+    [rows.map((r) => r.id)],
   );
   const byPlan = new Map();
   for (const e of ex.rows) {
@@ -42,7 +42,8 @@ async function hydratePlans(rows) {
       // before the library changed, e.g. "Plank 3x1") has no usable target:
       // reps null and no duration ("3 sets"). Starting it gives timed rows
       // without a target time (routes/plans.js start).
-      name: e.name, sets: e.target_sets,
+      name: e.name,
+      sets: e.target_sets,
       reps: e.target_duration == null && isTimed(e.lib_tracks) ? null : e.target_reps,
       weight: toWeight(e.target_weight),
       // A timed exercise: its target time in seconds (reps is null then).
@@ -51,20 +52,23 @@ async function hydratePlans(rows) {
       // set each) and the unit their distances are in: the one stored with
       // the plan, else (an older row) the library's.
       ...(Array.isArray(e.target_intervals) ? { intervals: e.target_intervals } : {}),
-      ...(Array.isArray(e.target_intervals) || isCardio(e.lib_tracks) ? { unit: unitOf(e.distance_unit || e.lib_unit) } : {}),
+      ...(Array.isArray(e.target_intervals) || isCardio(e.lib_tracks)
+        ? { unit: unitOf(e.distance_unit || e.lib_unit) }
+        : {}),
       // Contiguous exercises with the same number are one superset; only
       // present when linked.
       ...(e.superset_group != null ? { superset: e.superset_group } : {}),
       // Planned drop sets [{ reps|duration, weight }] and where they go
       // ('last' set, or 'every' set); only present when there are drops.
       ...(Array.isArray(e.target_drops) && e.target_drops.length
-        ? { drops: e.target_drops, dropsOn: e.drops_every ? 'every' : 'last' } : {}),
+        ? { drops: e.target_drops, dropsOn: e.drops_every ? 'every' : 'last' }
+        : {}),
       // Rest between sets in seconds (the live workout's rest timer); only
       // present when set.
       ...(e.rest_seconds != null ? { rest: e.rest_seconds } : {}),
     });
   }
-  return rows.map(r => {
+  return rows.map((r) => {
     const out = {
       id: r.id,
       kind: r.kind,
@@ -90,7 +94,10 @@ async function upcomingPlansOf(userIds, { days = null, limit = 20 } = {}) {
   if (!userIds.length) return [];
   const params = [userIds, TIMEZONE, limit];
   let range = '';
-  if (days !== null) { params.push(days); range = `AND p.planned_for < ${TODAY_SQL(2)} + $4::int`; }
+  if (days !== null) {
+    params.push(days);
+    range = `AND p.planned_for < ${TODAY_SQL(2)} + $4::int`;
+  }
   const r = await pool.query(
     `SELECT ${PLAN_COLS}, u.username
        FROM plans p JOIN users u ON u.id = p.user_id
@@ -98,7 +105,7 @@ async function upcomingPlansOf(userIds, { days = null, limit = 20 } = {}) {
         AND p.planned_for >= ${TODAY_SQL(2)} ${range}
       ORDER BY p.planned_for ASC, p.id ASC
       LIMIT $3`,
-    params
+    params,
   );
   return (await hydratePlans(r.rows)).map(({ kind, ...rest }) => rest);
 }

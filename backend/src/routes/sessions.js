@@ -1158,6 +1158,18 @@ async function addDrop(req, res, id, parentId) {
         await rollback();
         res.status(status).json(body);
       };
+      // Lock order: the session row first (FOR SHARE), then the parent set —
+      // the order PATCH /finish takes them (its UPDATE sessions, then its
+      // sets). Parent first deadlocked (40P01) with a finish in flight.
+      // Held to COMMIT: a finish waits for this drop (and then prunes it if
+      // empty), or this waits for the finish and answers already_finished.
+      // test/finish-lock-order-integration.test.js
+      const sess = await client.query('SELECT finished_at FROM sessions WHERE id = $1 AND user_id = $2 FOR SHARE', [
+        req.params.id,
+        req.userId,
+      ]);
+      if (!sess.rows.length) return fail(404, NOT_FOUND);
+      if (isLive(req) && sess.rows[0].finished_at) return fail(409, ALREADY_FINISHED);
       // The parent set, locked: two drops added at once can't both pass the cap.
       const par = await client.query(
         'SELECT id, parent_set_id, position FROM sets WHERE id = $1 AND session_exercise_id = $2 FOR UPDATE',
@@ -1184,28 +1196,12 @@ async function addDrop(req, res, id, parentId) {
       const taken = await client.query('SELECT 1 FROM sets WHERE id = $1', [id]);
       if (taken.rows.length) return fail(409, { error: 'set id already in use' });
       const dropIndex = have.rows.length ? have.rows[have.rows.length - 1].drop_index + 1 : 1;
-      const ins = await client.query(
+      // No live re-check needed: the session lock above keeps it unfinished.
+      await client.query(
         `INSERT INTO sets (id, session_exercise_id, position, parent_set_id, drop_index, target_reps, target_weight, target_duration)
-         SELECT $1, $2, $5, $6, $7, $8::integer, $9::numeric, $10::integer
-          WHERE ${LIVE_SQL(3, 4)}`,
-        [
-          id,
-          req.params.exId,
-          isLive(req),
-          req.params.id,
-          parent.position,
-          parentId,
-          dropIndex,
-          t.tReps,
-          t.tWeight,
-          t.tDur,
-        ],
+         VALUES ($1, $2, $3, $4, $5, $6::integer, $7::numeric, $8::integer)`,
+        [id, req.params.exId, parent.position, parentId, dropIndex, t.tReps, t.tWeight, t.tDur],
       );
-      if (!ins.rowCount) {
-        await rollback();
-        if (await liveZeroRows(req, res, client)) return;
-        return res.status(404).json(NOT_FOUND);
-      }
       return { dropIndex };
     });
     if (!added) return;

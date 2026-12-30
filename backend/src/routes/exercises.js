@@ -1,5 +1,6 @@
 const router = require('express').Router();
 const pool = require('../db/pool');
+const { withTransaction } = require('../db/transaction');
 const { parseExerciseName } = require('../validation/exerciseName');
 const { parseMuscleGroup } = require('../validation/muscleGroup');
 const { parseTracks, parseUnit, tracksOf, unitOf, isTimed, isCardio, fieldsOf } = require('../validation/tracking');
@@ -22,9 +23,20 @@ const libOut = (r) => ({
 // log none), and leaving cardio (or changing its unit: 2 mi is not 2 km)
 // drops target distances. No row keeps a target of the wrong kind.
 // `tracks` / `unit`: the library row's values after the change.
-async function followTracks(client, name, tracks, unit, userId) {
+// One transaction that locks the caller's in-progress sessions (FOR SHARE)
+// before their exercises and sets: the order PATCH /api/sessions/:id/finish
+// locks in. Exercises/sets first deadlocked (40P01) with a finish in flight;
+// now this waits for it and then skips the (finished) workout.
+// test/finish-lock-order-integration.test.js
+async function followTracks(name, tracks, unit, userId) {
+  await withTransaction((client) => followTracksIn(client, name, tracks, unit, userId));
+}
+async function followTracksIn(client, name, tracks, unit, userId) {
   const t = tracksOf(tracks);
   const u = isCardio(t) ? unitOf(unit) : null;
+  await client.query('SELECT 1 FROM sessions WHERE user_id = $1 AND finished_at IS NULL ORDER BY id FOR SHARE', [
+    userId,
+  ]);
   await client.query(
     `WITH old AS (
        SELECT se.id, se.distance_unit AS u
@@ -196,7 +208,7 @@ router.patch('/:name', async (req, res) => {
       );
       if (!upd.rowCount) return res.status(404).json({ error: 'exercise not found' });
       const r = upd.rows[0];
-      if (follows) await followTracks(pool, r.name, r.tracks, r.distance_unit, req.userId);
+      if (follows) await followTracks(r.name, r.tracks, r.distance_unit, req.userId);
       return res.json(out(upd.rows[0], upd.rows[0].name));
     } catch (err) {
       console.error(err);
@@ -223,7 +235,7 @@ router.patch('/:name', async (req, res) => {
     if (!upd.rowCount) return res.status(404).json({ error: 'exercise not found' }); // deleted meanwhile
     const r = upd.rows[0];
     // live workouts hold the name they were added with
-    if (follows) await followTracks(pool, oldName, r.tracks, r.distance_unit, req.userId);
+    if (follows) await followTracks(oldName, r.tracks, r.distance_unit, req.userId);
     res.json(out(upd.rows[0], name));
   } catch (err) {
     if (err.code === '23505') return res.status(409).json({ error: 'an exercise with that name already exists' });

@@ -1363,12 +1363,17 @@ function logout() {
 // ─── Init ─────────────────────────────────────────────────────────────────────
 async function init() {
   try {
-    let lib;
-    [lib, sessions, active] = await Promise.all([
+    // START WORKOUT works before this returns (the history can take a while):
+    // if `active` / `sessions` changed meanwhile, that is newer than what the
+    // boot fetched — keep it, or + ADD EXERCISE finds no workout.
+    const active0 = active, sessions0 = sessions;
+    const [lib, hist, live] = await Promise.all([
       fetchLibrary(),
       GET('/sessions', { timeoutMs: LONG_TIMEOUT_MS }),   // whole history: can be large
       GET('/sessions/active'),
     ]);
+    if (sessions === sessions0) sessions = hist;
+    if (active === active0) active = live;
     setLibrary(lib);
     booted = true;
     resumeTimer();
@@ -3438,9 +3443,46 @@ function renderWorkout(flashSetId) {
 
   checkTimer();
   drawRestStart();
-  list.innerHTML = bar + supersetUnits(active.exercises).map(u =>
-    u.group ? supersetCardHtml(u, flashSetId) : exerciseCardHtml(u.exercises[0], flashSetId)).join('');
+  setHtmlKeepingFocus(list, bar + supersetUnits(active.exercises).map(u =>
+    u.group ? supersetCardHtml(u, flashSetId) : exerciseCardHtml(u.exercises[0], flashSetId)).join(''));
   timerFlash = false;   // the TIME box the timer filled flashes once
+}
+
+// list.innerHTML = html, except that a set box being typed in stays the same
+// element: replacing it would take the focus (and the keyboard) away, and the
+// digits typed next would go nowhere — e.g. typing in set 1 while a second
+// "+ add set" lands. Its value is the user's (already in the model via
+// oninput); its attributes follow the new render. Only when the new render
+// has the same row and box, still editable; otherwise a plain replace.
+function setHtmlKeepingFocus(list, html) {
+  const keep = document.activeElement;
+  const row = keep && keep.matches && keep.matches('input.set-input') && list.contains(keep) && keep.closest('[id^="setrow-"]');
+  if (!row) { list.innerHTML = html; return; }
+  const fresh = document.createElement('div');
+  fresh.innerHTML = html;
+  const sel = `#${CSS.escape(row.id)} input.set-input[data-field="${CSS.escape(keep.dataset.field || '')}"]`;
+  const twins = fresh.querySelectorAll(sel);
+  const twin = twins.length === 1 && !twins[0].readOnly && !twins[0].disabled ? twins[0] : null;
+  // The two paths down to the box must match level by level.
+  const path = (n, root) => { const p = []; for (; n !== root; n = n.parentNode) p.unshift(n); return p; };
+  const livePath = twin && path(keep, list), freshPath = twin && path(twin, fresh);
+  if (!twin || livePath.length !== freshPath.length || livePath.some((n, i) => n.tagName !== freshPath[i].tagName)) {
+    list.innerHTML = html;
+    return;
+  }
+  // Level by level: the kept ancestor stays, its siblings become the new ones.
+  let parent = list, freshParent = fresh;
+  livePath.forEach((node, i) => {
+    const freshNode = freshPath[i];
+    while (node.previousSibling) node.previousSibling.remove();
+    while (node.nextSibling) node.nextSibling.remove();
+    while (freshParent.firstChild !== freshNode) parent.insertBefore(freshParent.firstChild, node);
+    while (freshNode.nextSibling) parent.appendChild(freshNode.nextSibling);
+    for (const a of [...node.attributes]) if (!freshNode.hasAttribute(a.name)) node.removeAttribute(a.name);
+    for (const a of [...freshNode.attributes]) if (a.name !== 'value' && node.getAttribute(a.name) !== a.value) node.setAttribute(a.name, a.value);
+    parent = node;
+    freshParent = freshNode;
+  });
 }
 
 // Reorder mode: compact cards, a superset as one block that moves as a unit.

@@ -19,7 +19,7 @@ frontend/             Static site, live from disk (no build step)
 backend/
   src/index.js        PM2 entry point: loads backend/.env, checks LEADERBOARD_TZ, listens on 127.0.0.1:$PORT
   src/app.js          Express app: rate limit, route mounting, /api/health
-  src/routes/         One file per /api/<name> mount (auth, exercises, sessions, friends, feed, leaderboard, plans)
+  src/routes/         One file per /api/<name> mount (auth, exercises, friends, feed, leaderboard, plans); sessions is a folder (sessions/index.js = its route table)
   src/db/             pg pool and query helpers (hydrate, paging, plans, supersets, drops, editWindow)
   src/validation/     Input rules (names, set fields, plans, tracking types, muscle groups)
   src/auth/  src/middleware/   JWT sign/verify, requireAuth

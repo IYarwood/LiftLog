@@ -1,10 +1,10 @@
-// Golden API contract tests for routes/sessions.js and routes/plans.js (plus
+// Golden API contract tests for routes/sessions/ and routes/plans.js (plus
 // the read-only friend views of plans), against the REAL test DB.
 //
 // Every response is compared to a recorded snapshot in test/golden/
 // golden-api-contract.json: status, full JSON body and key order (see
 // helpers/golden.js for what is normalized). Then every 400/403/404/409 path in
-// sessions.js and plans.js that a request can reach is hit once, with its
+// routes/sessions/ and plans.js that a request can reach is hit once, with its
 // status asserted here and its exact body in the snapshot. Race-only paths
 // (drop_conflict, a live write losing to a concurrent finish) are covered by
 // the feature integration tests instead.

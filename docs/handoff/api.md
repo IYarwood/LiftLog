@@ -98,7 +98,7 @@ clear reps/weight (null) on a finished workout is a 400. Live workouts keep the 
 ```
 
 ## Known gotchas
-- `GET /api/sessions/active` must be registered BEFORE `GET /api/sessions/:id` in the router — already handled correctly in `sessions.js`.
+- `GET /api/sessions/active` must be registered BEFORE `GET /api/sessions/:id` in the router — already handled in `backend/src/routes/sessions/index.js` (the route table; pinned by `backend/test/sessions-routes-order.test.js`).
 - `updateSetField` debounces API calls by 600ms to avoid hammering the server on every keystroke — intentional. The queue lives in `frontend/js/saveQueue.js`: it captures the target ids at edit time and merges a set's fields. `finishSession` and `reloadActive` await `setSaves.flushAll()` first, so nothing typed just before FINISH is lost.
   `finishSession` also waits for in-flight "save" taps (`settleSetSaves()`) before the flush and
   before `PATCH /finish`; a save tap that failed (network/timeout/5xx) stops the finish with

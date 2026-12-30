@@ -44,7 +44,7 @@ function setJson(tracks, s) {
 
 // Hydrate many already-fetched session rows (exercises + sets) in two queries
 // total, instead of one round-trip per session/exercise. Output shape matches
-// hydrateSession() in routes/sessions.js, plus `username` when the row has one.
+// hydrateSession() in routes/sessions/shared.js, plus `username` when the row has one.
 async function hydrateSessions(rows) {
   if (!rows.length) return [];
   const ids = rows.map((r) => r.id);

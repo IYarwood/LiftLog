@@ -9,7 +9,7 @@
 //  - nothing leaks: afterwards no client is checked out of the pool.
 // Faults are injected by wrapping pool.connect(): the returned client's
 // query() rejects on the first statement matching `fault.match`.
-// Routes: sessions.js (create, finish, discard, add exercise, reorder, swap,
+// Routes: sessions/ (create, finish, discard, add exercise, reorder, swap,
 // add drop) and plans.js (create, update, start).
 // Throwaway users "zztx_*" are removed afterwards (their rows cascade).
 // Safety: only runs when DATABASE_URL points at a *_test database.

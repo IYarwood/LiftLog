@@ -1,4 +1,4 @@
-// Pins routes/sessions.js behaviour that the golden contract and the feature
+// Pins routes/sessions/ behaviour that the golden contract and the feature
 // tests don't assert exactly, so readability refactors of that file can't
 // change it unnoticed:
 //  - the exact `wrong_field` message for every field kind (PATCH a set);

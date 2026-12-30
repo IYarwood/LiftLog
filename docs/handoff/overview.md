@@ -41,7 +41,7 @@ LiftLog/
 │   │   ├── app.js            # Express app: middleware, login rate limit, route mounting, /api/health
 │   │   ├── auth/tokens.js    # JWT sign/verify
 │   │   ├── middleware/auth.js# requireAuth (Bearer token)
-│   │   ├── routes/           # auth, exercises, sessions, friends, feed, leaderboard, plans
+│   │   ├── routes/           # auth, exercises, sessions, friends, feed, leaderboard, plans (sessions/ is a folder)
 │   │   ├── db/               # pool.js (pg Pool) + query helpers: hydrate, paging, plans, supersets, drops, editWindow
 │   │   ├── validation/       # input rules shared by routes (names, set fields, plans, tracking, muscle groups)
 │   │   ├── leaderboard/      # points.js: scoring constants and timezone

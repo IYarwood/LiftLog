@@ -209,7 +209,7 @@ router.delete('/:id', async (req, res) => {
 // exercise N empty set rows (N = target sets) that carry the target reps/weight
 // (sets.target_reps / target_weight) for the UI to show as placeholders. Their
 // reps/weight stay NULL until the user types them; rows still empty when the
-// workout is finished are deleted then (sessions.js PATCH /:id/finish).
+// workout is finished are deleted then (routes/sessions/finish.js, PATCH /:id/finish).
 // A one-off plan is hidden while its workout is live, and kept (marked done)
 // once the workout is finished — the owner may delete it then; back as it
 // was if the workout is discarded. A routine stays. A done plan can be

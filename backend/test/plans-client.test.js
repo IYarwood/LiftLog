@@ -1,5 +1,5 @@
 // Tests for the frontend's plan helpers (frontend/js/plans.js): the local
-// prune on FINISH must match the server's (routes/sessions.js PATCH /finish),
+// prune on FINISH must match the server's (routes/sessions/finish.js PATCH /finish),
 // and the target steppers must stay inside the server's limits.
 const { test } = require('node:test');
 const assert = require('node:assert');

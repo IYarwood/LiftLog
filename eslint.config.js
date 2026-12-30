@@ -30,6 +30,8 @@ module.exports = [
     // waitForFunction run in the page: browser globals plus the app's own
     // window exports from index.html.
     files: ['e2e/**/*.js'],
-    languageOptions: { globals: { ...globals.browser, showView: 'readonly', restSkip: 'readonly' } },
+    languageOptions: {
+      globals: { ...globals.browser, showView: 'readonly', restSkip: 'readonly', saveSet: 'readonly' },
+    },
   },
 ];

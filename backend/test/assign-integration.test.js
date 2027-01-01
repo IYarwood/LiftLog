@@ -287,7 +287,7 @@ describe('assign plans to friends (integration, real test DB)', { skip }, () => 
       for (let i = 0; i < 150 && !blocked; i++) {
         const w = await pool.query(
           `SELECT 1 FROM pg_stat_activity
-            WHERE wait_event_type = 'Lock' AND query LIKE '%FOR UPDATE OF p%' AND query LIKE '%plan_assignments%'`,
+            WHERE wait_event_type = 'Lock' AND query LIKE '%AS assigned FROM plans p%'`,
         );
         blocked = w.rows.length > 0;
         if (!blocked) await new Promise((r) => setTimeout(r, 20));

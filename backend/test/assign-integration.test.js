@@ -241,9 +241,17 @@ describe('assign plans to friends (integration, real test DB)', { skip }, () => 
       (await statusOf(id)).find((a) => a.username === names.eve),
       { username: names.eve, status: 'not_started', removed: true },
     );
-    // Saving the same list keeps rows as they are (eve stays removed).
+    // Leaving her off removes her row; the owner assigning her again shows it again.
+    await assign('ann', id, ['ben']);
     await assign('ann', id, ['ben', 'eve']);
-    assert.strictEqual((await statusOf(id)).find((a) => a.username === names.eve).removed, true);
+    assert.ok((await assignedIds('eve')).includes(id), 're-added: back on her list');
+    assert.ok(!('removed' in (await statusOf(id)).find((a) => a.username === names.eve)));
+    // Re-saving a list that still has a removed assignee un-hides her too.
+    assert.strictEqual((await del('eve', `/api/plans/${id}/assignment`)).status, 200);
+    await assign('ann', id, ['ben', 'eve']);
+    assert.ok((await assignedIds('eve')).includes(id), 're-saved: back on her list');
+    assert.strictEqual((await post('eve', `/api/plans/${id}/start`)).status, 200, 'and she can start it');
+    await del('eve', `/api/sessions/${(await get('eve', '/api/sessions/active')).body.id}?discard=1`);
     // Taking ben off: gone for him.
     await assign('ann', id, ['eve']);
     assert.ok(!(await assignedIds('ben')).includes(id));
@@ -262,5 +270,38 @@ describe('assign plans to friends (integration, real test DB)', { skip }, () => 
     const left = await pool.query('SELECT 1 FROM plan_assignments WHERE plan_id = $1', [id]);
     assert.strictEqual(left.rows.length, 0);
     assert.ok(!(await assignedIds('ben')).includes(id));
+  });
+
+  // The start waits for the plan lock; an unassign committed meanwhile must
+  // win (re-checked after the lock), not the statement's older snapshot.
+  test('an unassign that commits while a start waits for the plan lock: 404, no workout', async () => {
+    const id = await newPlan('ann');
+    await assign('ann', id, ['ben']);
+    const holder = await pool.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT 1 FROM plans WHERE id = $1 FOR UPDATE', [id]);
+      const started = post('ben', `/api/plans/${id}/start`).then((r) => r);
+      // Wait until the start is blocked on the plan lock (its query, waiting on a lock).
+      let blocked = false;
+      for (let i = 0; i < 150 && !blocked; i++) {
+        const w = await pool.query(
+          `SELECT 1 FROM pg_stat_activity
+            WHERE wait_event_type = 'Lock' AND query LIKE '%FOR UPDATE OF p%' AND query LIKE '%plan_assignments%'`,
+        );
+        blocked = w.rows.length > 0;
+        if (!blocked) await new Promise((r) => setTimeout(r, 20));
+      }
+      assert.ok(blocked, 'the start is waiting for the plan lock');
+      await holder.query('DELETE FROM plan_assignments WHERE plan_id = $1 AND user_id = $2', [id, U.ben.id]);
+      await holder.query('COMMIT');
+      const r = await started;
+      assert.strictEqual(r.status, 404, JSON.stringify(r.body));
+      const live = await get('ben', '/api/sessions/active');
+      assert.ok(!live.body || !live.body.id, 'no workout was started');
+    } finally {
+      await holder.query('ROLLBACK').catch(() => {}); // no-op after COMMIT; ends it if an assert failed
+      holder.release();
+    }
   });
 });

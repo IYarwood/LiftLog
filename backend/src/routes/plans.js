@@ -334,6 +334,18 @@ router.post('/:id/start', async (req, res) => {
       if (!p.rows.length) return { status: 404 };
       const own = p.rows[0].user_id === req.userId;
       const assigned = !own && p.rows[0].assigned;
+      // The EXISTS above was read from the statement's snapshot, taken before
+      // the plan lock was granted: an unassign / unfriend that committed while
+      // this waited isn't in it. Check again now, in a new statement (READ
+      // COMMITTED: a fresh snapshot), and hold the row so it can't go before
+      // the start is done. Lock order: users, plan, then the assignment.
+      if (assigned) {
+        const still = await client.query(
+          'SELECT 1 FROM plan_assignments WHERE plan_id = $1 AND user_id = $2 AND NOT hidden FOR SHARE',
+          [id, req.userId],
+        );
+        if (!still.rows.length) return { status: 404 };
+      }
       const act = await client.query(
         'SELECT id FROM sessions WHERE user_id = $1 AND finished_at IS NULL ORDER BY started_at DESC LIMIT 1',
         [req.userId],
@@ -499,7 +511,9 @@ router.get('/:id/assignees', async (req, res) => {
 // assignees (the owner only; else 404). Each must be someone the owner may
 // assign (accepted friends; 400 code not_friends with `usernames`), never the
 // owner. People still on the list keep their row (and status); the rest are
-// removed; new ones are added. Response as GET.
+// removed; new ones are added. Someone on the list who had removed it from
+// their plans (hidden) gets it back: the owner assigning them again is what
+// the list says. Response as GET.
 // Lock order: the plan row, then the friendship rows (FOR SHARE: an unfriend
 // waits, then removes what this added), then plan_assignments.
 router.put('/:id/assignees', async (req, res) => {
@@ -543,7 +557,7 @@ router.put('/:id/assignees', async (req, res) => {
         await client.query(
           `INSERT INTO plan_assignments (plan_id, user_id, assigned_by)
            SELECT $1, x, $2 FROM unnest($3::int[]) AS x
-           ON CONFLICT (plan_id, user_id) DO NOTHING`,
+           ON CONFLICT (plan_id, user_id) DO UPDATE SET hidden = false`,
           [id, req.userId, ids],
         );
       }

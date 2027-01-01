@@ -45,10 +45,14 @@ plan card ("with @flagpost · done 7:40 PM") and in the assign sheet.
 | Call | Who | What |
 |---|---|---|
 | `GET /api/plans/:id/assignees` | owner | `{ assignees: [{ username, status, doneAt?, removed? }], friends: [{ username, assigned }] }` |
-| `PUT /api/plans/:id/assignees` | owner | body `{ usernames: [...] }`, the full list (at most 50). 400 `not_friends` with `usernames` if anyone can't be assigned (never the owner). Rows still on the list keep their status. Response as GET. |
+| `PUT /api/plans/:id/assignees` | owner | body `{ usernames: [...] }`, the full list (at most 50). 400 `not_friends` with `usernames` if anyone can't be assigned (never the owner). Rows still on the list keep their status. Someone who had removed it (hidden) and is still on the list gets it back. Response as GET. |
 | `DELETE /api/plans/:id/assignment` | assignee | "remove from my plans" (hidden). 404 unless assigned and not yet removed. |
 | `GET /api/plans/:id` | owner or assignee | the owner gets `assignees`; an assignee gets `from` |
 | `POST /api/plans/:id/start` | owner, assignee, or (no assignees) a friend | an assignee's row then points at the workout |
+
+Start by an assignee: the assignment is checked again after the plan lock, in a new statement
+(`FOR SHARE`). An unassign or unfriend that committed while the start waited for the lock then
+gives 404, not a workout.
 
 Lock order:
 - **PUT:** the plan row (FOR UPDATE), then the friendship rows (FOR SHARE), then `plan_assignments`.
@@ -76,3 +80,30 @@ The API was designed so FEY can take it over unchanged:
   `coach_clients` relation. The routes, the table, the statuses and the UI stay the same.
 - FEY can later add a due date, a coach note and "view the client's logged sets" as columns or
   joins on the same row.
+
+### Plan assignments migration (one-time, on the VPS)
+
+`backend/migrations/2027-01-02-plan-assignments.sql` creates `plan_assignments` (table, primary
+key, two indexes). It is new-table-only, idempotent and harmless to the old code, which never
+reads it. Apply it BEFORE deploying: it gives up after 5s if it can't get its lock, so just re-run
+it then. Run it as the app role (from `backend/.env`), so the table is owned by it.
+
+In the prod checkout:
+
+```bash
+set -a && . backend/.env && set +a \
+  && pg_dump "$DATABASE_URL" -Fc -f ~/liftlog-$(date +%F-%H%M).dump \
+  && git fetch origin \
+  && git show origin/main:backend/migrations/2027-01-02-plan-assignments.sql \
+       | psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f - \
+  && psql "$DATABASE_URL" -Atc "SELECT count(*) FROM pg_indexes WHERE tablename = 'plan_assignments'" | grep -qx 3 \
+  && psql "$DATABASE_URL" -Atc "SELECT tableowner = current_user FROM pg_tables WHERE tablename = 'plan_assignments'" | grep -qx t \
+  && ./deploy.sh
+```
+
+**Reverting the code:** an older build doesn't know `plan_assignments`. Plans that had assignees
+go back to being visible to **all** accepted friends (feed, profiles, start a copy), and
+assignees no longer see them on their Home. Nothing breaks and the rows stay. Redeploying this
+build brings the assignments back as they were. If an assigned plan must not be seen by other
+friends meanwhile, its owner has to delete it before the revert.
+

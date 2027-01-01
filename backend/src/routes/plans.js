@@ -95,17 +95,24 @@ async function dropsError(exercises) {
 async function substitutesError(exercises) {
   const withSubs = exercises.filter((e) => e.substitutes && e.substitutes.length);
   if (!withSubs.length) return '';
-  const names = withSubs.flatMap((e) => e.substitutes.map((x) => x.name.toLowerCase()));
+  const names = withSubs.flatMap((e) => [e.name, ...e.substitutes.map((x) => x.name)].map((n) => n.toLowerCase()));
   const r = await pool.query('SELECT lower(name) AS k, tracks FROM exercises WHERE lower(name) = ANY($1)', [names]);
   const lib = new Map(r.rows.map((x) => [x.k, tracksOf(x.tracks)]));
   for (const e of withSubs) {
     const cardio = !!e.intervals;
+    // What the planned exercise logs once started (startTracks): a sub of the
+    // other kind (time vs reps) can't take its target, so needs its own.
+    const mainTimed = !cardio && isTimed(startTracks(e, lib.get(e.name.toLowerCase())));
     for (const sub of e.substitutes) {
       const t = lib.get(sub.name.toLowerCase()) || tracksOf(null);
       if (isCardio(t) !== cardio)
         return `${e.name}: ${sub.name} ${cardio ? "isn't cardio" : 'is cardio'}; cardio and strength can't stand in for each other`;
+      if (cardio) continue;
       if (sub.reps != null && isTimed(t)) return `${e.name}: ${sub.name} counts time, not reps`;
       if (sub.duration != null && !isTimed(t)) return `${e.name}: ${sub.name} counts reps, not time`;
+      if (isTimed(t) !== mainTimed && sub.reps == null && sub.duration == null)
+        return `${e.name}: ${sub.name} counts ${isTimed(t) ? 'time' : 'reps'}, so it needs its own ${isTimed(t) ? 'time' : 'reps'}`;
+      if (sub.weight != null && !canDrop(t)) return `${e.name}: ${sub.name} logs no weight`;
     }
   }
   return '';

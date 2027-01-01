@@ -65,7 +65,7 @@ test('planSwap: no plan list → null (the swap is as before)', () => {
   assert.strictEqual(planSwap({ name: 'Bench Press', plan_substitutes: null }, 'Dips', []), null);
 });
 
-test('planSwap: to a listed substitute — its entry, the original first on the new list, "instead of"', () => {
+test('planSwap: to a listed substitute — its entry, every option on the new list in plan order, "instead of"', () => {
   const from = {
     name: 'Bench Press',
     tracks: 'reps_weight',
@@ -80,20 +80,23 @@ test('planSwap: to a listed substitute — its entry, the original first on the 
     { saved_at: null, target_reps: 6, target_duration: null, target_weight: '185.00' },
   ];
   const out = planSwap(from, 'dumbbell press', rows);
-  assert.deepStrictEqual(out.sub, { name: 'Dumbbell Press', weight: 70 });
+  // Dumbbell Press has no reps of its own: it takes the planned 6 (written in).
+  assert.deepStrictEqual(out.sub, { name: 'Dumbbell Press', weight: 70, reps: 6 });
   assert.deepStrictEqual(out.list, [
     { name: 'Bench Press', reps: 6, weight: 185 },
+    { name: 'Dumbbell Press', weight: 70, reps: 6 },
     { name: 'Push-Up Hold', duration: 45 },
   ]);
   assert.strictEqual(out.substitutedFor, 'Bench Press');
 });
 
-test('planSwap: swap back — the original comes off the list and is no longer a substitute', () => {
+test('planSwap: swap back — no longer a substitute, the order as planned, the left entry refreshed', () => {
   const sub = {
     name: 'Dumbbell Press',
     tracks: 'reps_weight',
     plan_substitutes: [
       { name: 'Bench Press', reps: 6, weight: 185 },
+      { name: 'Dumbbell Press', weight: 70, reps: 6 },
       { name: 'Push-Up Hold', duration: 45 },
     ],
     substituted_for: 'Bench Press',
@@ -102,30 +105,80 @@ test('planSwap: swap back — the original comes off the list and is no longer a
   assert.deepStrictEqual(out.sub, { name: 'Bench Press', reps: 6, weight: 185 });
   assert.strictEqual(out.substitutedFor, null);
   assert.deepStrictEqual(out.list, [
+    { name: 'Bench Press', reps: 6, weight: 185 },
     { name: 'Dumbbell Press', reps: 6, weight: 70 },
     { name: 'Push-Up Hold', duration: 45 },
   ]);
 });
 
-test('planSwap: sub → another sub keeps "instead of" the planned one; anything else has no entry', () => {
+test('planSwap: sub → another sub keeps "instead of" the planned one; a free pick is not added', () => {
   const sub = {
     name: 'Dumbbell Press',
     tracks: 'reps_weight',
-    plan_substitutes: [{ name: 'Bench Press', reps: 6 }, { name: 'Dips' }, { name: 'Push-Up' }],
+    plan_substitutes: [
+      { name: 'Bench Press', reps: 6 },
+      { name: 'Dumbbell Press', reps: 6 },
+      { name: 'Dips' },
+      { name: 'Push-Up' },
+    ],
     substituted_for: 'Bench Press',
   };
   const a = planSwap(sub, 'Dips', []);
   assert.strictEqual(a.substitutedFor, 'Bench Press');
   assert.deepStrictEqual(
     a.list.map((x) => x.name),
-    ['Dumbbell Press', 'Bench Press', 'Push-Up'],
+    ['Bench Press', 'Dumbbell Press', 'Dips', 'Push-Up'],
+    'same order as before the swap',
   );
+  assert.deepStrictEqual(a.sub, { name: 'Dips', reps: 6 });
   const b = planSwap(sub, 'Cable Fly', []);
   assert.strictEqual(b.sub, null);
-  assert.strictEqual(b.list.length, MAX_SESSION_SUBS);
+  assert.strictEqual(b.substitutedFor, 'Bench Press');
+  assert.ok(b.list.length <= MAX_SESSION_SUBS);
+  // From the free pick on: it isn't a plan option, so it doesn't join the list.
+  const c = planSwap({ ...sub, name: 'Cable Fly', plan_substitutes: b.list }, 'Dips', []);
+  assert.deepStrictEqual(
+    c.list.map((x) => x.name),
+    ['Bench Press', 'Dumbbell Press', 'Dips', 'Push-Up'],
+  );
   // Cardio: no targets on the way back (the intervals carry over).
-  const c = planSwap({ name: 'Treadmill', tracks: 'cardio', plan_substitutes: [{ name: 'Bike' }] }, 'Bike', [
+  const d = planSwap({ name: 'Treadmill', tracks: 'cardio', plan_substitutes: [{ name: 'Bike' }] }, 'Bike', [
     { saved_at: null, target_duration: 600 },
   ]);
-  assert.deepStrictEqual(c.list, [{ name: 'Treadmill' }]);
+  assert.deepStrictEqual(d.list, [{ name: 'Treadmill' }, { name: 'Bike' }]);
+});
+
+// The tester's repros: sub → a second sub of the other kind keeps its target.
+test('planSwap: time plan → reps sub → a time sub with no own time: it still gets the planned time', () => {
+  const plank = {
+    name: 'Plank',
+    tracks: 'time',
+    plan_substitutes: [{ name: 'Crunch', reps: 15 }, { name: 'Side Plank' }],
+    substituted_for: null,
+  };
+  const one = planSwap(plank, 'Crunch', [{ saved_at: null, target_duration: 30 }]);
+  assert.deepStrictEqual(one.sub, { name: 'Crunch', reps: 15 });
+  const crunch = { name: 'Crunch', tracks: 'reps_weight', plan_substitutes: one.list, substituted_for: 'Plank' };
+  const two = planSwap(crunch, 'Side Plank', [{ saved_at: null, target_reps: 15 }]);
+  assert.deepStrictEqual(two.sub, { name: 'Side Plank', duration: 30 });
+  assert.strictEqual(two.substitutedFor, 'Plank');
+  assert.deepStrictEqual(
+    two.list.map((x) => x.name),
+    ['Plank', 'Crunch', 'Side Plank'],
+  );
+});
+test('planSwap: reps plan → time sub → a reps sub with only a weight: it gets the planned reps', () => {
+  const bench = {
+    name: 'Bench Press',
+    tracks: 'reps_weight',
+    plan_substitutes: [
+      { name: 'Dumbbell Press', weight: 60 },
+      { name: 'Side Plank', duration: 40 },
+    ],
+    substituted_for: null,
+  };
+  const one = planSwap(bench, 'Side Plank', [{ saved_at: null, target_reps: 5, target_weight: '200.00' }]);
+  const sp = { name: 'Side Plank', tracks: 'time', plan_substitutes: one.list, substituted_for: 'Bench Press' };
+  const two = planSwap(sp, 'Dumbbell Press', [{ saved_at: null, target_duration: 40 }]);
+  assert.deepStrictEqual(two.sub, { name: 'Dumbbell Press', weight: 60, reps: 5 });
 });

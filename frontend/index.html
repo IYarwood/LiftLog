@@ -1924,7 +1924,11 @@ function swapBack(exId) {
   if (!ex || !ex.substitutedFor || swapBusy) return;
   swapFromId = exId;
   overlayMode = 'swap';
-  swapExercise(ex.substitutedFor, { quiet: true });
+  // No sheet here: don't leave the mode set if the swap stops early (a 400,
+  // unsaved changes), or the next add would be taken for a swap.
+  swapExercise(ex.substitutedFor, { quiet: true }).finally(() => {
+    if (!el('overlay').classList.contains('open')) overlayMode = 'workout';
+  });
 }
 // The live card's substitute line: "instead of Bench Press · swap back", or
 // "plan subs: Dumbbell Press, Push-Up Hold", or (the planned one, after its
@@ -6960,11 +6964,14 @@ function swapPlanSubsHtml(filter) {
   if (!subs.length || filter) return '';
   const open = from.sets.filter(st => !st.savedAt);
   const row = open[0] ? { reps: open[0].targetReps, duration: open[0].targetDuration } : null;
+  // On a substitute: the planned exercise's entry (its reps / time are what a
+  // same-kind entry with none of its own takes).
+  const orig = from.substitutedFor ? subs.find(x => sameName(x.name, from.substitutedFor)) || null : null;
   return `<div class="other-h">from your plan</div>` + subs.map(sb => {
     const planned = from.substitutedFor && sameName(sb.name, from.substitutedFor);
     return `<button class="ex-pick-btn sub-pick" data-name="${esc(sb.name)}">
       <span><span class="nm">${esc(sb.name)}${planned ? ' <span style="color:var(--text-d); font-size:10px;">planned</span>' : ''}</span>
-      <span class="tg" style="display:block">${esc(subTargetText(open.length, trk(from), subTracksOf(sb.name), row, sb))}</span></span>
+      <span class="tg" style="display:block">${esc(subTargetText(open.length, trk(from), subTracksOf(sb.name), row, sb, orig))}</span></span>
       <span class="go">${planned ? 'swap back' : 'swap'}</span>
     </button>`;
   }).join('') + `<div class="other-h">or anything else</div>`;

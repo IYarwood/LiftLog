@@ -29,6 +29,8 @@ const targets = (ex) => ex.sets.map((s) => [s.targetReps, s.targetDuration, s.ta
 const PLANK = 'Zzps Plank Hold';
 const BIKE = 'Zzps Bike Ride';
 const DB = 'Zzps Dumbbell Press';
+const SIDE = 'Zzps Side Plank'; // timed
+const CRUNCH = 'Zzps Crunch'; // not in the library: reps + lb
 
 async function tomorrow() {
   const { TIMEZONE } = require('../src/leaderboard/points');
@@ -67,7 +69,11 @@ describe('plan substitutes (integration, real test DB)', { skip }, () => {
       "INSERT INTO friendships (requester_id, addressee_id, status, accepted_at) VALUES ($1, $2, 'accepted', NOW())",
       [U.ann.id, U.ben.id],
     );
-    await pool.query("INSERT INTO exercises (name, tracks) VALUES ($1, 'time'), ($2, 'cardio')", [PLANK, BIKE]);
+    await pool.query("INSERT INTO exercises (name, tracks) VALUES ($1, 'time'), ($2, 'cardio'), ($3, 'time')", [
+      PLANK,
+      BIKE,
+      SIDE,
+    ]);
   });
   after(async () => {
     await pool.query('DELETE FROM users WHERE id = ANY($1)', [Object.values(U).map((u) => u.id)]);
@@ -109,6 +115,14 @@ describe('plan substitutes (integration, real test DB)', { skip }, () => {
     await bad([{ name: BIKE, intervals: [{ duration: 600 }], substitutes: [{ name: 'Rowing Zzps' }] }], /isn't cardio/);
     await bad([{ name: 'Bench Press', sets: 3, reps: 6, substitutes: [{ name: PLANK, reps: 10 }] }], /counts time/);
     await bad([{ name: PLANK, sets: 3, duration: 45, substitutes: [{ name: DB, duration: 30 }] }], /counts reps/);
+    // The other kind can't take the planned target: it needs its own (as the editor asks).
+    await bad([{ name: 'Bench Press', sets: 3, reps: 6, substitutes: [{ name: PLANK }] }], /needs its own time/);
+    await bad([{ name: PLANK, sets: 3, duration: 45, substitutes: [{ name: DB, weight: 50 }] }], /needs its own reps/);
+    // A time-only exercise logs no weight.
+    await bad(
+      [{ name: 'Bench Press', sets: 3, reps: 6, substitutes: [{ name: PLANK, duration: 30, weight: 20 }] }],
+      /no weight/,
+    );
     // Cardio for cardio (the row's intervals make it cardio) is fine.
     const ok = await post('ann', '/api/plans', {
       kind: 'routine',
@@ -228,9 +242,10 @@ describe('plan substitutes (integration, real test DB)', { skip }, () => {
       targets(back),
       [0, 1, 2].map(() => [6, null, 185, false]),
     );
+    // The plan's order, as it was before the swaps (stable across swap back).
     assert.deepStrictEqual(
       back.planSubstitutes.map((x) => x.name),
-      [PLANK, DB],
+      [DB, PLANK],
     );
     await discardActive('ann');
   });
@@ -265,5 +280,122 @@ describe('plan substitutes (integration, real test DB)', { skip }, () => {
     const list = await get('ann', '/api/sessions');
     const inList = (list.body.sessions || list.body).find((x) => x.id === s.id);
     assert.strictEqual(inList.planName, 'Push Day');
+  });
+
+  // The tester's repros: a sub → a second sub of the other kind keeps its target.
+  test('time plan → reps sub → a time sub with no own time: the planned time comes with it', async () => {
+    await discardActive('ann');
+    const c = await post('ann', '/api/plans', {
+      kind: 'routine',
+      name: 'Core',
+      exercises: [{ name: PLANK, sets: 3, duration: 30, substitutes: [{ name: CRUNCH, reps: 15 }, { name: SIDE }] }],
+    });
+    assert.strictEqual(c.status, 200, JSON.stringify(c.body));
+    const s = (await post('ann', `/api/plans/${c.body.id}/start`)).body;
+    const a = await swap('ann', s.id, s.exercises[0].id, CRUNCH);
+    const crunch = a.body.session.exercises[0];
+    assert.deepStrictEqual(
+      targets(crunch),
+      [0, 1, 2].map(() => [15, null, null, false]),
+    );
+    assert.deepStrictEqual(
+      crunch.planSubstitutes.map((x) => x.name),
+      [PLANK, SIDE],
+      'its own entry is left out',
+    );
+    const b = await swap('ann', s.id, crunch.id, SIDE);
+    const side = b.body.session.exercises[0];
+    assert.strictEqual(side.substitutedFor, PLANK);
+    assert.deepStrictEqual(
+      targets(side),
+      [0, 1, 2].map(() => [null, 30, null, false]),
+      'Side Plank gets the planned 0:30',
+    );
+    assert.deepStrictEqual(
+      side.planSubstitutes.map((x) => x.name),
+      [PLANK, CRUNCH],
+      'order as planned',
+    );
+    await discardActive('ann');
+    await del('ann', `/api/plans/${c.body.id}`);
+  });
+
+  test('reps plan → time sub → a reps sub with only a weight: the planned reps come with it; swap back', async () => {
+    await discardActive('ann');
+    const c = await post('ann', '/api/plans', {
+      kind: 'routine',
+      name: 'Chest',
+      exercises: [
+        {
+          name: 'Bench Press',
+          sets: 3,
+          reps: 5,
+          weight: 200,
+          substitutes: [
+            { name: DB, weight: 60 },
+            { name: SIDE, duration: 40 },
+          ],
+        },
+      ],
+    });
+    assert.strictEqual(c.status, 200, JSON.stringify(c.body));
+    const s = (await post('ann', `/api/plans/${c.body.id}/start`)).body;
+    const a = await swap('ann', s.id, s.exercises[0].id, SIDE);
+    const side = a.body.session.exercises[0];
+    assert.deepStrictEqual(
+      targets(side),
+      [0, 1, 2].map(() => [null, 40, null, false]),
+    );
+    const b = await swap('ann', s.id, side.id, DB);
+    const dbx = b.body.session.exercises[0];
+    assert.deepStrictEqual(
+      targets(dbx),
+      [0, 1, 2].map(() => [5, null, 60, false]),
+      'Dumbbell Press: the planned 5 reps, its own 60 lb',
+    );
+    assert.deepStrictEqual(
+      dbx.planSubstitutes.map((x) => x.name),
+      ['Bench Press', SIDE],
+    );
+    const back = (await swap('ann', s.id, dbx.id, 'Bench Press')).body.session.exercises[0];
+    assert.ok(!('substitutedFor' in back));
+    assert.deepStrictEqual(
+      targets(back),
+      [0, 1, 2].map(() => [5, null, 200, false]),
+    );
+    assert.deepStrictEqual(
+      back.planSubstitutes.map((x) => x.name),
+      [DB, SIDE],
+      'the plan order again',
+    );
+    await discardActive('ann');
+    await del('ann', `/api/plans/${c.body.id}`);
+  });
+
+  test('friends see "sub for X" but not the plan name or its substitutes list', async () => {
+    await discardActive('ann');
+    const s = (await post('ann', `/api/plans/${routineId}/start`)).body;
+    const sub = (await swap('ann', s.id, s.exercises[0].id, DB)).body.session.exercises[0];
+    await patch('ann', setUrl(s.id, sub, sub.sets[0]), { reps: 6, weight: 70, savedAt: now() });
+    assert.strictEqual((await patch('ann', `/api/sessions/${s.id}/finish`)).status, 200);
+    const check = (sess, where) => {
+      assert.ok(sess, where);
+      assert.ok(!('planName' in sess), `${where}: no plan name`);
+      for (const e of sess.exercises) assert.ok(!('planSubstitutes' in e), `${where}: no substitutes list`);
+      assert.strictEqual(sess.exercises.find((e) => e.name === DB).substitutedFor, 'Bench Press', where);
+    };
+    check(
+      (await get('ben', '/api/feed')).body.items.find((x) => x.id === s.id),
+      'feed',
+    );
+    check(
+      (await get('ben', `/api/friends/${names.ann}/sessions`)).body.items.find((x) => x.id === s.id),
+      'history',
+    );
+    check((await get('ben', `/api/friends/${names.ann}/sessions/${s.id}`)).body, 'detail');
+    // The owner still sees both.
+    const own = (await get('ann', `/api/sessions/${s.id}`)).body;
+    assert.strictEqual(own.planName, 'Push Day');
+    assert.ok(own.exercises.some((e) => Array.isArray(e.planSubstitutes)));
   });
 });

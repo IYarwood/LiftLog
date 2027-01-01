@@ -24,13 +24,18 @@ export function subsLine(subs) {
 // same kind → the planned reps / time (its own, when it has one), else its own
 // reps / time (or none); its weight only when it logs a weight; cardio keeps
 // the intervals. `row`: the first unsaved row's targets { reps, duration }.
+// `orig`: on a substitute, the planned exercise's entry: a same-kind entry
+// with no reps / time of its own takes the planned ones even when the rows
+// being left are of the other kind (the server writes them into the list
+// on the first swap: db/substitutes.js planSwap).
 // Returns { reps, duration, weight } (null where none).
-export function subTargets(fromTracks, subTracks, row, sub) {
+export function subTargets(fromTracks, subTracks, row, sub, orig = null) {
   if (isCardio(subTracks)) return { reps: null, duration: null, weight: null };
   const same = isTimed(fromTracks) === isTimed(subTracks);
   const timed = isTimed(subTracks);
   const own = timed ? sub.duration : sub.reps;
-  const planned = same && row ? (timed ? row.duration : row.reps) : null;
+  const fromOrig = orig && sub.reps == null && sub.duration == null ? (timed ? orig.duration : orig.reps) : null;
+  const planned = fromOrig != null ? fromOrig : same && row ? (timed ? row.duration : row.reps) : null;
   const main = own != null ? own : planned != null ? planned : null;
   return {
     reps: timed ? null : main,
@@ -41,10 +46,10 @@ export function subTargets(fromTracks, subTracks, row, sub) {
 
 // The swap sheet's line for a plan substitute: "3 sets left, 6 reps @ 70 lb",
 // "2 sets left, 0:45", "3 intervals left"; `left` = unsaved rows that move.
-export function subTargetText(left, fromTracks, subTracks, row, sub) {
+export function subTargetText(left, fromTracks, subTracks, row, sub, orig = null) {
   const word = isCardio(subTracks) ? 'interval' : 'set';
   if (!left) return `no ${word}s left to move`;
-  const t = subTargets(fromTracks, subTracks, row, sub);
+  const t = subTargets(fromTracks, subTracks, row, sub, orig);
   const main = t.duration != null ? fmtSecs(t.duration) : t.reps != null ? `${t.reps} reps` : '';
   const w = t.weight != null ? ` @ ${Number(t.weight)} lb` : '';
   return `${left} ${word}${left === 1 ? '' : 's'} left${main ? `, ${main}` : ''}${w}`;

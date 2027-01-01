@@ -30,6 +30,8 @@ const BENCH = 'Zze2s Bench';
 const DB = 'Zze2s Dumbbell Press';
 const PLANK = 'Zze2s Plank Hold';
 const BIKE = 'Zze2s Bike';
+const SIDE = 'Zze2s Side Plank';
+const CRUNCH = 'Zze2s Crunch';
 
 let srv;
 async function cleanup() {
@@ -44,8 +46,9 @@ before(async () => {
     await srv.pool.query('INSERT INTO users (username, password_hash) VALUES ($1, $2)', [p.user, hash]);
   await srv.pool.query(
     `INSERT INTO exercises (name, tracks, muscle_group) VALUES
-       ($1, 'reps_weight', 'chest'), ($2, 'reps_weight', 'chest'), ($3, 'time', 'chest'), ($4, 'cardio', 'cardio')`,
-    [BENCH, DB, PLANK, BIKE],
+       ($1, 'reps_weight', 'chest'), ($2, 'reps_weight', 'chest'), ($3, 'time', 'chest'), ($4, 'cardio', 'cardio'),
+       ($5, 'time', 'core'), ($6, 'reps_weight', 'core')`,
+    [BENCH, DB, PLANK, BIKE, SIDE, CRUNCH],
   );
 });
 after(async () => {
@@ -217,6 +220,77 @@ for (const project of PROJECTS) {
       await page.evaluate((sid) => openDetail(sid), id);
       await page.waitForSelector('.hist-sub');
       assert.strictEqual((await page.textContent('.hist-sub')).trim(), `sub for ${BENCH}, from Push ${project.name}`);
+    });
+
+    // The tester's repros: a sub → a second sub of the other kind keeps its target.
+    async function startRoutine(body) {
+      const a = await api('GET', '/sessions/active');
+      if (a.body && a.body.id) await api('DELETE', `/sessions/${a.body.id}?discard=1`);
+      const r = await api('POST', '/plans', { kind: 'routine', ...body });
+      assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+      await page.reload();
+      await page.waitForSelector('#view-home.active');
+      await page.evaluate((id) => startPlan(id), r.body.id);
+      await page.waitForSelector('#view-workout.active');
+    }
+    // Open the swap sheet on `from`, check the plan sub's line, pick it.
+    async function swapVia(from, to, line) {
+      await card(from).locator('.ex-swap').click();
+      await page.waitForSelector('#overlay.open');
+      const row = page.locator(`#ex-list .sub-pick[data-name="${to}"]`);
+      assert.match(await row.textContent(), line, `${from} → ${to}`);
+      await row.click();
+      await card(to).locator('.ex-alt', { hasText: 'instead of' }).waitFor();
+    }
+    const liveTargets = async () =>
+      (await api('GET', '/sessions/active')).body.exercises[0].sets.map((x) => [
+        x.targetReps,
+        x.targetDuration,
+        x.targetWeight,
+      ]);
+
+    test('time plan → reps sub → time sub with no own time: keeps the planned 0:30', async () => {
+      await startRoutine({
+        name: `Core ${project.name}`,
+        exercises: [{ name: PLANK, sets: 3, duration: 30, substitutes: [{ name: CRUNCH, reps: 15 }, { name: SIDE }] }],
+      });
+      await swapVia(PLANK, CRUNCH, /3 sets left, 15 reps/);
+      await swapVia(CRUNCH, SIDE, /3 sets left, 0:30/);
+      assert.deepStrictEqual(
+        await liveTargets(),
+        [0, 1, 2].map(() => [null, 30, null]),
+      );
+    });
+
+    test('reps plan → time sub → reps sub with a weight: keeps the planned reps; order stable after swap back', async () => {
+      await startRoutine({
+        name: `Chest ${project.name}`,
+        exercises: [
+          {
+            name: BENCH,
+            sets: 3,
+            reps: 5,
+            weight: 200,
+            substitutes: [
+              { name: DB, weight: 60 },
+              { name: SIDE, duration: 40 },
+            ],
+          },
+        ],
+      });
+      await swapVia(BENCH, SIDE, /3 sets left, 0:40/);
+      await swapVia(SIDE, DB, /3 sets left, 5 reps @ 60 lb/);
+      assert.deepStrictEqual(
+        await liveTargets(),
+        [0, 1, 2].map(() => [5, null, 60]),
+      );
+      await card(DB).locator('.ex-alt .link-btn').click();
+      await card(DB).waitFor({ state: 'detached' });
+      assert.match(await card(BENCH).locator('.ex-alt').textContent(), new RegExp(`plan subs: ${DB}, ${SIDE}`));
+      assert.deepStrictEqual(
+        await liveTargets(),
+        [0, 1, 2].map(() => [5, null, 200]),
+      );
     });
 
     test('no page errors', () => {

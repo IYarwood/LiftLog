@@ -34,10 +34,14 @@ function parsePage(query) {
 }
 
 // rows were fetched with LIMIT limit+1; trims and builds the next cursor.
-async function pageResponse(rows, limit) {
+// `opts` go to hydrateSessions ({ friend: true } for another user's sessions).
+async function pageResponse(rows, limit, opts) {
   const hasMore = rows.length > limit;
   const pageRows = hasMore ? rows.slice(0, limit) : rows;
-  const items = await hydrateSessions(pageRows.map(({ cursor_ts, ...r }) => r));
+  const items = await hydrateSessions(
+    pageRows.map(({ cursor_ts, ...r }) => r),
+    opts,
+  );
   const last = pageRows[pageRows.length - 1];
   return { items, nextCursor: hasMore ? `${last.cursor_ts}|${last.id}` : null };
 }

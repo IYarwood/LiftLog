@@ -44,6 +44,9 @@ Front end: `frontend/js/substitutes.js` (pure, tested in
   - Cardio (a row with `intervals`) takes cardio substitutes, names only. Strength takes
     strength. A name that isn't in the library counts as reps + lb.
   - `reps` / `duration` must be what the substitute counts. `weight` is 0–9999.99.
+  - A substitute that counts the other way (time vs reps) from the planned exercise needs its
+    own `reps` / `duration`, because it can't take the planned one. A time-only substitute
+    takes no `weight`. The editor asks for the same.
 
   Plan responses include `substitutes` only when there are some.
 - **Start** (`POST /api/plans/:id/start`, including a friend's plan): each session exercise
@@ -56,14 +59,26 @@ Front end: `frontend/js/substitutes.js` (pure, tested in
     where it counts the other way (or as an override), and its weight when it logs one. The
     existing rule for typed values is unchanged.
   - **Renamed / split.** The exercise the rows went to gets `substitutedFor` (the planned
-    name). Its `planSubstitutes` becomes the original, with the targets its rows had, followed
-    by the other substitutes (at most 4). "Swap back" is therefore just a swap to the original
-    off that list, and swapping to the planned name clears `substitutedFor`. Sub → another sub
-    keeps `substitutedFor` pointing at the planned exercise.
+    name). After the first swap, the stored list holds **every option** of the plan row (at
+    most 4), in a fixed order: the planned exercise first, then the plan's substitutes as
+    planned.
+    - Each swap only refreshes the entry of the exercise being left, with the targets its
+      rows had. So the order never changes, swap back included.
+    - The API leaves each exercise's own entry out (`db/hydrate.js` `planExFields`).
+    - "Swap back" is therefore just a swap to the original. Swapping to the planned name
+      clears `substitutedFor`, and sub → another sub keeps it pointing at the planned exercise.
+    - A free pick (not on the list) isn't added to the list.
+  - **Inherited targets.** An entry with no reps / time of its own (a substitute of the planned
+    exercise's kind) gets the planned exercise's reps / time written into the list. It keeps
+    them when the swap comes from a substitute of the other kind, whose rows' reps / times are
+    cleared on the way (Plank 0:30 → Crunch 15 reps → Side Plank still gets 0:30). The swap
+    sheet follows the same rule (`frontend/js/substitutes.js` `subTargets`, `orig`).
   - **Merged.** The exercise merged into keeps its own list and `substitutedFor`.
   - Without a list, the swap is exactly as before.
-- Session responses (live, history, feed) carry `planSubstitutes` / `substitutedFor` on an
-  exercise and `planName` on the session, each only when set.
+- Session responses (your live workout and history) carry `planSubstitutes` / `substitutedFor`
+  on an exercise and `planName` on the session, each only when set. **Friend views** (feed,
+  friend history and detail: `hydrateSessions(rows, { friend: true })`) get only
+  `substitutedFor` (an exercise name). They never get the plan's name or its substitutes list.
 
 ### Plan substitutes migration (one-time, on the VPS)
 

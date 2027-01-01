@@ -77,3 +77,35 @@ test('history: "sub for X, from <plan>"', async () => {
   assert.strictEqual(subForLine({ substitutedFor: 'Bench Press' }, undefined), 'sub for Bench Press');
   assert.strictEqual(subForLine({ name: 'Dips' }, 'Push Day'), '');
 });
+
+test('subTargets: on a sub, a same-kind entry with no own value takes the planned one (from the other kind)', async () => {
+  const { subTargets, subTargetText } = await load();
+  // Plank 0:30 → Crunch (reps rows) → Side Plank (no own time): 0:30.
+  const orig = { name: 'Plank', duration: 30 };
+  assert.deepStrictEqual(subTargets('reps_weight', 'time', { reps: 15 }, { name: 'Side Plank' }, orig), {
+    reps: null,
+    duration: 30,
+    weight: null,
+  });
+  assert.strictEqual(
+    subTargetText(3, 'reps_weight', 'time', { reps: 15 }, { name: 'Side Plank' }, orig),
+    '3 sets left, 0:30',
+  );
+  // Bench 5 @ 200 → Side Plank (time rows) → Dumbbell Press @ 60: 5 reps @ 60.
+  assert.deepStrictEqual(
+    subTargets(
+      'time',
+      'reps_weight',
+      { duration: 40 },
+      { name: 'Dumbbell Press', weight: 60 },
+      {
+        name: 'Bench Press',
+        reps: 5,
+        weight: 200,
+      },
+    ),
+    { reps: 5, duration: null, weight: 60 },
+  );
+  // Its own value still wins.
+  assert.strictEqual(subTargets('reps_weight', 'time', null, { name: 'X', duration: 45 }, orig).duration, 45);
+});

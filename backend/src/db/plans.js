@@ -90,21 +90,25 @@ async function hydratePlans(rows) {
 // A done plan (its workout finished, the plan kept) is still included, with
 // done: true, until its date has passed.
 // Routines are templates, not "upcoming workouts", so they're never included.
+// A plan with assignees (db/assignments.js) is only for its owner and them:
+// included only when `viewerId` is one of its assignees (and hasn't removed it).
 // `days` (optional) limits it to the next N days. Returns hydrated plans with
 // `username` and `id` (so an accepted friend can start their own copy:
 // POST /api/plans/:id/start); never the owner's user id or the kind.
-async function upcomingPlansOf(userIds, { days = null, limit = 20 } = {}) {
+async function upcomingPlansOf(userIds, { viewerId, days = null, limit = 20 } = {}) {
   if (!userIds.length) return [];
-  const params = [userIds, TIMEZONE, limit];
+  const params = [userIds, TIMEZONE, limit, viewerId];
   let range = '';
   if (days !== null) {
     params.push(days);
-    range = `AND p.planned_for < ${TODAY_SQL(2)} + $4::int`;
+    range = `AND p.planned_for < ${TODAY_SQL(2)} + $5::int`;
   }
   const r = await pool.query(
     `SELECT ${PLAN_COLS}, u.username
        FROM plans p JOIN users u ON u.id = p.user_id
       WHERE p.user_id = ANY($1) AND p.kind = 'plan' AND ${NOT_LIVE_SQL()}
+        AND (NOT EXISTS (SELECT 1 FROM plan_assignments pa WHERE pa.plan_id = p.id)
+          OR EXISTS (SELECT 1 FROM plan_assignments pa WHERE pa.plan_id = p.id AND pa.user_id = $4 AND NOT pa.hidden))
         AND p.planned_for >= ${TODAY_SQL(2)} ${range}
       ORDER BY p.planned_for ASC, p.id ASC
       LIMIT $3`,

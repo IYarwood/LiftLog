@@ -1,5 +1,6 @@
 const router = require('express').Router();
 const pool = require('../db/pool');
+const { withTransaction } = require('../db/transaction');
 const { hydrateSessions } = require('../db/hydrate');
 const { parsePage, pageResponse, CURSOR_TS } = require('../db/paging');
 const { upcomingPlansOf } = require('../db/plans');
@@ -190,18 +191,33 @@ router.delete('/requests/:username', async (req, res) => {
   }
 });
 
-// DELETE /api/friends/:username — unfriend (either side may do it)
+// DELETE /api/friends/:username — unfriend (either side may do it). Plans
+// either of them assigned to the other go too (assignees must be friends).
+// Two statements in one transaction: the DELETE waits for an assigning PUT in
+// flight (it holds the friendship row FOR SHARE), and the second statement
+// then takes a new snapshot, so it sees (and removes) what that PUT added.
 router.delete('/:username', async (req, res) => {
   try {
-    const r = await pool.query(
-      `DELETE FROM friendships f
-        USING users u
-        WHERE u.username = $2 AND f.status = 'accepted'
-          AND ((f.requester_id = $1 AND f.addressee_id = u.id)
-            OR (f.addressee_id = $1 AND f.requester_id = u.id))`,
-      [req.userId, normUsername(req.params.username)],
-    );
-    if (r.rowCount === 0) return res.status(404).json({ error: 'Not friends' });
+    const ok = await withTransaction(async (client) => {
+      const r = await client.query(
+        `DELETE FROM friendships f
+          USING users u
+          WHERE u.username = $2 AND f.status = 'accepted'
+            AND ((f.requester_id = $1 AND f.addressee_id = u.id)
+              OR (f.addressee_id = $1 AND f.requester_id = u.id))
+         RETURNING u.id`,
+        [req.userId, normUsername(req.params.username)],
+      );
+      if (!r.rows.length) return false;
+      await client.query(
+        `DELETE FROM plan_assignments pa USING plans p
+          WHERE p.id = pa.plan_id
+            AND ((p.user_id = $1 AND pa.user_id = $2) OR (p.user_id = $2 AND pa.user_id = $1))`,
+        [req.userId, r.rows[0].id],
+      );
+      return true;
+    });
+    if (!ok) return res.status(404).json({ error: 'Not friends' });
     res.json({ ok: true });
   } catch (err) {
     console.error(err);
@@ -250,7 +266,7 @@ router.get('/:username/plans', async (req, res) => {
     const username = normUsername(req.params.username);
     const friendId = await acceptedFriendId(req.userId, username);
     if (!friendId) return res.status(404).json({ error: 'Not found' });
-    res.json({ items: await upcomingPlansOf([friendId]) });
+    res.json({ items: await upcomingPlansOf([friendId], { viewerId: req.userId }) });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to fetch plans' });

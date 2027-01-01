@@ -182,12 +182,12 @@
   .detail-cell.accent { color: var(--accent-t); font-weight: 500; }
   .detail-cell.dim { color: var(--text-d); font-size: 10px; }
 
-  #overlay {
+  #overlay, #assign-overlay {
     display: none; position: fixed; top: 0; left: 0; right: 0; height: 100%; background: rgba(0,0,0,0.7);
     z-index: 200; flex-direction: column; justify-content: flex-end;
   }
-  #overlay.open { display: flex; }
-  #overlay-sheet {
+  #overlay.open, #assign-overlay.open { display: flex; }
+  #overlay-sheet, #assign-sheet {
     background: var(--surface); border-top: 1px solid var(--border);
     border-radius: 16px 16px 0 0; padding: 20px;
     padding-bottom: calc(var(--safe-bot) + 20px);
@@ -492,6 +492,32 @@
      stays full strength (0.55 on the whole card put it at 3.8:1). */
   .plan-card.done .plan-title, .plan-card.done .plan-lines { opacity: 0.6; }
   .plan-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  /* Assigned plans: "from @owner" (mint, above the card) and the owner's
+     "with @x · done 7:40 PM" footer. */
+  .plan-with { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-top: 10px; padding-top: 8px;
+    border-top: 1px dashed var(--border); font-size: 11px; color: var(--text-d); }
+  .plan-with .u { color: var(--accent-t); overflow-wrap: anywhere; }
+  .plan-with .st { flex-shrink: 0; }
+  .plan-with .st.ok { color: var(--accent-t); }
+  .who-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; }
+  .who-row .t { min-width: 0; overflow-wrap: anywhere; }
+  .who-row .u { color: var(--accent-t); }
+  .who-row .hint { font-size: 11px; color: var(--text-d); }
+  #assign-list .as-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 56px; padding: 6px 0; border-bottom: 1px solid var(--border); }
+  #assign-list .as-row .t { min-width: 0; }
+  #assign-list .as-row .u { color: var(--accent-t); font-size: 13px; overflow-wrap: anywhere; }
+  #assign-list .as-row .me { color: var(--text); font-size: 13px; }
+  #assign-list .as-row .s { font-size: 11px; color: var(--text-d); margin-top: 2px; }
+  #assign-list .as-row .s.ok { color: var(--accent-t); }
+  #assign-list .empty { padding: 14px 0; }
+  .as-note { border-top: 1px dashed var(--border-h); margin-top: 14px; padding-top: 12px; font-size: 11px; color: var(--text-d); line-height: 1.5; }
+  .as-msg { font-size: 12px; color: var(--danger); min-height: 0; margin-top: 8px; overflow-wrap: anywhere; }
+  .as-msg:empty { display: none; }
+  /* The read-only view of a plan someone assigned to you. */
+  #pv-body .who { margin-bottom: 2px; }
+  #pv-body .plan-card { margin-top: 14px; }
+  .pv-note { font-size: 12px; color: var(--text-d); line-height: 1.5; margin: 6px 0 14px; overflow-wrap: anywhere; }
+  .link-btn.pv-remove { display: block; margin: 10px auto 0; color: var(--danger); font-size: 12px; }
   .plan-title { font-family: var(--disp); font-size: 18px; letter-spacing: 1px; overflow-wrap: anywhere; word-break: break-word; }
   .plan-lines { margin-top: 8px; }
   .plan-line { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; padding: 3px 0; color: var(--text); }
@@ -1087,6 +1113,11 @@
     <div id="pe-actions"></div>
   </div>
 
+  <!-- A PLAN SOMEONE ASSIGNED TO YOU (read-only) -->
+  <div class="view" id="view-plan-view">
+    <div id="pv-body"></div>
+  </div>
+
   <!-- MANAGE EXERCISES -->
   <div class="view" id="view-manage">
     <div class="disp-lg">EXERCISES</div>
@@ -1143,6 +1174,18 @@
   </div>
 </div>
 
+<!-- ASSIGN A PLAN (friends picker) -->
+<div id="assign-overlay" onclick="if(event.target===this)closeAssign()">
+  <div id="assign-sheet" role="dialog" aria-labelledby="assign-title">
+    <div class="disp-sm" id="assign-title" style="font-size:22px; letter-spacing:2px;">ASSIGN PLAN</div>
+    <div class="text-d" id="assign-sub"></div>
+    <input class="search-input" id="assign-filter" maxlength="60" placeholder="search your friends..." oninput="renderAssign()" style="margin-top:12px;"
+      autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="search your friends">
+    <div class="as-msg" id="assign-msg" role="alert"></div>
+    <div id="assign-list"></div>
+  </div>
+</div>
+
 <!-- SHARE IMAGE PREVIEW (fallback: long-press / download to save) -->
 <div id="share-overlay" onclick="if(event.target===this)closeSharePreview()">
   <img id="share-preview-img" alt="workout share image">
@@ -1164,6 +1207,7 @@ import { makeDraft, draftChanges, hasDraftChanges } from './js/editDraft.js?v=de
 import { buildShareModel, shareCaption, shareFileName, shareCacheKey, hasShareableSets, renderShareImage, priorCardioSets } from './js/shareCard.js?v=dev';
 import { PLAN_LIMITS, DEFAULT_TARGET, finishedCopy, setSaveValues, hasLoggedSet, plural, targetError, stepTarget, fmtTarget, localISODate, addDays, planDate, relativeDay, planLines, parsePlanLine, fmtSupersetTarget, supersetParts, fmtIntervals, fmtInterval, parsedDropsText, dropLineProblem } from './js/plans.js?v=dev';
 import { MUSCLE_GROUPS, CHIPS, libraryFrom, groupFor, sheetView, chipCounts, manageSections, workoutGroups, loadChip, saveChip } from './js/muscleGroups.js?v=dev';
+import { statusText, whoFor, withLine, homePlanned, pickable, nextAssignees } from './js/assign.js?v=dev';
 import { MAX_DROPS, canDrop, dropsOf, nextDropWeight, suggestDrop, rowWeight, dropSaveValues, fmtDrop, dropHeavier, loggedDrops, dropCount, fmtPlanDrops, dropSetIndexes } from './js/drops.js?v=dev';
 import { createWakeLock, restKey, DEFAULT_REST, PRESETS, AWAKE_OVER_SECS, REST_MSG, fmtRest, parseRest, restError, restFor, newRest, restView, adjustRest, presetRest, beepDue, signedLeft, restAnnouncement, spokenSecs, restLabel, loadRest, saveRest, clearRest, loadPrefs, savePrefs, rememberRest, planRestsOf, loadPlanRests, savePlanRests } from './js/rest.js?v=dev';
 import { MAX_SUBSTITUTES, subKind, canSubstitute, subsLine, subTargets, subTargetText, subForLine } from './js/substitutes.js?v=dev';
@@ -1224,7 +1268,9 @@ let fhUser = null, fhItems = [], fhCursor = null;
 const TAB_VIEWS = ['home', 'history', 'feed', 'friends', 'leaderboard'];
 
 // Plans state (my one-off plans + routines; friends' upcoming plans)
-let myPlans = { plans: [], routines: [] };
+let myPlans = { plans: [], routines: [], assigned: [] };   // assigned: other people's, to me (read-only)
+let planViewId = null, planViewReturn = 'home';   // the read-only view of an assigned plan
+let assignState = null;   // the assign sheet: { planId, kind, assignees, friends, busy }
 let plansTab = 'plan';        // 'plan' | 'routine' on the plans page
 let planDraft = null;         // plan being edited: { id|null, kind, name, plannedFor, exercises: [{ name, sets, reps, weight }] }
 let planDraftOrig = '';       // JSON of the draft as loaded, to spot unsaved changes
@@ -1363,7 +1409,7 @@ function showView(name, opts = {}) {
   }
   // #main is the scroller: plan screens (and leaving them) start at the top,
   // so a just-saved plan or a just-started workout is in view.
-  const planFlow = ['plans', 'plan-edit'];
+  const planFlow = ['plans', 'plan-edit', 'plan-view'];
   const resetScroll = planFlow.includes(name) || planFlow.includes(currentView);
   document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
   el('view-' + name).classList.add('active');
@@ -1388,6 +1434,7 @@ function showView(name, opts = {}) {
   if (name === 'leaderboard') loadLeaderboard();
   if (name === 'plans') { renderPlans(); loadPlans(); }
   if (name === 'plan-edit') renderPlanEditor();
+  if (name === 'plan-view') renderPlanView();
   window.scrollTo(0, 0);
 }
 function goBack() {
@@ -1395,6 +1442,7 @@ function goBack() {
   if (currentView === 'friend-history') { showView('friends'); return; }
   if (currentView === 'manage') { showView(manageReturn, { keep: true }); return; }
   if (currentView === 'plan-edit') { showView(planReturn); return; }
+  if (currentView === 'plan-view') { showView(planViewReturn); return; }
   showView('home');
 }
 
@@ -5708,17 +5756,19 @@ async function doRemoveExercise(name) {
 async function loadPlans() {
   try {
     const res = await GET('/plans');
-    myPlans = { plans: res.plans || [], routines: res.routines || [] };
+    myPlans = { plans: res.plans || [], routines: res.routines || [], assigned: res.assigned || [] };
   } catch (err) { console.error(err); return; }
   if (currentView === 'home') renderHomePlans();
   if (currentView === 'plans') renderPlans();
+  if (currentView === 'plan-view') renderPlanView();
+  if (currentView === 'plan-edit' && planDraft) drawWhoFor();
 }
 
 // One plan/routine as a card. Plans are drawn dashed and unfilled so they can
 // never be mistaken for a done workout.
 // A plan line's target with each "↓ 4 @ 135" (and each "+ part") kept on one line.
 const planTargetHtml = (t) => String(t).split(/ (?=↓|\+ )/).map(x => `<span class="nowrap">${esc(x)}</span>`).join(' ');
-function planCard(p, { who = false, open = '', start = false, friend = false, today = localISODate() } = {}) {
+function planCard(p, { who = false, open = '', start = false, friend = false, today = localISODate(), linesOnly = false } = {}) {
   const isRoutine = p.kind === 'routine';
   const rel = isRoutine ? '' : relativeDay(p.plannedFor, today);
   const past = !isRoutine && p.plannedFor < today;
@@ -5736,25 +5786,36 @@ function planCard(p, { who = false, open = '', start = false, friend = false, to
       ? ` <span class="d">${planTargetHtml(l.drops)}${l.dropsWhere ? ` ${esc(l.dropsWhere)}` : ''}</span>` : ''}</span></div>${l.subs ? `<div class="plan-or">${esc(l.subs)}</div>` : ''}`).join('');
   // Your own done plan is a record, not a to-do: no start on the card (the
   // editor still has START NOW). A friend's done plan can still be copied.
+  // Assigned to me (p.from): started as a copy, like a friend's plan.
+  const copy = friend || !!p.from;
   const startBtn = start && !(done && !friend)
-    ? `<button class="mini-btn ${isToday && !friend ? 'accent' : ''}" onclick="event.stopPropagation(); startPlan(${Number(p.id)}${friend ? ', true' : ''})">start</button>` : '';
+    ? `<button class="mini-btn ${isToday && !friend ? 'accent' : ''}" onclick="event.stopPropagation(); startPlan(${Number(p.id)}${copy ? ', true' : ''})">start</button>` : '';
+  // Mine, assigned to people: "with @flagpost · done 7:40 PM".
+  const w = withLine(p.assignees, fmtTime);
+  const withHtml = w ? `<div class="plan-with"><span>with <span class="u">${esc(w.who)}</span></span><span class="st ${w.done ? 'ok' : ''}">${esc(w.status)}</span></div>` : '';
+  // The read-only view: the heading is the page's, the box has the exercises only.
+  if (linesOnly) return `<div class="plan-card"><div class="plan-lines" style="margin-top:0">${lines}</div></div>`;
   return `
     <div class="plan-card ${open ? 'clickable' : ''} ${done ? (friend ? '' : 'done') : past ? 'past' : ''}" ${open ? `onclick="${open}"` : ''}>
-      ${who ? `<div class="who">@${esc(p.username)}</div>` : ''}
+      ${who ? `<div class="who">@${esc(p.username)}</div>` : p.from ? `<div class="who">from @${esc(p.from)}</div>` : ''}
       <div class="plan-head">
         <div class="flex-fill">${tag ? `<span class="plan-tag ${done ? 'done' : isToday ? 'soon' : ''}">${tag}</span>` : ''}<span class="plan-title">${title}</span>${sub}</div>
         ${startBtn}
       </div>
       <div class="plan-lines">${lines}</div>
+      ${withHtml}
     </div>`;
 }
+// Tapping a card: mine opens the editor, one assigned to me the read-only view.
+const planOpen = (p) => p.from ? `viewAssignedPlan(${Number(p.id)})` : `editPlan(${Number(p.id)})`;
 
 // Home: the next few upcoming plans, each with start.
 function renderHomePlans() {
   const today = localISODate();
-  const upcoming = myPlans.plans.filter(p => p.plannedFor >= today && !p.done).slice(0, 3);
+  // Mine and the ones assigned to me, by date ("from @x" on those).
+  const upcoming = homePlanned(myPlans.plans, myPlans.assigned, today);
   el('home-plans').innerHTML = upcoming.map(p =>
-    planCard(p, { open: `editPlan(${Number(p.id)})`, start: true, today })).join('') +
+    planCard(p, { open: planOpen(p), start: true, today })).join('') +
     `<button class="btn-ghost plan-ghost" onclick="newPlan('plan')">+ plan ${upcoming.length ? 'another' : 'a'} workout</button>`;
 }
 
@@ -5771,17 +5832,20 @@ function renderPlans() {
   const today = localISODate();
   const isPlan = plansTab === 'plan';
   el('plans-hint').textContent = isPlan
-    ? 'a plan becomes today\'s workout when you tap start. Friends can see your upcoming plans.'
-    : 'reusable templates: starting one keeps it for next time. Only you see your routines.';
-  let items = isPlan ? myPlans.plans : myPlans.routines;
+    ? 'a plan becomes today\'s workout when you tap start. Friends can see your upcoming plans, unless you assign one to people.'
+    : 'reusable templates: starting one keeps it for next time. Only you (and anyone you assign one to) see your routines.';
+  // Mine, plus the ones assigned to me of this kind ("from @x").
+  const theirs = myPlans.assigned.filter(p => p.kind === (isPlan ? 'plan' : 'routine'));
+  let items = (isPlan ? myPlans.plans : myPlans.routines).concat(theirs);
   if (isPlan) {   // upcoming soonest first, then done and past ones (most recent first)
+    const byDate = (a, b) => (a.plannedFor < b.plannedFor ? -1 : a.plannedFor > b.plannedFor ? 1 : 0);
     const todo = (p) => p.plannedFor >= today && !p.done;
-    items = items.filter(todo).concat(items.filter(p => !todo(p)).reverse());
+    items = items.filter(todo).sort(byDate).concat(items.filter(p => !todo(p)).sort(byDate).reverse());
   }
   el('plans-list').innerHTML =
     `<button class="btn-secondary" onclick="newPlan('${isPlan ? 'plan' : 'routine'}')">${isPlan ? '+ PLAN A WORKOUT' : '+ NEW ROUTINE'}</button>` +
     (items.length
-      ? items.map(p => planCard(p, { open: `editPlan(${Number(p.id)})`, start: true, today })).join('')
+      ? items.map(p => planCard(p, { open: planOpen(p), start: true, today })).join('')
       : `<div class="empty">${isPlan ? 'no planned workouts' : 'no routines yet — e.g. "Leg day"'}</div>`);
 }
 
@@ -5974,6 +6038,8 @@ function renderPlanEditor() {
     <div class="field-label">routine name</div>
     <input class="search-input" id="pe-name" type="text" maxlength="60" placeholder="e.g. Leg day" autocomplete="off"
       value="${esc(d.name)}" oninput="planMeta('name', this.value)" onkeydown="if(event.key==='Enter'){this.blur();}">`;
+  el('pe-meta').insertAdjacentHTML('beforeend', `<div class="field-label">who it's for</div><div class="who-row" id="pe-who"></div>`);
+  drawWhoFor();
   el('pe-save').textContent = isPlan ? 'SAVE PLAN' : 'SAVE ROUTINE';
   // One primary (save), one secondary (start), the copy action as a link, delete last.
   el('pe-actions').innerHTML = `
@@ -5984,6 +6050,146 @@ function renderPlanEditor() {
     <button class="btn-danger" onclick="deletePlan()">DELETE ${isPlan ? 'PLAN' : 'ROUTINE'}</button>` : ''}`;
   syncDateChips();
   renderPlanList();
+}
+
+// The editor's "who it's for" row: "You and @flagpost" + assign. A new plan
+// is saved first (assigning needs its id). Only its owner ever gets here.
+function drawWhoFor() {
+  const row = el('pe-who');
+  if (!row || !planDraft) return;
+  const saved = planDraft.id && myPlans.plans.concat(myPlans.routines).find(x => x.id === planDraft.id);
+  if (!planDraft.id) {
+    row.innerHTML = `<span class="t">Only you <span class="hint">· save it to assign it to a friend</span></span>`;
+    return;
+  }
+  const a = (saved && saved.assignees) || [];
+  const text = esc(whoFor(a)).replace(/@[^\s]+$/, (m) => `<span class="u">${m}</span>`);
+  row.innerHTML = `<span class="t">${text}</span><button class="mini-btn" onclick="openAssign()" aria-label="assign this ${planDraft.kind === 'routine' ? 'routine' : 'plan'} to friends">assign</button>`;
+}
+
+// ── Assign sheet (friends picker): GET/PUT /plans/:id/assignees ──
+async function openAssign() {
+  if (!planDraft || !planDraft.id) return;
+  if (planDirty()) { peMsg('Save your changes first, then assign it.', true); return; }
+  assignState = { planId: planDraft.id, kind: planDraft.kind, assignees: [], friends: [], busy: false, loading: true };
+  const d = planDraft;
+  el('assign-title').textContent = d.kind === 'routine' ? 'ASSIGN ROUTINE' : 'ASSIGN PLAN';
+  el('assign-sub').textContent = d.kind === 'routine' ? d.name : [d.name, d.plannedFor && fmtDate(planDate(d.plannedFor))].filter(Boolean).join(', ');
+  el('assign-filter').value = '';
+  el('assign-msg').textContent = '';
+  renderAssign();
+  el('assign-overlay').classList.add('open');
+  el('assign-sheet').scrollTop = 0;
+  try {
+    const r = await GET(`/plans/${Number(assignState.planId)}/assignees`);
+    if (!assignState) return;
+    Object.assign(assignState, { assignees: r.assignees, friends: r.friends, loading: false });
+  } catch (err) {
+    console.error(err);
+    if (!assignState) return;
+    assignState.loading = false;
+    el('assign-msg').textContent = 'Could not load your friends — try again.';
+  }
+  renderAssign();
+}
+function closeAssign() {
+  el('assign-filter').blur();
+  el('assign-overlay').classList.remove('open');
+  if (assignState) loadPlans();   // the card footers and the "who it's for" row
+  assignState = null;
+}
+function renderAssign() {
+  const st = assignState;
+  if (!st) return;
+  const what = st.kind === 'routine' ? 'routine' : 'plan';
+  const shown = pickable(st.friends, el('assign-filter').value);
+  const row = (name, sub, btn, ok = false) => `<div class="as-row"><div class="t">${name}<div class="s ${ok ? 'ok' : ''}">${esc(sub)}</div></div>${btn}</div>`;
+  el('assign-list').innerHTML = `
+    <div class="field-label">assigned</div>
+    ${row('<div class="me">You</div>', 'owner, can edit', '')}
+    ${st.assignees.map((a, i) => row(`<div class="u">@${esc(a.username)}</div>`, statusText(a, fmtTime),
+      `<button class="mini-btn" onclick="assignToggle(${i}, false)" ${st.busy ? 'disabled' : ''} aria-label="remove @${esc(a.username)}">remove</button>`, a.status === 'done')).join('')}
+    <div class="field-label">friends</div>
+    ${st.loading ? '<div class="empty">loading…</div>'
+      : !st.friends.length ? '<div class="empty">no friends yet — add friends on the Friends tab, then assign it</div>'
+      : !shown.length ? `<div class="empty">${st.friends.every(f => f.assigned) ? 'every friend is assigned' : 'no friend matches'}</div>`
+      : shown.map(f => row(`<div class="u">@${esc(f.username)}</div>`, '',
+        `<button class="mini-btn accent" onclick="assignToggle(${st.friends.indexOf(f)}, true)" ${st.busy ? 'disabled' : ''} aria-label="assign to @${esc(f.username)}">add</button>`)).join('')}
+    <div class="as-note">Only you and the people assigned see this ${what}${what === 'plan' ? '; it leaves your friends\' feed' : ''}. They can start it or copy it, but only you can change it.</div>`;
+}
+// add: i indexes friends; remove: i indexes assignees.
+async function assignToggle(i, add) {
+  const st = assignState;
+  if (!st || st.busy) return;
+  const who = add ? st.friends[i] : st.assignees[i];
+  if (!who) return;
+  st.busy = true;
+  el('assign-msg').textContent = '';
+  renderAssign();
+  try {
+    const r = await PUT(`/plans/${Number(st.planId)}/assignees`, { usernames: nextAssignees(st.assignees, who.username, add) });
+    if (assignState === st) Object.assign(st, { assignees: r.assignees, friends: r.friends });
+  } catch (err) {
+    el('assign-msg').textContent = err.status === 400 && err.body && err.body.code === 'not_friends'
+      ? 'You can only assign it to your friends.'
+      : err.status === 404 ? 'That plan no longer exists.' : 'Could not save — check your connection and try again.';
+  } finally {
+    st.busy = false;
+    if (assignState === st) renderAssign();
+  }
+}
+
+// ── A plan assigned to me: read-only (start, copy, remove from my plans) ──
+function viewAssignedPlan(id) {
+  planViewId = id;
+  if (currentView !== 'plan-view') planViewReturn = currentView === 'plans' ? 'plans' : 'home';
+  showView('plan-view');
+}
+const viewedPlan = () => myPlans.assigned.find(x => x.id === planViewId);
+function renderPlanView() {
+  const p = viewedPlan();
+  if (!p) {   // gone (removed, unassigned, or done): back where we came from
+    el('pv-body').innerHTML = `<div class="empty">this plan isn't assigned to you any more</div>`;
+    return;
+  }
+  const isRoutine = p.kind === 'routine';
+  el('pv-body').innerHTML = `
+    <div class="who">from @${esc(p.from)}</div>
+    <div class="disp-lg">${esc(isRoutine ? p.name : fmtDate(planDate(p.plannedFor)).toUpperCase())}</div>
+    ${!isRoutine && p.name ? `<div class="text-d">${esc(p.name)}</div>` : ''}
+    ${planCard(p, { linesOnly: true })}
+    <div class="pv-note">@${esc(p.from)} made this ${isRoutine ? 'routine' : 'plan'}, so only they can change it. Copy it to make your own version.</div>
+    <button class="btn-primary" onclick="startPlan(${Number(p.id)}, true)">START WORKOUT</button>
+    <button class="btn-secondary" onclick="copyAssignedPlan()">COPY TO MY PLANS</button>
+    <button class="link-btn pv-remove" onclick="removeAssignedPlan()">remove from my plans</button>`;
+}
+// A copy in the editor, unsaved: save it to keep it (then it's mine to edit).
+function copyAssignedPlan() {
+  const p = viewedPlan();
+  if (!p) return;
+  const today = localISODate();
+  const d = draftOf(p);
+  d.id = null;
+  if (d.kind === 'plan' && (!d.plannedFor || d.plannedFor < today)) d.plannedFor = today;
+  openPlanEditor(d);
+  planDraftOrig = '';   // leaving without saving asks first
+  planReturn = planViewReturn;
+  peMsg(`A copy of @${p.from}'s ${p.kind === 'routine' ? 'routine' : 'plan'}: save it to keep it.`);
+}
+async function removeAssignedPlan() {
+  const p = viewedPlan();
+  if (!p || planBusy) return;
+  if (!confirm(`Remove @${p.from}'s ${p.kind === 'routine' ? 'routine' : 'plan'} from your plans?`)) return;
+  planBusy = true;
+  try {
+    await DELETE(`/plans/${Number(p.id)}/assignment`);
+  } catch (e) {
+    if (e.status !== 404) { alert('Could not remove it — try again.'); planBusy = false; return; }
+  }
+  planBusy = false;
+  myPlans.assigned = myPlans.assigned.filter(x => x !== p);
+  showView(planViewReturn);
+  loadPlans();
 }
 
 // field 'rounds' = the shared sets of a superset (validated as sets).
@@ -6715,7 +6921,7 @@ async function startPlan(id, friend = false) {
     const sess = await POST(`/plans/${Number(id)}/start`);
     // The plan's rests per exercise, for this workout's rest timer (kept on
     // this phone: the workout itself doesn't carry them).
-    const plan = [...myPlans.plans, ...myPlans.routines, ...feedPlans, ...fhPlans].find(x => Number(x.id) === Number(id));
+    const plan = [...myPlans.plans, ...myPlans.routines, ...myPlans.assigned, ...feedPlans, ...fhPlans].find(x => Number(x.id) === Number(id));
     savePlanRests(storage(), sess.id, planRestsOf(plan));
     active = sess;
     justFinishedId = null;
@@ -6731,7 +6937,8 @@ async function startPlan(id, friend = false) {
       if (active && confirm('A workout is already in progress. Finish it before starting a plan.\n\nOpen it now?')) showView('workout');
     } else if (err.status === 404) {
       alert(friend ? 'That plan is no longer available.' : 'That plan no longer exists.');
-      if (friend) { loadFeedPlans(); if (fhUser) loadFriendPlans(fhUser); } else loadPlans();
+      if (friend) { loadFeedPlans(); if (fhUser) loadFriendPlans(fhUser); }
+      loadPlans();   // mine, and the ones assigned to me
     } else {
       alert('Could not start the plan — check your connection and try again.');
     }
@@ -7179,6 +7386,7 @@ Object.assign(window, {
   startEditing, doneEditing, editSetField, editAddSet, editRemoveSet, editRemoveExercise, deleteWorkout,
   shareWorkout, closeSharePreview, sharePreviewAgain, dismissFinished, keepFinishedPlan, deleteFinishedPlan,
   openPlans, setPlansTab, newPlan, editPlan, startPlan, savePlan, deletePlan, saveAsRoutine,
+  openAssign, closeAssign, renderAssign, assignToggle, viewAssignedPlan, copyAssignedPlan, removeAssignedPlan,
   planStep, planField, planMeta, planDateQuick, removePlanExercise, startFromEditor, planFromRoutine,
   discardWorkout,
   linkNext, unlinkAt, splitSuperset, removeSuperset, addRound, startSuperset, toggleRound,

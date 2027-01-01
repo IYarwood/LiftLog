@@ -394,3 +394,20 @@ ALTER TABLE session_exercises ADD COLUMN IF NOT EXISTS substituted_for TEXT
   CHECK (substituted_for IS NULL OR char_length(substituted_for) BETWEEN 1 AND 60);
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS plan_name TEXT
   CHECK (plan_name IS NULL OR char_length(plan_name) BETWEEN 1 AND 60);
+
+-- Assign plans (migrations/2027-01-02-plan-assignments.sql): a plan its owner
+-- assigned to a friend; a plan with assignees leaves the friends feed.
+CREATE TABLE IF NOT EXISTS plan_assignments (
+  plan_id INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  assigned_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  assigned_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  started_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+  done_at TIMESTAMPTZ,
+  hidden BOOLEAN NOT NULL DEFAULT false,
+  PRIMARY KEY (plan_id, user_id),
+  CHECK (user_id <> assigned_by)
+);
+CREATE INDEX IF NOT EXISTS idx_plan_assignments_user ON plan_assignments (user_id, plan_id);
+CREATE INDEX IF NOT EXISTS idx_plan_assignments_session ON plan_assignments (started_session_id)
+  WHERE started_session_id IS NOT NULL;

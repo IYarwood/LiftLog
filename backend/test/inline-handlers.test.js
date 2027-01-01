@@ -48,6 +48,8 @@ const handlers = [...html.matchAll(/[\s`]on([a-z]+)="([^"]*)"/g)].map((m) => ({
 const SINKS = {
   onclick: { fn: 'sessionCard', re: /\bsessionCard\([^,]+,\s*`([^`]*)`/g },
   open: { fn: 'planCard', re: /\bplanCard\([^)]*?\bopen:\s*`([^`]*)`/g },
+  // planCard's open: planOpen(p) — an assigned plan opens read-only (viewAssignedPlan), mine the editor.
+  planOpen: { fn: 'planOpen', re: /\bconst planOpen = \(p\) => ([^\n]*)/g },
   fn: { fn: 'moreButton', re: /\bmoreButton\(\s*'([A-Za-z_$][\w$]*)'\s*\)/g, suffix: '()' },
 };
 for (const sink of Object.values(SINKS)) {

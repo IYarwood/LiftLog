@@ -505,6 +505,7 @@
   .who-row .hint { font-size: 11px; color: var(--text-d); }
   #assign-list .as-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 56px; padding: 6px 0; border-bottom: 1px solid var(--border); }
   #assign-list .as-row .t { min-width: 0; }
+  #assign-list .as-btns { display: flex; gap: 6px; flex-shrink: 0; }
   #assign-list .as-row .u { color: var(--accent-t); font-size: 13px; overflow-wrap: anywhere; }
   #assign-list .as-row .me { color: var(--text); font-size: 13px; }
   #assign-list .as-row .s { font-size: 11px; color: var(--text-d); margin-top: 2px; }
@@ -6108,7 +6109,8 @@ function renderAssign() {
     <div class="field-label">assigned</div>
     ${row('<div class="me">You</div>', 'owner, can edit', '')}
     ${st.assignees.map((a, i) => row(`<div class="u">@${esc(a.username)}</div>`, statusText(a, fmtTime),
-      `<button class="mini-btn" onclick="assignToggle(${i}, false)" ${st.busy ? 'disabled' : ''} aria-label="remove @${esc(a.username)}">remove</button>`, a.status === 'done')).join('')}
+      // They took it off their plans: "add again" gives it back (only this way: re-saving the list doesn't).
+      `<div class="as-btns">${a.removed ? `<button class="mini-btn accent" onclick="assignReadd(${i})" ${st.busy ? 'disabled' : ''} aria-label="add @${esc(a.username)} again">add again</button>` : ''}<button class="mini-btn" onclick="assignToggle(${i}, false)" ${st.busy ? 'disabled' : ''} aria-label="remove @${esc(a.username)}">remove</button></div>`, a.status === 'done')).join('')}
     <div class="field-label">friends</div>
     ${st.loading ? '<div class="empty">loading…</div>'
       : !st.friends.length ? '<div class="empty">no friends yet — add friends on the Friends tab, then assign it</div>'
@@ -6118,16 +6120,26 @@ function renderAssign() {
     <div class="as-note">Only you and the people assigned see this ${what}${what === 'plan' ? '; it leaves your friends\' feed' : ''}. They can start it or copy it, but only you can change it.</div>`;
 }
 // add: i indexes friends; remove: i indexes assignees.
-async function assignToggle(i, add) {
+function assignToggle(i, add) {
+  const st = assignState;
+  const who = st && (add ? st.friends[i] : st.assignees[i]);
+  if (who) saveAssignees({ usernames: nextAssignees(st.assignees, who.username, add) });
+}
+// "add again" on a "removed it" row (i indexes assignees): the same list, and
+// that one person gets the plan back.
+function assignReadd(i) {
+  const st = assignState;
+  const who = st && st.assignees[i];
+  if (who) saveAssignees({ usernames: st.assignees.map(a => a.username), readd: [who.username] });
+}
+async function saveAssignees(body) {
   const st = assignState;
   if (!st || st.busy) return;
-  const who = add ? st.friends[i] : st.assignees[i];
-  if (!who) return;
   st.busy = true;
   el('assign-msg').textContent = '';
   renderAssign();
   try {
-    const r = await PUT(`/plans/${Number(st.planId)}/assignees`, { usernames: nextAssignees(st.assignees, who.username, add) });
+    const r = await PUT(`/plans/${Number(st.planId)}/assignees`, body);
     if (assignState === st) Object.assign(st, { assignees: r.assignees, friends: r.friends });
   } catch (err) {
     el('assign-msg').textContent = err.status === 400 && err.body && err.body.code === 'not_friends'
@@ -7386,7 +7398,7 @@ Object.assign(window, {
   startEditing, doneEditing, editSetField, editAddSet, editRemoveSet, editRemoveExercise, deleteWorkout,
   shareWorkout, closeSharePreview, sharePreviewAgain, dismissFinished, keepFinishedPlan, deleteFinishedPlan,
   openPlans, setPlansTab, newPlan, editPlan, startPlan, savePlan, deletePlan, saveAsRoutine,
-  openAssign, closeAssign, renderAssign, assignToggle, viewAssignedPlan, copyAssignedPlan, removeAssignedPlan,
+  openAssign, closeAssign, renderAssign, assignToggle, assignReadd, viewAssignedPlan, copyAssignedPlan, removeAssignedPlan,
   planStep, planField, planMeta, planDateQuick, removePlanExercise, startFromEditor, planFromRoutine,
   discardWorkout,
   linkNext, unlinkAt, splitSuperset, removeSuperset, addRound, startSuperset, toggleRound,

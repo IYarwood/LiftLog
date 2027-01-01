@@ -870,8 +870,8 @@
   /* manual start + "auto rest" switch, on the workout's "N sets saved" line */
   /* Both have a 44px tap area, pulled in by negative margins so the line is no
      taller than its text: the cards below never move when the link comes or goes. */
-  .wk-sub { display: flex; align-items: center; gap: 0 4px; margin-bottom: 20px; }
-  .wk-sub #workout-sub { flex: 1; min-width: 0; }
+  .wk-sub { display: flex; align-items: center; flex-wrap: wrap; gap: 0 4px; margin-bottom: 20px; }
+  .wk-sub #workout-sub { flex: 1; min-width: 0; overflow-wrap: anywhere; }   /* a long username breaks, never overflows */
   .rest-link { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin: -12px 0; padding: 0 2px 0 10px; background: none; border: 0; flex-shrink: 0;
     font-family: var(--mono); font-size: 11px; letter-spacing: .5px; color: var(--text-m); }
   .auto-sw { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; margin: -12px 0; padding: 0 0 0 10px; background: none; border: 0; flex-shrink: 0;
@@ -882,17 +882,20 @@
   .auto-sw[aria-checked="true"] .sw::after { left: 17px; background: var(--accent); }
   /* narrow phones: no clock icons, so "12 sets saved" and "start rest 2:30 · add drop"
      stay on one line (at 375px; 320px may wrap) */
-  @media (max-width: 399px) { .wk-sub .rest-link .ic, .rest-go .ic { display: none; } .rest-link, .auto-sw { padding-left: 8px; } }
+  @media (max-width: 399px) { .wk-sub .rest-link .ic, .rest-go .ic { display: none; } .rest-link, .auto-sw { padding-left: 8px; }
+    /* Narrow: "N sets saved · from X's plan" gets its own line; the link + switch a second one, on the right. */
+    .wk-sub { row-gap: 6px; } .wk-sub #workout-sub { flex-basis: 100%; } .wk-sub .rest-link { margin-left: auto; } }
   /* auto rest off: "start rest 2:30" under the set just saved, beside "add drop" */
   .after-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin: -6px 0 2px 28px; }
   .after-row .drop-add { margin: 0; }
+  .after-row.rd-after { margin: 6px 0 4px 28px; }
   .rest-go { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 12px; border: 1px solid var(--border-h); border-radius: 8px; background: var(--surface);
     color: var(--text); font-family: var(--mono); font-size: 12px; letter-spacing: .5px; }
   .rest-go .ic { width: 14px; height: 14px; color: var(--text-m); }
   .rest-go b { font-weight: 500; font-variant-numeric: tabular-nums; }
   .rest-link span { border-bottom: 1px dashed var(--border-h); padding-bottom: 1px; }
   .rest-link .ic { width: 14px; height: 14px; }
-  body.has-rest .rest-link { display: none; }
+  body.has-rest .rest-link { visibility: hidden; }   /* keeps its space: the header doesn't jump */
 
   /* plan editor: optional rest per exercise */
   .pe-rest-k { margin-top: 10px; }
@@ -3067,7 +3070,7 @@ function restGoHtml(setId) {
   const ex = active.exercises.find(e => e.id === restOffer.exId);
   if (!ex) return '';
   const secs = restSecsFor(ex.name);
-  return `<button class="rest-go" id="rest-go" onclick="startOfferedRest()" aria-label="start a rest timer for ${esc(ex.name)}, ${esc(spokenSecs(secs))}">${CLOCK_SVG}start rest <b>${esc(fmtRest(secs))}</b></button>`;
+  return `<button class="rest-go" id="rest-go" onclick="startOfferedRest()" aria-label="start rest ${esc(fmtRest(secs))} for ${esc(ex.name)}">${CLOCK_SVG}start rest <b>${esc(fmtRest(secs))}</b></button>`;
 }
 function startOfferedRest() {
   unlockAudio();
@@ -3075,6 +3078,8 @@ function startOfferedRest() {
   const ex = o && active && active.exercises.find(e => e.id === o.exId);
   if (!ex) { dropRestOffer(); return; }
   startRest(ex, o.setId);
+  // The button is gone: focus moves to the timer that took its place.
+  el('rest-peek-t')?.focus({ preventScroll: true });
 }
 // The offer goes once a rest starts, a set is typed or timed, or auto rest is
 // switched on. The rows under it are held still (the button may be the only
@@ -3086,7 +3091,7 @@ function dropRestOffer() {
   const a = document.activeElement;
   const anchor = a && a.closest && a.closest('.set-row') ? a : null;
   const before = anchor?.getBoundingClientRect().top;
-  b.remove();
+  (b.closest('.rd-after') || b).remove();   // a folded round's line holds only the button
   const after = anchor?.getBoundingClientRect().top;
   const m = el('main');
   if (m && before != null && after != null && Math.abs(after - before) > 1) m.scrollTop += after - before;
@@ -3499,6 +3504,7 @@ function renderWorkout(flashSetId) {
   if (!document.body.classList.contains('finishing')) {
     for (const id of ['add-ex-btn', 'discard-btn']) { const b = el(id); if (b) b.disabled = false; }
   }
+  drawRestAuto();   // before the early returns: an empty workout shows the switch right too
   el('workout-title').textContent = fmtDate(active.startedAt);
   el('workout-time').textContent = fmtTime(active.startedAt);
   el('workout-sub').innerHTML = esc(`${plural(totalSavedSets(active), 'set')} saved`) +
@@ -3908,7 +3914,11 @@ function supersetCardHtml(u, flashSetId) {
         const subs = canDrop(trk(c.ex)) ? loggedDrops(c.set, trk(c.ex)).map(d => `<span class="sub">↓ ${esc(fmtDrop(d, trk(c.ex)))}</span>`).join('') : '';
         return `<span class="c"><b>${esc(main)}</b>${dist ? `<span class="nowrap"> · ${esc(dist)}</span>` : w > 0 ? `<span class="nowrap"> × ${esc(w)}</span>` : ''} ${esc(short(exs[k]))}${subs}</span>`;
       }).join('');
-      return `<button class="round-done" style="${cols}" onclick="toggleRound(${jsArg(key)})" aria-label="round ${r.index + 1}, done — show its sets"><span class="n">${r.index + 1}</span>${cells}<span class="ck">✓</span></button>`;
+      // Auto rest off: "start rest" under the round's folded line.
+      const off = restOffer && r.cells.find(c => c && c.set.id === restOffer.setId);
+      const go = off ? restGoHtml(off.set.id) : '';
+      return `<button class="round-done" style="${cols}" onclick="toggleRound(${jsArg(key)})" aria-label="round ${r.index + 1}, done — show its sets"><span class="n">${r.index + 1}</span>${cells}<span class="ck">✓</span></button>` +
+        (go ? `<div class="after-row rd-after" data-after="${esc(off.set.id)}">${go}</div>` : '');
     }
     if (!open) {
       // A later round: one quiet line with what's planned / typed so far.

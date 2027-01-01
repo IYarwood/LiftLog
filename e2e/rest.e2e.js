@@ -16,6 +16,7 @@ const { webkit, chromium, devices } = require('playwright');
 const { start, backendRequire } = require('./server');
 
 const PASSWORD = 'e2e-password-1';
+const FRIEND = 'zze2r_averyverylongplanfriendname';
 const PROJECTS = [
   { name: 'webkit-375', browser: webkit, device: devices['iPhone SE'], user: 'zze2r_wk375' },
   {
@@ -47,6 +48,9 @@ before(async () => {
   await srv.pool.query(
     "INSERT INTO exercises (name, tracks) VALUES ('Zze2r Incline Dumbbell Bench Press', 'reps_weight')",
   );
+  await srv.pool.query("INSERT INTO exercises (name, tracks, muscle_group) VALUES ('Zze2r Rower', 'cardio', 'cardio')");
+  // A friend with a long unbreakable username: "· from X's plan" on the header.
+  await srv.pool.query('INSERT INTO users (username, password_hash) VALUES ($1, $2)', [FRIEND, hash]);
 });
 after(async () => {
   if (!srv) return;
@@ -270,6 +274,105 @@ for (const project of PROJECTS) {
       await saveRow(6);
       await page.waitForSelector('body.has-rest');
       assert.strictEqual(await page.locator('#rest-go').count(), 0);
+      await page.evaluate(() => restSkip());
+    });
+
+    test('header: a long "from X\'s plan" breaks, nothing overlaps, same height while a rest runs', async () => {
+      await srv.pool.query(
+        'UPDATE sessions SET plan_owner_id = (SELECT id FROM users WHERE username = $1) WHERE id = $2',
+        [FRIEND, sid],
+      );
+      await openWorkout();
+      await page.waitForSelector('#workout-sub .ex-from');
+      const facts = () =>
+        page.evaluate(() => {
+          const box = (id) => document.getElementById(id).getBoundingClientRect();
+          const sub = document.getElementById('workout-sub');
+          return {
+            vw: innerWidth,
+            sub: box('workout-sub'),
+            link: box('rest-start'),
+            sw: box('rest-auto'),
+            subOverflow: sub.scrollWidth - sub.clientWidth,
+            headH: document.querySelector('.wk-sub').getBoundingClientRect().height,
+            // From the header's top: the page may scroll when the peek bar shows.
+            listTop: box('exercises-list').top - document.querySelector('.wk-sub').getBoundingClientRect().top,
+          };
+        });
+      // The link and switch have a 44px tap area with -12px margins: compare the visible band.
+      const overlap = (a, b) =>
+        a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 13 && b.top < a.bottom - 13;
+      const idle = await facts();
+      assert.ok(idle.subOverflow <= 0, `the plan text spills ${idle.subOverflow}px`);
+      assert.ok(idle.sub.right <= idle.vw, 'the plan text inside the screen');
+      assert.ok(!overlap(idle.sub, idle.link), 'the plan text does not run into "rest 1:30"');
+      assert.ok(!overlap(idle.sub, idle.sw), 'the plan text does not run into the switch');
+      assert.ok(!overlap(idle.link, idle.sw), 'the link and the switch do not overlap');
+      assert.ok(idle.sw.right <= idle.vw && idle.link.right <= idle.vw, 'link and switch inside the screen');
+      await page.evaluate(() => {
+        startRestByHand();
+        restCollapse();
+      });
+      await page.waitForSelector('body.has-rest');
+      const running = await facts();
+      assert.ok(Math.abs(running.headH - idle.headH) <= 1, `header ${idle.headH}px idle, ${running.headH}px resting`);
+      assert.ok(Math.abs(running.listTop - idle.listTop) <= 1, `cards moved ${running.listTop - idle.listTop}px`);
+      await page.evaluate(() => restSkip());
+      await page.waitForSelector('body:not(.has-rest)');
+      const after = await facts();
+      assert.ok(Math.abs(after.headH - idle.headH) <= 1, `header ${after.headH}px after the rest`);
+      await srv.pool.query('UPDATE sessions SET plan_owner_id = NULL WHERE id = $1', [sid]);
+    });
+
+    test('superset, auto off: "start rest" under the folded round (a cardio member finishes it)', async () => {
+      // A fresh workout: press + rower superset, 2 rounds.
+      await api('DELETE', `/sessions/${sid}?discard=1`);
+      const s2 = `${sid}ss`,
+        a = `${s2}_a`,
+        b = `${s2}_b`;
+      assert.ok((await api('POST', '/sessions', { id: s2, startedAt: new Date().toISOString() })).status < 300);
+      await api('POST', `/sessions/${s2}/exercises`, { id: a, name: 'Zze2r Incline Dumbbell Bench Press' });
+      await api('POST', `/sessions/${s2}/exercises`, { id: b, name: 'Zze2r Rower', supersetWith: a });
+      for (const e of [a, b])
+        for (let i = 0; i < 2; i++) await api('POST', `/sessions/${s2}/exercises/${e}/sets`, { id: `${e}_s${i}` });
+      await page.evaluate(() => {
+        const p = JSON.parse(localStorage.getItem('liftlog.restPrefs') || '{}');
+        localStorage.setItem('liftlog.restPrefs', JSON.stringify({ ...p, auto: false }));
+      });
+      await page.reload();
+      await page.waitForSelector('#in-progress-banner.visible');
+      await page.evaluate(() => showView('workout'));
+      await page.waitForSelector(`#setrow-${a}_s0`);
+      assert.strictEqual(await autoOn(), 'false');
+
+      await page.fill(`#setrow-${a}_s0 input[data-field=reps]`, '8');
+      await page.fill(`#setrow-${a}_s0 input[data-field=weight]`, '135');
+      await press(`#setrow-${a}_s0 .set-save-btn`);
+      await page.waitForSelector(`#setrow-${a}_s0 .set-saved-check`);
+      assert.strictEqual(await page.locator('#rest-go').count(), 0, 'round not done yet: nothing offered');
+
+      await page.fill(`#setrow-${b}_s0 input[data-field=duration]`, '500');
+      await press(`#setrow-${b}_s0 .set-save-btn`);
+      await page.waitForSelector(`.rd-after[data-after="${b}_s0"] #rest-go`);
+      assert.ok(!(await restRunning()), 'auto off: finishing the round does not start the rest');
+      assert.match(await page.textContent('#rest-go'), /^start rest \d+:\d\d$/);
+      const vw = await page.evaluate(() => innerWidth);
+      const go = await page.locator('#rest-go').boundingBox();
+      const line = await page.locator('.round-done').first().boundingBox();
+      assert.ok(go.y >= line.y + line.height - 1, 'under the folded round line');
+      assert.ok(go.x + go.width <= vw && go.height >= 44, 'inside the screen, 44px tall');
+
+      await press('#rest-go');
+      await page.waitForSelector('body.has-rest');
+      const st = await page.evaluate(() => JSON.parse(localStorage.getItem('liftlog.rest')));
+      assert.strictEqual(st.setId, `${b}_s0`);
+      assert.strictEqual(await page.locator('#rest-go').count(), 0, 'button gone once the rest starts');
+      assert.strictEqual(await page.locator('.rd-after').count(), 0, 'its line goes with it');
+      assert.strictEqual(
+        await page.evaluate(() => document.activeElement && document.activeElement.id),
+        'rest-peek-t',
+        'focus moves to the timer',
+      );
       await page.evaluate(() => restSkip());
     });
 

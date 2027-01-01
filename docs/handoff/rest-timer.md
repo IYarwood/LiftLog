@@ -20,7 +20,10 @@ and the UI is in `index.html` ("Rest timer between sets").
   started a rest instead puts a **start rest 2:30** button under that set, on the "add drop"
   line (`restOffer` / `restGoHtml` in `index.html`; the time is the rest it would use). The
   button goes once any rest starts, a set box is typed in or a set timer started, or auto rest
-  is switched back on. It is not kept across a reload. Per-exercise control in plans (a
+  is switched back on. It is not kept across a reload. A superset round that finished folds to
+  one line, so there the button sits under that line (`.rd-after`). Under 400px wide the "N sets
+  saved · from X's plan" text has its own line and the link + switch a second one; the link is
+  hidden with `visibility` while a rest runs, so the header never changes height. Per-exercise control in plans (a
   `plan_exercises.rest_auto` column) was considered and left out on purpose.
 - **Length.** It uses the plan's rest for that exercise (the workout was started from a plan on
   this phone). Otherwise it uses the exercise's remembered rest (the last preset picked for it),

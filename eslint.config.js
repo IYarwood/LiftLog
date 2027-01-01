@@ -31,7 +31,15 @@ module.exports = [
     // window exports from index.html.
     files: ['e2e/**/*.js'],
     languageOptions: {
-      globals: { ...globals.browser, showView: 'readonly', restSkip: 'readonly', saveSet: 'readonly' },
+      globals: {
+        ...globals.browser,
+        showView: 'readonly',
+        restSkip: 'readonly',
+        saveSet: 'readonly',
+        startRestByHand: 'readonly',
+        restShowAdjust: 'readonly',
+        restCollapse: 'readonly',
+      },
     },
   },
 ];

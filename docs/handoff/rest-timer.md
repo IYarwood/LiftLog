@@ -5,15 +5,23 @@
 A countdown between sets. Its UI is a **peek bar** above the tabs (a mini ring, the digits, −15 / +15 / skip).
 Tapping it opens a **sheet** with a 248px ring and 92px digits, "Next: Bench Press, set 3 / last set
 7 × 185", and 56px −15 / skip / +15 buttons. Tapping the big digits opens the presets (1:00 1:30
-2:00 3:00) and the "after each set / by hand" switch. While the keyboard is up (any text field
+2:00 3:00) and the "start after each set / I start it" switch. While the keyboard is up (any text field
 focused, or the visual viewport squeezed), the peek folds into a pill in the nav, so it never
 covers the set inputs.
 The logic is in `frontend/js/rest.js` (pure, unit-tested in `backend/test/rest-client.test.js`),
 and the UI is in `index.html` ("Rest timer between sets").
 
-- **Start.** It starts automatically after a "save" tap lands (a set or a drop), unless set to
-  "by hand". In a superset it starts only once the round is done. Cardio has no rest timer. To
+- **Start.** It starts automatically after a "save" tap lands (a set or a drop), unless auto
+  rest is off. In a superset it starts only once the round is done. Cardio has no rest timer. To
   start it by hand, tap "rest 1:30" on the workout's "N sets saved" line.
+- **Auto rest on/off.** One per-phone setting (`liftlog.restPrefs.auto`, default on), with two
+  controls: the always-visible "auto rest" switch (`role="switch"`) on the "N sets saved" line,
+  and the sheet's "start after each set / I start it". With it off, a save that would have
+  started a rest instead puts a **start rest 2:30** button under that set, on the "add drop"
+  line (`restOffer` / `restGoHtml` in `index.html`; the time is the rest it would use). The
+  button goes once any rest starts, a set box is typed in or a set timer started, or auto rest
+  is switched back on. It is not kept across a reload. Per-exercise control in plans (a
+  `plan_exercises.rest_auto` column) was considered and left out on purpose.
 - **Length.** It uses the plan's rest for that exercise (the workout was started from a plan on
   this phone). Otherwise it uses the exercise's remembered rest (the last preset picked for it),
   else 1:30. A preset sets the current rest (measured from when the rest started) and becomes

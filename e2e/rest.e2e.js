@@ -5,6 +5,10 @@
 //   - keyboard up: the nav pill opens the sheet on a mouse press (Chromium)
 //     and a tap (WebKit), and nothing moves under the pointer mid-press;
 //   - no signal: a save that fails and is queued still starts the rest.
+//   - auto rest off: the "auto rest" switch on the "N sets saved" line, the
+//     "start rest 1:30" button under the set just saved (beside "add drop"),
+//     gone once typing the next set; the sheet's "start after each set / I start
+//     it" is the same setting.
 // Own users ("zze2r_") and library rows ("Zze2r "), cleaned up afterwards.
 const { test, before, after, describe } = require('node:test');
 const assert = require('node:assert');
@@ -126,7 +130,7 @@ for (const project of PROJECTS) {
       await page.waitForSelector('#view-home.active');
       await api('POST', '/sessions', { id: sid, startedAt: new Date().toISOString() });
       await api('POST', `/sessions/${sid}/exercises`, { id: ex, name: 'Zze2r Incline Dumbbell Bench Press' });
-      for (let i = 0; i < 5; i++) await api('POST', `/sessions/${sid}/exercises/${ex}/sets`, { id: `${ex}_s${i}` });
+      for (let i = 0; i < 8; i++) await api('POST', `/sessions/${sid}/exercises/${ex}/sets`, { id: `${ex}_s${i}` });
       await openWorkout();
     });
     after(async () => {
@@ -191,6 +195,81 @@ for (const project of PROJECTS) {
       const r = await page.evaluate(() => JSON.parse(localStorage.getItem('liftlog.rest')));
       assert.strictEqual(r.setId, `${ex}_s2`);
       await page.unroute('**/api/sessions/**');
+      await page.evaluate(() => restSkip());
+    });
+
+    const autoOn = () => page.getAttribute('#rest-auto', 'aria-checked');
+    const restRunning = () => page.evaluate(() => document.body.classList.contains('has-rest'));
+
+    test('auto rest off: the switch, then "start rest" under the saved set', async () => {
+      assert.ok(!(await restRunning()), 'no rest running at the start');
+      // Always visible, on the "N sets saved" line, inside the screen, 44px tall.
+      const sw = await page.locator('#rest-auto').boundingBox();
+      const vw = await page.evaluate(() => innerWidth);
+      assert.ok(sw && sw.x + sw.width <= vw, `switch inside the screen (${sw && sw.x + sw.width} <= ${vw})`);
+      assert.ok(sw.height >= 44, `switch tap area ${sw.height}px`);
+      assert.strictEqual(await page.getAttribute('#rest-auto', 'role'), 'switch');
+      assert.strictEqual(await autoOn(), 'true');
+      await press('#rest-auto');
+      assert.strictEqual(await autoOn(), 'false');
+      assert.strictEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('liftlog.restPrefs')).auto), false);
+      // A per-phone setting: still off after a reload.
+      await openWorkout();
+      assert.strictEqual(await autoOn(), 'false');
+
+      await saveRow(3);
+      await page.waitForSelector(`[data-after="${ex}_s3"] #rest-go`);
+      assert.ok(!(await restRunning()), 'auto off: saving does not start the rest');
+      assert.match(await page.textContent('#rest-go'), /^start rest \d+:\d\d$/);
+      // Same line as "add drop" (at 375px and up; 320px may wrap), inside the screen.
+      const go = await page.locator('#rest-go').boundingBox();
+      const drop = await page.locator(`[data-after="${ex}_s3"] .drop-add`).boundingBox();
+      if (vw >= 375) assert.ok(Math.abs(go.y - drop.y) <= 2, `one line (${go.y} vs ${drop.y})`);
+      assert.ok(drop.x + drop.width <= vw, 'add drop inside the screen');
+      assert.ok(go.height >= 44, `start rest tap area ${go.height}px`);
+
+      await press('#rest-go');
+      await page.waitForSelector('body.has-rest');
+      assert.strictEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('liftlog.rest')).setId), `${ex}_s3`);
+      assert.strictEqual(await page.locator('#rest-go').count(), 0, 'button gone once the rest starts');
+      await page.evaluate(() => restSkip());
+    });
+
+    test('auto rest off: typing the next set takes "start rest" away', async () => {
+      await saveRow(4);
+      await page.waitForSelector(`[data-after="${ex}_s4"] #rest-go`);
+      const input = `${row(5)} input[data-field=reps]`;
+      await page.click(input);
+      const before = await page.locator(input).boundingBox();
+      await page.type(input, '8');
+      assert.strictEqual(await page.locator('#rest-go').count(), 0, 'button gone while typing the next set');
+      const after = await page.locator(input).boundingBox();
+      assert.ok(Math.abs(after.y - before.y) <= 2, `the row being typed in did not move (${before.y} → ${after.y})`);
+      assert.ok(!(await restRunning()), 'still no rest');
+      await page.evaluate(() => document.activeElement && document.activeElement.blur());
+    });
+
+    test('the sheet says "start after each set / I start it": same setting', async () => {
+      await page.evaluate(() => {
+        startRestByHand();
+        restShowAdjust();
+      });
+      const auto = '#rest-sheet [data-f=auto]',
+        hand = '#rest-sheet [data-f=hand]';
+      assert.strictEqual((await page.textContent(auto)).trim(), 'start after each set');
+      assert.strictEqual((await page.textContent(hand)).trim(), 'I start it');
+      assert.strictEqual(await page.getAttribute(hand, 'aria-pressed'), 'true');
+      await press(auto);
+      assert.strictEqual(await page.getAttribute(auto, 'aria-pressed'), 'true');
+      assert.strictEqual(await autoOn(), 'true', 'the workout screen switch follows the sheet');
+      await page.evaluate(() => {
+        restCollapse();
+        restSkip();
+      });
+      // Back on: a save starts the rest by itself, and offers nothing.
+      await saveRow(6);
+      await page.waitForSelector('body.has-rest');
+      assert.strictEqual(await page.locator('#rest-go').count(), 0);
       await page.evaluate(() => restSkip());
     });
 

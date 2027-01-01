@@ -510,10 +510,13 @@ router.get('/:id/assignees', async (req, res) => {
 // PUT /api/plans/:id/assignees — body { usernames: [...] }: the FULL list of
 // assignees (the owner only; else 404). Each must be someone the owner may
 // assign (accepted friends; 400 code not_friends with `usernames`), never the
-// owner. People still on the list keep their row (and status); the rest are
-// removed; new ones are added. Someone on the list who had removed it from
-// their plans (hidden) gets it back: the owner assigning them again is what
-// the list says. Response as GET.
+// owner. People still on the list keep their row (and status, "removed"
+// included: saving the list for another reason never gives a plan back to
+// someone who removed it); the rest are removed; new ones are added.
+// `readd` (optional): usernames on the list to give it back to ("add again"
+// on a "removed it" row): their row is un-hidden. Each must be in `usernames`
+// (400 otherwise). Removing someone and adding them back also works (a new row).
+// Response as GET.
 // Lock order: the plan row, then the friendship rows (FOR SHARE: an unfriend
 // waits, then removes what this added), then plan_assignments.
 router.put('/:id/assignees', async (req, res) => {
@@ -523,6 +526,12 @@ router.put('/:id/assignees', async (req, res) => {
   if (!Array.isArray(list) || list.length > MAX_ASSIGNEES || !list.every((u) => typeof u === 'string'))
     return res.status(400).json({ error: `usernames must be a list of at most ${MAX_ASSIGNEES} usernames` });
   const usernames = [...new Set(list.map((u) => u.trim().toLowerCase()).filter(Boolean))];
+  const readdRaw = req.body.readd === undefined ? [] : req.body.readd;
+  if (!Array.isArray(readdRaw) || readdRaw.length > MAX_ASSIGNEES || !readdRaw.every((u) => typeof u === 'string'))
+    return res.status(400).json({ error: `readd must be a list of at most ${MAX_ASSIGNEES} usernames` });
+  const readd = [...new Set(readdRaw.map((u) => u.trim().toLowerCase()).filter(Boolean))];
+  if (readd.some((u) => !usernames.includes(u)))
+    return res.status(400).json({ error: 'readd: only people on the list can be given it back' });
   try {
     // withTransaction resolves to undefined after rollback(): a refusal is
     // answered in here, right after it.
@@ -557,8 +566,16 @@ router.put('/:id/assignees', async (req, res) => {
         await client.query(
           `INSERT INTO plan_assignments (plan_id, user_id, assigned_by)
            SELECT $1, x, $2 FROM unnest($3::int[]) AS x
-           ON CONFLICT (plan_id, user_id) DO UPDATE SET hidden = false`,
+           ON CONFLICT (plan_id, user_id) DO NOTHING`,
           [id, req.userId, ids],
+        );
+      }
+      // "add again": only the people named in readd get it back.
+      const back = u.rows.filter((x) => readd.includes(x.username) && ok.has(x.id)).map((x) => x.id);
+      if (back.length) {
+        await client.query(
+          'UPDATE plan_assignments SET hidden = false WHERE plan_id = $1 AND user_id = ANY($2::int[]) AND hidden',
+          [id, back],
         );
       }
       return true;

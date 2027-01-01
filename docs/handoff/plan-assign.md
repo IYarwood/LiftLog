@@ -23,7 +23,8 @@ plan card ("with @flagpost · done 7:40 PM") and in the assign sheet.
   - **done:** the finish sets `done_at` (`routes/sessions/finish.js`).
   - **Back to not started:** when they discard or delete that workout.
   - **New start:** clears an older done.
-  - **"removed it":** shown to the owner for a hidden row.
+  - **"removed it":** shown to the owner for a hidden row. The row keeps its place when the
+    owner saves the list, and only the owner's **add again** (`readd`) gives the plan back.
 - **Assignee's lists.** `GET /api/plans` adds `assigned` (only when non-empty: the golden response
   shape is otherwise unchanged).
   - It holds the assigned plans and routines, each with `from`.
@@ -45,7 +46,7 @@ plan card ("with @flagpost · done 7:40 PM") and in the assign sheet.
 | Call | Who | What |
 |---|---|---|
 | `GET /api/plans/:id/assignees` | owner | `{ assignees: [{ username, status, doneAt?, removed? }], friends: [{ username, assigned }] }` |
-| `PUT /api/plans/:id/assignees` | owner | body `{ usernames: [...] }`, the full list (at most 50). 400 `not_friends` with `usernames` if anyone can't be assigned (never the owner). Rows still on the list keep their status. Someone who had removed it (hidden) and is still on the list gets it back. Response as GET. |
+| `PUT /api/plans/:id/assignees` | owner | body `{ usernames: [...] }`, the full list (at most 50). 400 `not_friends` with `usernames` if anyone can't be assigned (never the owner). Rows still on the list keep their status, "removed" included: saving the list for another reason (adding someone else) never gives it back. Optional `readd: [usernames]` (each must be on the list) un-hides those people: the sheet's **add again** on a "removed it" row. Removing someone and adding them back also gives it back (a new row). Response as GET. |
 | `DELETE /api/plans/:id/assignment` | assignee | "remove from my plans" (hidden). 404 unless assigned and not yet removed. |
 | `GET /api/plans/:id` | owner or assignee | the owner gets `assignees`; an assignee gets `from` |
 | `POST /api/plans/:id/start` | owner, assignee, or (no assignees) a friend | an assignee's row then points at the workout |
@@ -63,7 +64,7 @@ Lock order:
 
 - **Plan editor:** a "who it's for" row ("You and @x" + **assign**). A new plan has to be saved
   first.
-- **Assign sheet:** search, the **assigned** list with statuses and **remove**, then the
+- **Assign sheet:** search, the **assigned** list with statuses and **remove** (plus **add again** on a "removed it" row), then the
   **friends** list with **add**. Each tap saves (a PUT with the full list).
 - **Home / plans list:** assigned plans sit in the normal lists by date, with "from @owner" on
   top. Tapping one opens a read-only view with START WORKOUT / COPY TO MY PLANS (an unsaved copy in

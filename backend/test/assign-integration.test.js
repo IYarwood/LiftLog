@@ -18,6 +18,7 @@ const names = {
   eve: `zzas_eve_${tag}`, // ann's friend, not assigned
   cat: `zzas_cat_${tag}`, // pending request only
   dan: `zzas_dan_${tag}`, // stranger
+  fay: `zzas_fay_${tag}`, // ann's friend (a third one, for re-saves)
 };
 const U = {};
 
@@ -76,6 +77,7 @@ describe('assign plans to friends (integration, real test DB)', { skip }, () => 
       "INSERT INTO friendships (requester_id, addressee_id, status, accepted_at) VALUES ($1, $2, 'accepted', NOW())";
     await pool.query(friends, [U.ann.id, U.ben.id]);
     await pool.query(friends, [U.eve.id, U.ann.id]);
+    await pool.query(friends, [U.ann.id, U.fay.id]);
     await pool.query('INSERT INTO friendships (requester_id, addressee_id) VALUES ($1, $2)', [U.ann.id, U.cat.id]);
   });
   after(async () => {
@@ -103,6 +105,7 @@ describe('assign plans to friends (integration, real test DB)', { skip }, () => 
       [
         [names.ben, true],
         [names.eve, false],
+        [names.fay, false],
       ],
       'the picker lists accepted friends only',
     );
@@ -241,17 +244,40 @@ describe('assign plans to friends (integration, real test DB)', { skip }, () => 
       (await statusOf(id)).find((a) => a.username === names.eve),
       { username: names.eve, status: 'not_started', removed: true },
     );
-    // Leaving her off removes her row; the owner assigning her again shows it again.
-    await assign('ann', id, ['ben']);
-    await assign('ann', id, ['ben', 'eve']);
-    assert.ok((await assignedIds('eve')).includes(id), 're-added: back on her list');
-    assert.ok(!('removed' in (await statusOf(id)).find((a) => a.username === names.eve)));
-    // Re-saving a list that still has a removed assignee un-hides her too.
-    assert.strictEqual((await del('eve', `/api/plans/${id}/assignment`)).status, 200);
-    await assign('ann', id, ['ben', 'eve']);
-    assert.ok((await assignedIds('eve')).includes(id), 're-saved: back on her list');
+    // Saving the list for another reason (adding a third friend) keeps her removed.
+    const add = await assign('ann', id, ['ben', 'eve', 'fay']);
+    assert.strictEqual(add.status, 200);
+    assert.strictEqual(add.body.assignees.find((a) => a.username === names.eve).removed, true);
+    assert.ok(!(await assignedIds('eve')).includes(id), 'still off her list');
+    assert.ok((await assignedIds('fay')).includes(id), 'fay has it');
+    // "add again": only an explicit readd gives it back, and only to her.
+    const bad = await put('ann', `/api/plans/${id}/assignees`, { usernames: [names.ben], readd: [names.eve] });
+    assert.strictEqual(bad.status, 400, 'readd must be on the list');
+    for (const readd of ['x', [1]]) {
+      assert.strictEqual(
+        (await put('ann', `/api/plans/${id}/assignees`, { usernames: [names.ben, names.eve], readd })).status,
+        400,
+      );
+    }
+    assert.strictEqual(
+      (await put('eve', `/api/plans/${id}/assignees`, { usernames: [names.eve], readd: [names.eve] })).status,
+      404,
+      'owner only',
+    );
+    const again = await put('ann', `/api/plans/${id}/assignees`, {
+      usernames: [names.ben, names.eve, names.fay],
+      readd: [names.eve],
+    });
+    assert.strictEqual(again.status, 200);
+    assert.ok(!('removed' in again.body.assignees.find((a) => a.username === names.eve)));
+    assert.ok((await assignedIds('eve')).includes(id), 'add again: back on her list');
     assert.strictEqual((await post('eve', `/api/plans/${id}/start`)).status, 200, 'and she can start it');
     await del('eve', `/api/sessions/${(await get('eve', '/api/sessions/active')).body.id}?discard=1`);
+    // Remove + add back still works (a new row, not hidden).
+    assert.strictEqual((await del('fay', `/api/plans/${id}/assignment`)).status, 200);
+    await assign('ann', id, ['ben', 'eve']);
+    await assign('ann', id, ['ben', 'eve', 'fay']);
+    assert.ok((await assignedIds('fay')).includes(id), 'removed and added back: back on her list');
     // Taking ben off: gone for him.
     await assign('ann', id, ['eve']);
     assert.ok(!(await assignedIds('ben')).includes(id));

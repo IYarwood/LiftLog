@@ -510,11 +510,14 @@ router.put('/:id/assignees', async (req, res) => {
     return res.status(400).json({ error: `usernames must be a list of at most ${MAX_ASSIGNEES} usernames` });
   const usernames = [...new Set(list.map((u) => u.trim().toLowerCase()).filter(Boolean))];
   try {
-    const out = await withTransaction(async (client, { rollback }) => {
-      if (!(await ownPlanId(client, id, req.userId, true))) {
+    // withTransaction resolves to undefined after rollback(): a refusal is
+    // answered in here, right after it.
+    const saved = await withTransaction(async (client, { rollback }) => {
+      const fail = async (status, body) => {
         await rollback();
-        return { status: 404 };
-      }
+        res.status(status).json(body);
+      };
+      if (!(await ownPlanId(client, id, req.userId, true))) return fail(404, { error: 'Not found' });
       const u = usernames.length
         ? await client.query('SELECT id, username FROM users WHERE username = ANY($1)', [usernames])
         : { rows: [] };
@@ -525,8 +528,11 @@ router.put('/:id/assignees', async (req, res) => {
       );
       const bad = usernames.filter((n) => !u.rows.some((x) => x.username === n && ok.has(x.id)));
       if (bad.length) {
-        await rollback();
-        return { status: 400, bad };
+        return fail(400, {
+          error: `you can only assign a plan to your friends (${bad.join(', ')})`,
+          code: 'not_friends',
+          usernames: bad,
+        });
       }
       const ids = [...ok];
       await client.query('DELETE FROM plan_assignments WHERE plan_id = $1 AND NOT (user_id = ANY($2::int[]))', [
@@ -541,17 +547,9 @@ router.put('/:id/assignees', async (req, res) => {
           [id, req.userId, ids],
         );
       }
-      return { status: 200 };
+      return true;
     });
-    if (out.status === 404) return res.status(404).json({ error: 'Not found' });
-    if (out.status === 400) {
-      return res.status(400).json({
-        error: `you can only assign a plan to your friends (${out.bad.join(', ')})`,
-        code: 'not_friends',
-        usernames: out.bad,
-      });
-    }
-    res.json(await assigneesBody(id, req.userId));
+    if (saved) res.json(await assigneesBody(id, req.userId));
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to save assignees' });

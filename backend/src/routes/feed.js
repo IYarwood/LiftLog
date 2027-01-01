@@ -50,7 +50,7 @@ router.get('/planned', async (req, res) => {
     res.json({
       items: await upcomingPlansOf(
         f.rows.map((r) => r.id),
-        { days: FEED_PLAN_DAYS },
+        { viewerId: req.userId, days: FEED_PLAN_DAYS },
       ),
     });
   } catch (err) {

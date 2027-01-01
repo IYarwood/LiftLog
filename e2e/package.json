@@ -3,7 +3,7 @@
   "private": true,
   "description": "Playwright e2e suite (WebKit iPhone 13 / SE + Chromium) with screenshot baselines. Playwright itself comes from /opt/browser-test via NODE_PATH.",
   "scripts": {
-    "test": "NODE_PATH=${PLAYWRIGHT_NODE_PATH:-/opt/browser-test/node_modules} node --test --test-concurrency=1 liftlog.e2e.js rest.e2e.js races.e2e.js substitutes.e2e.js",
+    "test": "NODE_PATH=${PLAYWRIGHT_NODE_PATH:-/opt/browser-test/node_modules} node --test --test-concurrency=1 liftlog.e2e.js rest.e2e.js races.e2e.js substitutes.e2e.js assign.e2e.js",
     "update-baselines": "UPDATE_BASELINES=1 npm test"
   },
   "devDependencies": {

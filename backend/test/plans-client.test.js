@@ -212,6 +212,9 @@ test('index.html: done plans are marked done, sink below upcoming, and are not o
     /const startBtn = start && !\(done && !friend\)/,
     'no start on your own done plan; friends can still copy it',
   );
-  assert.match(html, /myPlans\.plans\.filter\(p => p\.plannedFor >= today && !p\.done\)/, 'Home: upcoming to-dos only');
+  // Home: upcoming to-dos only (mine + assigned to me: js/assign.js homePlanned, unit-tested in assign-client).
+  assert.match(html, /homePlanned\(myPlans\.plans, myPlans\.assigned, today\)/, 'Home: upcoming to-dos only');
+  const assign = require('node:fs').readFileSync(path.resolve(__dirname, '../../frontend/js/assign.js'), 'utf8');
+  assert.match(assign, /mine\.filter\(\(p\) => p\.plannedFor >= today && !p\.done\)/);
   assert.match(html, /const todo = \(p\) => p\.plannedFor >= today && !p\.done;/);
 });

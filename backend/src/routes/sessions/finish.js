@@ -146,6 +146,12 @@ async function finishSession(req, res) {
         await rollback();
         return res.status(409).json({ error: 'nothing logged in this workout', code: 'empty_workout' });
       }
+      // Started from a plan assigned to me: that assignment is done now (the
+      // owner sees "done 7:40 PM"). After the session row (locked above).
+      await client.query('UPDATE plan_assignments SET done_at = NOW() WHERE started_session_id = $1 AND user_id = $2', [
+        req.params.id,
+        req.userId,
+      ]);
       const kept = await client.query('SELECT id FROM plans WHERE started_session_id = $1 AND user_id = $2', [
         req.params.id,
         req.userId,

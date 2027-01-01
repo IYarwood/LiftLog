@@ -43,6 +43,7 @@ module.exports = [
         editPlan: 'readonly',
         startPlan: 'readonly',
         openDetail: 'readonly',
+        closeAssign: 'readonly',
       },
     },
   },

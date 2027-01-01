@@ -8,6 +8,7 @@ const { TIMEZONE } = require('../leaderboard/points');
 const { parsePlan } = require('../validation/plan');
 const { isTimed, isCardio, unitOf, convertDistance, tracksOf } = require('../validation/tracking');
 const { canDrop, MAX_DROPS } = require('../db/drops');
+const { assignableUsers, assignableIds, assigneesOf, UNASSIGNED_SQL, ASSIGNED_TO_SQL } = require('../db/assignments');
 
 // Planned workouts ("plans", one-off, for a date) and routines (reusable
 // templates). Mounted behind requireAuth: every query is scoped to req.userId,
@@ -31,7 +32,36 @@ async function fetchOwnPlan(id, userId, client = pool) {
     [id, userId],
   );
   if (!r.rows.length) return null;
-  return (await hydratePlans(r.rows))[0];
+  return (await withAssignees(await hydratePlans(r.rows)))[0];
+}
+// The owner's view: each plan with its `assignees` [{ username, status,
+// doneAt?, removed? }] (db/assignments.js), only when it has any.
+async function withAssignees(plans) {
+  const by = await assigneesOf(plans.map((p) => p.id));
+  for (const p of plans) if (by.has(p.id)) p.assignees = by.get(p.id);
+  return plans;
+}
+
+// Plans and routines assigned TO `userId` (not removed by them), hydrated,
+// each with `from` (the owner's username); read-only for them. Their own
+// status decides, not the owner's: hidden while their workout from it is
+// live (as their own started plan is); a one-off plan they finished is gone
+// from their list (a routine stays). `id` limits it to that one plan.
+async function assignedPlans(userId, id = null) {
+  const r = await pool.query(
+    `SELECT p.id, p.user_id, p.kind, p.name, to_char(p.planned_for, 'YYYY-MM-DD') AS planned_for,
+            p.created_at, p.updated_at, false AS done, u.username
+       FROM plan_assignments pa
+       JOIN plans p ON p.id = pa.plan_id
+       JOIN users u ON u.id = p.user_id
+       LEFT JOIN sessions ps ON ps.id = pa.started_session_id
+      WHERE pa.user_id = $1 AND NOT pa.hidden AND ($2::int IS NULL OR p.id = $2)
+        AND NOT (ps.id IS NOT NULL AND ps.finished_at IS NULL)
+        AND NOT (p.kind = 'plan' AND ps.finished_at IS NOT NULL AND pa.done_at IS NOT NULL)
+      ORDER BY p.planned_for ASC NULLS LAST, lower(p.name) ASC, p.id ASC`,
+    [userId, id],
+  );
+  return (await hydratePlans(r.rows)).map(({ username, ...rest }) => ({ ...rest, from: username }));
 }
 
 async function insertExercises(client, id, exercises) {
@@ -126,7 +156,9 @@ async function libraryError(exercises) {
   return null;
 }
 
-// GET /api/plans — { plans: [...one-off, soonest first], routines: [...by name] }
+// GET /api/plans — { plans: [...one-off, soonest first], routines: [...by name],
+// assigned?: [...other people's plans/routines assigned to me, each with `from`; only when any] }
+// My own plans carry `assignees` when they have any.
 router.get('/', async (req, res) => {
   try {
     const r = await pool.query(
@@ -134,8 +166,16 @@ router.get('/', async (req, res) => {
         ORDER BY p.planned_for ASC NULLS LAST, lower(p.name) ASC, p.id ASC`,
       [req.userId],
     );
-    const all = await hydratePlans(r.rows);
-    res.json({ plans: all.filter((p) => p.kind === 'plan'), routines: all.filter((p) => p.kind === 'routine') });
+    const all = await withAssignees(await hydratePlans(r.rows));
+    // assigned: other people's plans and routines assigned to me, each with
+    // `from` (read-only here: start, copy, or remove from my plans).
+    // Only present when there are any (the response shape is otherwise unchanged).
+    const assigned = await assignedPlans(req.userId);
+    res.json({
+      plans: all.filter((p) => p.kind === 'plan'),
+      routines: all.filter((p) => p.kind === 'routine'),
+      ...(assigned.length ? { assigned } : {}),
+    });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to fetch plans' });
@@ -147,7 +187,8 @@ router.get('/:id', async (req, res) => {
   const id = planId(req.params.id);
   if (!id) return res.status(404).json({ error: 'Not found' });
   try {
-    const plan = await fetchOwnPlan(id, req.userId);
+    // Mine, else one assigned to me (read-only: it carries `from`).
+    const plan = (await fetchOwnPlan(id, req.userId)) || (await assignedPlans(req.userId, id))[0];
     if (!plan) return res.status(404).json({ error: 'Not found' });
     res.json(plan);
   } catch (err) {
@@ -259,6 +300,10 @@ router.delete('/:id', async (req, res) => {
 // copy as a live workout and the friend's plan is left exactly as it was (no
 // started_session_id, so finish/discard of the copy never touches it). The
 // session remembers whose plan it was (sessions.plan_owner_id) → fromUsername.
+// A plan or routine ASSIGNED to the caller (db/assignments.js) starts the
+// same way (a copy, fromUsername), on any date; their assignment row then
+// points at the workout (status in progress; the finish marks it done).
+// A friend's plan WITH assignees is only for them: others get 404.
 // Anything else (stranger, pending request, routine, past or started plan) 404.
 // 409 { error, activeId } if a workout is already in progress.
 // 200 → the new session, same shape as GET /api/sessions/active.
@@ -270,11 +315,15 @@ router.post('/:id/start', async (req, res) => {
       // Lock the user so two starts (double tap, two devices) can't both
       // create a workout, and the plan so it can't be edited/deleted meanwhile.
       await client.query('SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE', [req.userId]);
+      // Mine (not live); or assigned to me (any date, whatever the owner's
+      // own state); or an accepted friend's upcoming plan with NO assignees
+      // (a plan with assignees is only for them).
       const p = await client.query(
-        `SELECT p.id, p.kind, p.user_id, p.name FROM plans p
-          WHERE p.id = $1 AND ${NOT_LIVE_SQL()}
-            AND (p.user_id = $2
-              OR (p.kind = 'plan' AND p.planned_for >= ${TODAY_SQL(3)}
+        `SELECT p.id, p.kind, p.user_id, p.name, ${ASSIGNED_TO_SQL(2)} AS assigned FROM plans p
+          WHERE p.id = $1
+            AND ((p.user_id = $2 AND ${NOT_LIVE_SQL()})
+              OR (p.user_id <> $2 AND ${ASSIGNED_TO_SQL(2)})
+              OR (p.kind = 'plan' AND p.planned_for >= ${TODAY_SQL(3)} AND ${NOT_LIVE_SQL()} AND ${UNASSIGNED_SQL()}
                   AND EXISTS (SELECT 1 FROM friendships f
                                WHERE f.status = 'accepted'
                                  AND ((f.requester_id = $2 AND f.addressee_id = p.user_id)
@@ -284,6 +333,7 @@ router.post('/:id/start', async (req, res) => {
       );
       if (!p.rows.length) return { status: 404 };
       const own = p.rows[0].user_id === req.userId;
+      const assigned = !own && p.rows[0].assigned;
       const act = await client.query(
         'SELECT id FROM sessions WHERE user_id = $1 AND finished_at IS NULL ORDER BY started_at DESC LIMIT 1',
         [req.userId],
@@ -386,6 +436,14 @@ router.post('/:id/start', async (req, res) => {
       if (own && p.rows[0].kind === 'plan') {
         await client.query('UPDATE plans SET started_session_id = $1 WHERE id = $2', [sessionId, id]);
       }
+      // Assigned to me: my row points at my workout (in progress). A new
+      // start clears an older done. After the plan row (locked above).
+      if (assigned) {
+        await client.query(
+          'UPDATE plan_assignments SET started_session_id = $1, done_at = NULL WHERE plan_id = $2 AND user_id = $3',
+          [sessionId, id, req.userId],
+        );
+      }
       return { status: 200, sessionId };
     });
     if (out.status === 404) return res.status(404).json({ error: 'Not found' });
@@ -400,6 +458,122 @@ router.post('/:id/start', async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to start plan' });
+  }
+});
+
+// ── Assignees (db/assignments.js) ────────────────────────────────────────────
+const MAX_ASSIGNEES = 50;
+
+// `id` if it is `userId`'s plan (any state, live included), else null;
+// `lock` locks the plan row (call inside the transaction).
+async function ownPlanId(client, id, userId, lock = false) {
+  const r = await client.query(`SELECT id FROM plans WHERE id = $1 AND user_id = $2 ${lock ? 'FOR UPDATE' : ''}`, [
+    id,
+    userId,
+  ]);
+  return r.rows.length ? r.rows[0].id : null;
+}
+// GET/PUT response: { assignees: [{ username, status, doneAt?, removed? }],
+// friends: [{ username, assigned }] } (friends = who may be assigned).
+async function assigneesBody(id, ownerId) {
+  const [by, friends] = await Promise.all([assigneesOf([id]), assignableUsers(ownerId)]);
+  const assignees = by.get(id) || [];
+  const on = new Set(assignees.map((a) => a.username));
+  return { assignees, friends: friends.map((f) => ({ username: f.username, assigned: on.has(f.username) })) };
+}
+
+// GET /api/plans/:id/assignees — the owner only (else 404).
+router.get('/:id/assignees', async (req, res) => {
+  const id = planId(req.params.id);
+  if (!id) return res.status(404).json({ error: 'Not found' });
+  try {
+    if (!(await ownPlanId(pool, id, req.userId))) return res.status(404).json({ error: 'Not found' });
+    res.json(await assigneesBody(id, req.userId));
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to fetch assignees' });
+  }
+});
+
+// PUT /api/plans/:id/assignees — body { usernames: [...] }: the FULL list of
+// assignees (the owner only; else 404). Each must be someone the owner may
+// assign (accepted friends; 400 code not_friends with `usernames`), never the
+// owner. People still on the list keep their row (and status); the rest are
+// removed; new ones are added. Response as GET.
+// Lock order: the plan row, then the friendship rows (FOR SHARE: an unfriend
+// waits, then removes what this added), then plan_assignments.
+router.put('/:id/assignees', async (req, res) => {
+  const id = planId(req.params.id);
+  if (!id) return res.status(404).json({ error: 'Not found' });
+  const list = req.body && req.body.usernames;
+  if (!Array.isArray(list) || list.length > MAX_ASSIGNEES || !list.every((u) => typeof u === 'string'))
+    return res.status(400).json({ error: `usernames must be a list of at most ${MAX_ASSIGNEES} usernames` });
+  const usernames = [...new Set(list.map((u) => u.trim().toLowerCase()).filter(Boolean))];
+  try {
+    const out = await withTransaction(async (client, { rollback }) => {
+      if (!(await ownPlanId(client, id, req.userId, true))) {
+        await rollback();
+        return { status: 404 };
+      }
+      const u = usernames.length
+        ? await client.query('SELECT id, username FROM users WHERE username = ANY($1)', [usernames])
+        : { rows: [] };
+      const ok = await assignableIds(
+        client,
+        req.userId,
+        u.rows.filter((x) => x.id !== req.userId).map((x) => x.id),
+      );
+      const bad = usernames.filter((n) => !u.rows.some((x) => x.username === n && ok.has(x.id)));
+      if (bad.length) {
+        await rollback();
+        return { status: 400, bad };
+      }
+      const ids = [...ok];
+      await client.query('DELETE FROM plan_assignments WHERE plan_id = $1 AND NOT (user_id = ANY($2::int[]))', [
+        id,
+        ids,
+      ]);
+      if (ids.length) {
+        await client.query(
+          `INSERT INTO plan_assignments (plan_id, user_id, assigned_by)
+           SELECT $1, x, $2 FROM unnest($3::int[]) AS x
+           ON CONFLICT (plan_id, user_id) DO NOTHING`,
+          [id, req.userId, ids],
+        );
+      }
+      return { status: 200 };
+    });
+    if (out.status === 404) return res.status(404).json({ error: 'Not found' });
+    if (out.status === 400) {
+      return res.status(400).json({
+        error: `you can only assign a plan to your friends (${out.bad.join(', ')})`,
+        code: 'not_friends',
+        usernames: out.bad,
+      });
+    }
+    res.json(await assigneesBody(id, req.userId));
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to save assignees' });
+  }
+});
+
+// DELETE /api/plans/:id/assignment — an assignee removes the plan from their
+// own plans ("remove from my plans": hidden; the owner sees it as removed).
+// 404 unless it is assigned to them and not removed already.
+router.delete('/:id/assignment', async (req, res) => {
+  const id = planId(req.params.id);
+  if (!id) return res.status(404).json({ error: 'Not found' });
+  try {
+    const r = await pool.query(
+      'UPDATE plan_assignments SET hidden = true WHERE plan_id = $1 AND user_id = $2 AND NOT hidden',
+      [id, req.userId],
+    );
+    if (!r.rowCount) return res.status(404).json({ error: 'Not found' });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to remove plan' });
   }
 });
 

@@ -1052,6 +1052,7 @@
           ]
         }
       ],
+      "planName": "Leg day 2",
       "editableUntil": null,
       "fromUsername": null
     }
@@ -1245,6 +1246,7 @@
           ]
         }
       ],
+      "planName": "Arms",
       "editableUntil": null,
       "fromUsername": "zzgold_ann"
     }

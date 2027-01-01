@@ -29,7 +29,7 @@ router.get('/', async (req, res) => {
         LIMIT $2`,
       params,
     );
-    res.json(await pageResponse(r.rows, page.limit));
+    res.json(await pageResponse(r.rows, page.limit, { friend: true }));
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to fetch feed' });

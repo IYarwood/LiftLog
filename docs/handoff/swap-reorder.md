@@ -22,6 +22,9 @@ sets locked):
   (Merge rather than block: at the gym "the bench is taken, do the DB press I had later"
   is the common case.)
 - A retried request is harmless (nothing unsaved is left to move).
+- **Plan substitutes** (an exercise started from a plan with substitutes): the moved rows take
+  the substitute's targets, and the new exercise says what it stands in for, with "swap back".
+  See [substitutes.md](substitutes.md).
 - **Late saves.** A set PATCH aimed at the old exercise after its row moved gets **409
   `{ code: 'moved', exId }`** (never a 200 that saved nothing); also when the old exercise
   was merged away. The client waits for in-flight "save" taps and the save queue before

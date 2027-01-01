@@ -6,7 +6,7 @@ const { hydrateSessions } = require('../db/hydrate');
 const { PLAN_COLS, NOT_LIVE_SQL, TODAY_SQL, hydratePlans, planOwnerName } = require('../db/plans');
 const { TIMEZONE } = require('../leaderboard/points');
 const { parsePlan } = require('../validation/plan');
-const { isTimed, isCardio, unitOf, convertDistance } = require('../validation/tracking');
+const { isTimed, isCardio, unitOf, convertDistance, tracksOf } = require('../validation/tracking');
 const { canDrop, MAX_DROPS } = require('../db/drops');
 
 // Planned workouts ("plans", one-off, for a date) and routines (reusable
@@ -39,8 +39,8 @@ async function insertExercises(client, id, exercises) {
     const e = exercises[i];
     await client.query(
       `INSERT INTO plan_exercises (plan_id, position, name, target_sets, target_reps, target_weight, superset_group, target_duration, target_intervals, distance_unit,
-                                   target_drops, drops_every, rest_seconds)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11::jsonb, $12, $13)`,
+                                   target_drops, drops_every, rest_seconds, substitutes)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11::jsonb, $12, $13, $14::jsonb)`,
       [
         id,
         i,
@@ -55,6 +55,7 @@ async function insertExercises(client, id, exercises) {
         e.drops ? JSON.stringify(e.drops) : null,
         e.drops && e.dropsOn === 'every' ? true : null,
         e.rest ?? null,
+        e.substitutes ? JSON.stringify(e.substitutes) : null,
       ],
     );
   }
@@ -85,6 +86,44 @@ async function dropsError(exercises) {
   const lib = new Map(r.rows.map((x) => [x.k, x.tracks]));
   const bad = withDrops.find((e) => !canDrop(startTracks(e, lib.get(e.name.toLowerCase()))));
   return bad ? `${bad.name}: drop sets are for exercises that log a weight (reps + lb, time + lb)` : '';
+}
+
+// Substitutes (validation/plan.js readSubstitutes) against the library: cardio
+// stands in for cardio only, strength for strength; a substitute's own target
+// must be what it counts (reps, or a time). A name not in the library is a
+// reps + lb exercise (as an add makes it). Returns an error message or ''.
+async function substitutesError(exercises) {
+  const withSubs = exercises.filter((e) => e.substitutes && e.substitutes.length);
+  if (!withSubs.length) return '';
+  const names = withSubs.flatMap((e) => [e.name, ...e.substitutes.map((x) => x.name)].map((n) => n.toLowerCase()));
+  const r = await pool.query('SELECT lower(name) AS k, tracks FROM exercises WHERE lower(name) = ANY($1)', [names]);
+  const lib = new Map(r.rows.map((x) => [x.k, tracksOf(x.tracks)]));
+  for (const e of withSubs) {
+    const cardio = !!e.intervals;
+    // What the planned exercise logs once started (startTracks): a sub of the
+    // other kind (time vs reps) can't take its target, so needs its own.
+    const mainTimed = !cardio && isTimed(startTracks(e, lib.get(e.name.toLowerCase())));
+    for (const sub of e.substitutes) {
+      const t = lib.get(sub.name.toLowerCase()) || tracksOf(null);
+      if (isCardio(t) !== cardio)
+        return `${e.name}: ${sub.name} ${cardio ? "isn't cardio" : 'is cardio'}; cardio and strength can't stand in for each other`;
+      if (cardio) continue;
+      if (sub.reps != null && isTimed(t)) return `${e.name}: ${sub.name} counts time, not reps`;
+      if (sub.duration != null && !isTimed(t)) return `${e.name}: ${sub.name} counts reps, not time`;
+      if (isTimed(t) !== mainTimed && sub.reps == null && sub.duration == null)
+        return `${e.name}: ${sub.name} counts ${isTimed(t) ? 'time' : 'reps'}, so it needs its own ${isTimed(t) ? 'time' : 'reps'}`;
+      if (sub.weight != null && !canDrop(t)) return `${e.name}: ${sub.name} logs no weight`;
+    }
+  }
+  return '';
+}
+// Both library checks (drops, substitutes): the 400 to send, or null.
+async function libraryError(exercises) {
+  const dErr = await dropsError(exercises);
+  if (dErr) return { error: dErr, code: 'no_drops' };
+  const sErr = await substitutesError(exercises);
+  if (sErr) return { error: sErr, code: 'bad_substitute' };
+  return null;
 }
 
 // GET /api/plans — { plans: [...one-off, soonest first], routines: [...by name] }
@@ -125,8 +164,8 @@ router.post('/', async (req, res) => {
   const { plan, error } = parsePlan(req.body);
   if (error) return res.status(400).json({ error });
   try {
-    const dErr = await dropsError(plan.exercises);
-    if (dErr) return res.status(400).json({ error: dErr, code: 'no_drops' });
+    const libErr = await libraryError(plan.exercises);
+    if (libErr) return res.status(400).json(libErr);
     const id = await withTransaction(async (client) => {
       // Serialise this user's creates so the cap can't be raced past.
       await client.query('SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE', [req.userId]);
@@ -166,8 +205,8 @@ router.put('/:id', async (req, res) => {
     if (!cur.rows.length) return res.status(404).json({ error: 'Not found' });
     const { plan, error } = parsePlan(req.body, cur.rows[0].kind);
     if (error) return res.status(400).json({ error });
-    const dErr = await dropsError(plan.exercises);
-    if (dErr) return res.status(400).json({ error: dErr, code: 'no_drops' });
+    const libErr = await libraryError(plan.exercises);
+    if (libErr) return res.status(400).json(libErr);
     const ok = await withTransaction(async (client) => {
       const u = await client.query(
         `UPDATE plans p SET name = $1, planned_for = $2, updated_at = NOW()
@@ -232,7 +271,7 @@ router.post('/:id/start', async (req, res) => {
       // create a workout, and the plan so it can't be edited/deleted meanwhile.
       await client.query('SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE', [req.userId]);
       const p = await client.query(
-        `SELECT p.id, p.kind, p.user_id FROM plans p
+        `SELECT p.id, p.kind, p.user_id, p.name FROM plans p
           WHERE p.id = $1 AND ${NOT_LIVE_SQL()}
             AND (p.user_id = $2
               OR (p.kind = 'plan' AND p.planned_for >= ${TODAY_SQL(3)}
@@ -253,18 +292,19 @@ router.post('/:id/start', async (req, res) => {
 
       const ex = await client.query(
         `SELECT pe.name, pe.target_sets, pe.target_reps, pe.target_weight, pe.target_duration, pe.superset_group,
-                pe.target_intervals, pe.distance_unit, pe.target_drops, pe.drops_every, x.tracks AS lib_tracks, x.distance_unit AS lib_unit
+                pe.target_intervals, pe.distance_unit, pe.target_drops, pe.drops_every, pe.substitutes,
+                x.tracks AS lib_tracks, x.distance_unit AS lib_unit
            FROM plan_exercises pe
            LEFT JOIN LATERAL (SELECT tracks, distance_unit FROM exercises x WHERE lower(x.name) = lower(pe.name) LIMIT 1) x ON true
           WHERE pe.plan_id = $1 ORDER BY pe.position ASC, pe.id ASC`,
         [id],
       );
       const sessionId = newId();
-      await client.query('INSERT INTO sessions (id, started_at, user_id, plan_owner_id) VALUES ($1, NOW(), $2, $3)', [
-        sessionId,
-        req.userId,
-        own ? null : p.rows[0].user_id,
-      ]);
+      // plan_name: a snapshot for history's "sub for Bench Press, from Push Day".
+      await client.query(
+        'INSERT INTO sessions (id, started_at, user_id, plan_owner_id, plan_name) VALUES ($1, NOW(), $2, $3, $4)',
+        [sessionId, req.userId, own ? null : p.rows[0].user_id, p.rows[0].name],
+      );
       // The plan's supersets start linked: one new group id per plan group.
       const groupIds = new Map();
       for (let i = 0; i < ex.rows.length; i++) {
@@ -290,9 +330,11 @@ router.post('/:id/start', async (req, res) => {
         // distances in another unit are converted (mi / km / m all convert).
         const planUnit = unitOf(e.distance_unit || e.lib_unit);
         const unit = !isCardio(tracks) ? null : isCardio(e.lib_tracks) ? unitOf(e.lib_unit) : planUnit;
+        // Its substitutes are copied (a snapshot) for the live swap sheet.
+        const subs = Array.isArray(e.substitutes) && e.substitutes.length ? e.substitutes : null;
         await client.query(
-          'INSERT INTO session_exercises (id, session_id, name, position, superset_id, tracks, distance_unit) VALUES ($1, $2, $3, $4, $5, $6, $7)',
-          [exId, sessionId, e.name, i, gid, tracks, unit],
+          'INSERT INTO session_exercises (id, session_id, name, position, superset_id, tracks, distance_unit, plan_substitutes) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)',
+          [exId, sessionId, e.name, i, gid, tracks, unit, subs ? JSON.stringify(subs) : null],
         );
         const rows = intervals || Array.from({ length: e.target_sets }, () => ({ duration: e.target_duration }));
         const weighted = tracks === 'reps_weight' || tracks === 'time_weight';

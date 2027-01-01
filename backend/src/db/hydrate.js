@@ -25,6 +25,23 @@ function cardioExFields(ex) {
   return isCardio(ex.tracks) ? { unit: unitOf(ex.distance_unit) } : {};
 }
 
+// Plan substitutes (routes/plans.js start, the swap route): the plan's stand-ins
+// for this exercise, and the planned exercise it stands in for. Only present
+// when set, so other exercises' JSON is unchanged. The stored list holds every
+// option of the plan row after a swap (db/substitutes.js), the exercise itself
+// included: that entry is left out here. `friend`: a friend's view (feed,
+// friend history) gets only substitutedFor, never the plan's list.
+function planExFields(ex, { friend = false } = {}) {
+  const k = (n) => String(n).toLowerCase();
+  const list = Array.isArray(ex.plan_substitutes)
+    ? ex.plan_substitutes.filter((x) => x && k(x.name) !== k(ex.name))
+    : [];
+  return {
+    ...(list.length && !friend ? { planSubstitutes: list } : {}),
+    ...(ex.substituted_for ? { substitutedFor: ex.substituted_for } : {}),
+  };
+}
+
 // One set row -> its JSON (a drop gets the same fields; db/drops.js nests it).
 function setJson(tracks, s) {
   return {
@@ -45,7 +62,9 @@ function setJson(tracks, s) {
 // Hydrate many already-fetched session rows (exercises + sets) in two queries
 // total, instead of one round-trip per session/exercise. Output shape matches
 // hydrateSession() in routes/sessions/shared.js, plus `username` when the row has one.
-async function hydrateSessions(rows) {
+// `friend`: for another user's eyes (feed, friend history): no plan name and
+// no plan substitutes list (planExFields).
+async function hydrateSessions(rows, { friend = false } = {}) {
   if (!rows.length) return [];
   const ids = rows.map((r) => r.id);
 
@@ -78,6 +97,7 @@ async function hydrateSessions(rows) {
       ...cardioExFields(ex),
       ...(ex.superset_id ? { supersetId: ex.superset_id } : {}), // only when linked
       ...(ex.superset_id && ex.round_offset > 0 ? { roundOffset: ex.round_offset } : {}),
+      ...planExFields(ex, { friend }),
       sets: nestSets(rowsByEx.get(ex.id) || [], (s) => setJson(ex.tracks, s)),
     });
   }
@@ -90,9 +110,11 @@ async function hydrateSessions(rows) {
       editedAt: r.edited_at || null,
       exercises: exBySession.get(r.id) || [],
     };
+    // The plan it was started from (a snapshot of its name); only when known.
+    if (r.plan_name && !friend) out.planName = r.plan_name;
     if (r.username !== undefined) out.username = r.username;
     return out;
   });
 }
 
-module.exports = { hydrateSessions, toWeight, cardioSetFields, cardioExFields, setJson };
+module.exports = { hydrateSessions, toWeight, cardioSetFields, cardioExFields, planExFields, setJson };

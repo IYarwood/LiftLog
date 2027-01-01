@@ -3,7 +3,7 @@
 // reading a whole session back. No routes here: see ./index.js.
 const crypto = require('node:crypto');
 const pool = require('../../db/pool');
-const { cardioExFields, setJson } = require('../../db/hydrate');
+const { cardioExFields, planExFields, setJson } = require('../../db/hydrate');
 const { nestSets } = require('../../db/drops');
 const { tracksOf, isTimed, isCardio, unitOf, TRACKING } = require('../../validation/tracking');
 const { EDIT_WINDOW_DAYS, EDIT_CLOSED_MSG, editableUntil } = require('../../db/editWindow');
@@ -174,6 +174,8 @@ async function hydrateSession(sess) {
         ...(ex.superset_id ? { supersetId: ex.superset_id } : {}),
         // Set 1 of this exercise is round (roundOffset + 1) of its superset.
         ...(ex.superset_id && ex.round_offset > 0 ? { roundOffset: ex.round_offset } : {}),
+        // Plan substitutes / what it stands in for (only when set).
+        ...planExFields(ex),
         // Normal sets; each set's drops nested under it (db/drops.js).
         sets: nestSets(setRes.rows, (s) => setJson(ex.tracks, s)),
       };
@@ -188,6 +190,8 @@ async function hydrateSession(sess) {
     editableUntil: editableUntil(sess.finished_at),
     // Started from a FRIEND's plan: their username (routes/plans.js start); else null.
     fromUsername: await planOwnerName(sess.plan_owner_id),
+    // The plan it was started from (a snapshot of its name); only when known.
+    ...(sess.plan_name ? { planName: sess.plan_name } : {}),
     exercises,
   };
 }

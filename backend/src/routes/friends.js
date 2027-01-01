@@ -233,7 +233,7 @@ router.get('/:username/sessions', async (req, res) => {
         LIMIT $2`,
       params,
     );
-    const body = await pageResponse(r.rows, page.limit);
+    const body = await pageResponse(r.rows, page.limit, { friend: true });
     for (const it of body.items) it.username = username;
     res.json(body);
   } catch (err) {
@@ -268,7 +268,7 @@ router.get('/:username/sessions/:id', async (req, res) => {
       friendId,
     ]);
     if (!r.rows.length) return res.status(404).json({ error: 'Not found' });
-    const [session] = await hydrateSessions(r.rows);
+    const [session] = await hydrateSessions(r.rows, { friend: true });
     session.username = username;
     res.json(session);
   } catch (err) {

@@ -4,6 +4,7 @@ const { withTransaction } = require('../../db/transaction');
 const { parseExerciseName } = require('../../validation/exerciseName');
 const { cardioExFields } = require('../../db/hydrate');
 const { canDrop } = require('../../db/drops');
+const { planSwap } = require('../../db/substitutes');
 const { tracksOf, isTimed, isCardio, parseTracks, parseUnit, unitOf } = require('../../validation/tracking');
 const { EDIT_WINDOW_DAYS } = require('../../db/editWindow');
 const {
@@ -323,6 +324,17 @@ async function reorderExercises(req, res) {
 // mean nothing as a plank. Likewise a typed/target distance and incline are
 // cleared unless the new exercise is cardio in the same unit (2 mi is not
 // 2 m). Saved sets are never touched.
+// Plan substitutes (session_exercises.plan_substitutes, copied at plan start):
+// swapping an exercise that has that list works the same, plus
+//   - to a name on the list: the moved rows take that substitute's targets
+//     (its own reps / time where it counts the other way, its weight if set)
+//     instead of reps only;
+//   - the exercise the rows went to (renamed / split) stands in for the
+//     planned one (substituted_for: "instead of Bench Press"), and its list is
+//     the original, with the targets its rows had, then the other substitutes.
+//     So "swap back" is a swap to the original off that list: its targets come
+//     back, and it is no longer a substitute. Merged: the exercise merged into
+//     keeps its own list and substituted_for.
 // 200 { ok, mode, exerciseId (where the rows went), session (as GET /active) }.
 // 400 bad name / same exercise, 404 not the caller's, 409 already_finished.
 // A retry after success is harmless: nothing unsaved is left to move.
@@ -348,7 +360,8 @@ async function swapExercise(req, res) {
       // client must hear "finished", not "gone".
       if (sess.rows[0].finished_at) return fail(409, ALREADY_FINISHED);
       const src = await client.query(
-        'SELECT id, name, position, superset_id, round_offset, tracks, distance_unit FROM session_exercises WHERE id = $1 AND session_id = $2 FOR UPDATE',
+        `SELECT id, name, position, superset_id, round_offset, tracks, distance_unit, plan_substitutes, substituted_for
+           FROM session_exercises WHERE id = $1 AND session_id = $2 FOR UPDATE`,
         [req.params.exId, req.params.id],
       );
       if (!src.rows.length) return fail(404, NOT_FOUND);
@@ -358,7 +371,8 @@ async function swapExercise(req, res) {
       }
       // Every row is locked; drops (db/drops.js) never count as sets here.
       const allRows = await client.query(
-        `SELECT id, saved_at, parent_set_id FROM sets WHERE session_exercise_id = $1 ${BY_POSITION} FOR UPDATE`,
+        `SELECT id, saved_at, parent_set_id, target_reps, target_duration, target_weight
+           FROM sets WHERE session_exercise_id = $1 ${BY_POSITION} FOR UPDATE`,
         [from.id],
       );
       const normalSets = allRows.rows.filter((r) => !r.parent_set_id);
@@ -371,6 +385,7 @@ async function swapExercise(req, res) {
       const toTracks = wantTracks || lib.tracks;
       const toUnit = seUnit(toTracks, wantUnit, lib.unit);
       const clearFor = (t, u) => clearMovedFieldsSql(from, t, u);
+      const plan = planSwap(from, name, normalSets);
 
       // Move every unsaved set of `from` to exercise `to`, after its rows. Its
       // drops go with it (FK ON UPDATE CASCADE) and are cleared the same way —
@@ -384,12 +399,33 @@ async function swapExercise(req, res) {
             RETURNING id`,
           [from.id, to],
         );
-        await fixDrops(
-          moved.rows.map((r) => r.id),
-          toT,
-          toU,
-        );
+        const ids = moved.rows.map((r) => r.id);
+        await fixDrops(ids, toT, toU);
+        await subTargets(ids, toT);
       };
+      // A plan substitute's own targets onto the moved rows `ids` (type t).
+      const subTargets = async (ids, t) => {
+        const sub = plan && plan.sub;
+        if (!sub || !ids.length) return;
+        const cols = [],
+          vals = [ids];
+        const put = (col, v) => {
+          vals.push(v);
+          cols.push(`${col} = $${vals.length}`);
+        };
+        if (sub.reps != null && !isTimed(t)) put('target_reps', sub.reps);
+        if (sub.duration != null && isTimed(t)) put('target_duration', sub.duration);
+        if (sub.weight != null && canDrop(t)) put('target_weight', sub.weight);
+        if (cols.length) await client.query(`UPDATE sets SET ${cols.join(', ')} WHERE id = ANY($1)`, vals);
+      };
+      // The list + substituted_for the rows' new exercise gets (unchanged
+      // without a plan list).
+      const subList = plan
+        ? JSON.stringify(plan.list)
+        : from.plan_substitutes
+          ? JSON.stringify(from.plan_substitutes)
+          : null;
+      const subFor = plan ? plan.substitutedFor : from.substituted_for;
       // Drops of the sets `ids` (all unsaved, now under an exercise of type t).
       const fixDrops = async (ids, t, u) => {
         if (!ids.length) return;
@@ -410,16 +446,19 @@ async function swapExercise(req, res) {
       } else if (!savedCount) {
         mode = 'renamed';
         exerciseId = from.id;
-        await client.query('UPDATE session_exercises SET name = $1, tracks = $3, distance_unit = $4 WHERE id = $2', [
-          name,
-          from.id,
-          toTracks,
-          toUnit,
-        ]);
+        await client.query(
+          `UPDATE session_exercises SET name = $1, tracks = $3, distance_unit = $4, plan_substitutes = $5::jsonb, substituted_for = $6
+            WHERE id = $2`,
+          [name, from.id, toTracks, toUnit, subList, subFor],
+        );
         await client.query(
           `UPDATE sets SET weight = NULL, target_weight = NULL${clearFor(toTracks, toUnit)}
             WHERE session_exercise_id = $1 AND saved_at IS NULL`,
           [from.id],
+        );
+        await subTargets(
+          normalSets.filter((r) => !r.saved_at).map((r) => r.id),
+          toTracks,
         );
         if (!canDrop(toTracks))
           await client.query('DELETE FROM sets WHERE session_exercise_id = $1 AND parent_set_id IS NOT NULL', [
@@ -433,8 +472,18 @@ async function swapExercise(req, res) {
           [req.params.id, from.position],
         );
         await client.query(
-          'INSERT INTO session_exercises (id, session_id, name, position, tracks, distance_unit) VALUES ($1, $2, $3, $4, $5, $6)',
-          [exerciseId, req.params.id, name, from.position + 1, toTracks, toUnit],
+          `INSERT INTO session_exercises (id, session_id, name, position, tracks, distance_unit, plan_substitutes, substituted_for)
+           VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)`,
+          [
+            exerciseId,
+            req.params.id,
+            name,
+            from.position + 1,
+            toTracks,
+            toUnit,
+            plan ? subList : null,
+            plan ? subFor : null,
+          ],
         );
         await moveUnsaved(exerciseId, toTracks, toUnit);
         // Mid-superset (some rounds done): the old exercise keeps its saved

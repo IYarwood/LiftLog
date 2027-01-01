@@ -5,6 +5,10 @@
 //   - keyboard up: the nav pill opens the sheet on a mouse press (Chromium)
 //     and a tap (WebKit), and nothing moves under the pointer mid-press;
 //   - no signal: a save that fails and is queued still starts the rest.
+//   - auto rest off: the "auto rest" switch on the "N sets saved" line, the
+//     "start rest 1:30" button under the set just saved (beside "add drop"),
+//     gone once typing the next set; the sheet's "start after each set / I start
+//     it" is the same setting.
 // Own users ("zze2r_") and library rows ("Zze2r "), cleaned up afterwards.
 const { test, before, after, describe } = require('node:test');
 const assert = require('node:assert');
@@ -12,6 +16,7 @@ const { webkit, chromium, devices } = require('playwright');
 const { start, backendRequire } = require('./server');
 
 const PASSWORD = 'e2e-password-1';
+const FRIEND = 'zze2r_averyverylongplanfriendname';
 const PROJECTS = [
   { name: 'webkit-375', browser: webkit, device: devices['iPhone SE'], user: 'zze2r_wk375' },
   {
@@ -43,6 +48,9 @@ before(async () => {
   await srv.pool.query(
     "INSERT INTO exercises (name, tracks) VALUES ('Zze2r Incline Dumbbell Bench Press', 'reps_weight')",
   );
+  await srv.pool.query("INSERT INTO exercises (name, tracks, muscle_group) VALUES ('Zze2r Rower', 'cardio', 'cardio')");
+  // A friend with a long unbreakable username: "· from X's plan" on the header.
+  await srv.pool.query('INSERT INTO users (username, password_hash) VALUES ($1, $2)', [FRIEND, hash]);
 });
 after(async () => {
   if (!srv) return;
@@ -126,7 +134,7 @@ for (const project of PROJECTS) {
       await page.waitForSelector('#view-home.active');
       await api('POST', '/sessions', { id: sid, startedAt: new Date().toISOString() });
       await api('POST', `/sessions/${sid}/exercises`, { id: ex, name: 'Zze2r Incline Dumbbell Bench Press' });
-      for (let i = 0; i < 5; i++) await api('POST', `/sessions/${sid}/exercises/${ex}/sets`, { id: `${ex}_s${i}` });
+      for (let i = 0; i < 8; i++) await api('POST', `/sessions/${sid}/exercises/${ex}/sets`, { id: `${ex}_s${i}` });
       await openWorkout();
     });
     after(async () => {
@@ -191,6 +199,180 @@ for (const project of PROJECTS) {
       const r = await page.evaluate(() => JSON.parse(localStorage.getItem('liftlog.rest')));
       assert.strictEqual(r.setId, `${ex}_s2`);
       await page.unroute('**/api/sessions/**');
+      await page.evaluate(() => restSkip());
+    });
+
+    const autoOn = () => page.getAttribute('#rest-auto', 'aria-checked');
+    const restRunning = () => page.evaluate(() => document.body.classList.contains('has-rest'));
+
+    test('auto rest off: the switch, then "start rest" under the saved set', async () => {
+      assert.ok(!(await restRunning()), 'no rest running at the start');
+      // Always visible, on the "N sets saved" line, inside the screen, 44px tall.
+      const sw = await page.locator('#rest-auto').boundingBox();
+      const vw = await page.evaluate(() => innerWidth);
+      assert.ok(sw && sw.x + sw.width <= vw, `switch inside the screen (${sw && sw.x + sw.width} <= ${vw})`);
+      assert.ok(sw.height >= 44, `switch tap area ${sw.height}px`);
+      assert.strictEqual(await page.getAttribute('#rest-auto', 'role'), 'switch');
+      assert.strictEqual(await autoOn(), 'true');
+      await press('#rest-auto');
+      assert.strictEqual(await autoOn(), 'false');
+      assert.strictEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('liftlog.restPrefs')).auto), false);
+      // A per-phone setting: still off after a reload.
+      await openWorkout();
+      assert.strictEqual(await autoOn(), 'false');
+
+      await saveRow(3);
+      await page.waitForSelector(`[data-after="${ex}_s3"] #rest-go`);
+      assert.ok(!(await restRunning()), 'auto off: saving does not start the rest');
+      assert.match(await page.textContent('#rest-go'), /^start rest \d+:\d\d$/);
+      // Same line as "add drop" (at 375px and up; 320px may wrap), inside the screen.
+      const go = await page.locator('#rest-go').boundingBox();
+      const drop = await page.locator(`[data-after="${ex}_s3"] .drop-add`).boundingBox();
+      if (vw >= 375) assert.ok(Math.abs(go.y - drop.y) <= 2, `one line (${go.y} vs ${drop.y})`);
+      assert.ok(drop.x + drop.width <= vw, 'add drop inside the screen');
+      assert.ok(go.height >= 44, `start rest tap area ${go.height}px`);
+
+      await press('#rest-go');
+      await page.waitForSelector('body.has-rest');
+      assert.strictEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('liftlog.rest')).setId), `${ex}_s3`);
+      assert.strictEqual(await page.locator('#rest-go').count(), 0, 'button gone once the rest starts');
+      await page.evaluate(() => restSkip());
+    });
+
+    test('auto rest off: typing the next set takes "start rest" away', async () => {
+      await saveRow(4);
+      await page.waitForSelector(`[data-after="${ex}_s4"] #rest-go`);
+      const input = `${row(5)} input[data-field=reps]`;
+      await page.click(input);
+      const before = await page.locator(input).boundingBox();
+      await page.type(input, '8');
+      assert.strictEqual(await page.locator('#rest-go').count(), 0, 'button gone while typing the next set');
+      const after = await page.locator(input).boundingBox();
+      assert.ok(Math.abs(after.y - before.y) <= 2, `the row being typed in did not move (${before.y} → ${after.y})`);
+      assert.ok(!(await restRunning()), 'still no rest');
+      await page.evaluate(() => document.activeElement && document.activeElement.blur());
+    });
+
+    test('the sheet says "start after each set / I start it": same setting', async () => {
+      await page.evaluate(() => {
+        startRestByHand();
+        restShowAdjust();
+      });
+      const auto = '#rest-sheet [data-f=auto]',
+        hand = '#rest-sheet [data-f=hand]';
+      assert.strictEqual((await page.textContent(auto)).trim(), 'start after each set');
+      assert.strictEqual((await page.textContent(hand)).trim(), 'I start it');
+      assert.strictEqual(await page.getAttribute(hand, 'aria-pressed'), 'true');
+      await press(auto);
+      assert.strictEqual(await page.getAttribute(auto, 'aria-pressed'), 'true');
+      assert.strictEqual(await autoOn(), 'true', 'the workout screen switch follows the sheet');
+      await page.evaluate(() => {
+        restCollapse();
+        restSkip();
+      });
+      // Back on: a save starts the rest by itself, and offers nothing.
+      await saveRow(6);
+      await page.waitForSelector('body.has-rest');
+      assert.strictEqual(await page.locator('#rest-go').count(), 0);
+      await page.evaluate(() => restSkip());
+    });
+
+    test('header: a long "from X\'s plan" breaks, nothing overlaps, same height while a rest runs', async () => {
+      await srv.pool.query(
+        'UPDATE sessions SET plan_owner_id = (SELECT id FROM users WHERE username = $1) WHERE id = $2',
+        [FRIEND, sid],
+      );
+      await openWorkout();
+      await page.waitForSelector('#workout-sub .ex-from');
+      const facts = () =>
+        page.evaluate(() => {
+          const box = (id) => document.getElementById(id).getBoundingClientRect();
+          const sub = document.getElementById('workout-sub');
+          return {
+            vw: innerWidth,
+            sub: box('workout-sub'),
+            link: box('rest-start'),
+            sw: box('rest-auto'),
+            subOverflow: sub.scrollWidth - sub.clientWidth,
+            headH: document.querySelector('.wk-sub').getBoundingClientRect().height,
+            // From the header's top: the page may scroll when the peek bar shows.
+            listTop: box('exercises-list').top - document.querySelector('.wk-sub').getBoundingClientRect().top,
+          };
+        });
+      // The link and switch have a 44px tap area with -12px margins: compare the visible band.
+      const overlap = (a, b) =>
+        a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 13 && b.top < a.bottom - 13;
+      const idle = await facts();
+      assert.ok(idle.subOverflow <= 0, `the plan text spills ${idle.subOverflow}px`);
+      assert.ok(idle.sub.right <= idle.vw, 'the plan text inside the screen');
+      assert.ok(!overlap(idle.sub, idle.link), 'the plan text does not run into "rest 1:30"');
+      assert.ok(!overlap(idle.sub, idle.sw), 'the plan text does not run into the switch');
+      assert.ok(!overlap(idle.link, idle.sw), 'the link and the switch do not overlap');
+      assert.ok(idle.sw.right <= idle.vw && idle.link.right <= idle.vw, 'link and switch inside the screen');
+      await page.evaluate(() => {
+        startRestByHand();
+        restCollapse();
+      });
+      await page.waitForSelector('body.has-rest');
+      const running = await facts();
+      assert.ok(Math.abs(running.headH - idle.headH) <= 1, `header ${idle.headH}px idle, ${running.headH}px resting`);
+      assert.ok(Math.abs(running.listTop - idle.listTop) <= 1, `cards moved ${running.listTop - idle.listTop}px`);
+      await page.evaluate(() => restSkip());
+      await page.waitForSelector('body:not(.has-rest)');
+      const after = await facts();
+      assert.ok(Math.abs(after.headH - idle.headH) <= 1, `header ${after.headH}px after the rest`);
+      await srv.pool.query('UPDATE sessions SET plan_owner_id = NULL WHERE id = $1', [sid]);
+    });
+
+    test('superset, auto off: "start rest" under the folded round (a cardio member finishes it)', async () => {
+      // A fresh workout: press + rower superset, 2 rounds.
+      await api('DELETE', `/sessions/${sid}?discard=1`);
+      const s2 = `${sid}ss`,
+        a = `${s2}_a`,
+        b = `${s2}_b`;
+      assert.ok((await api('POST', '/sessions', { id: s2, startedAt: new Date().toISOString() })).status < 300);
+      await api('POST', `/sessions/${s2}/exercises`, { id: a, name: 'Zze2r Incline Dumbbell Bench Press' });
+      await api('POST', `/sessions/${s2}/exercises`, { id: b, name: 'Zze2r Rower', supersetWith: a });
+      for (const e of [a, b])
+        for (let i = 0; i < 2; i++) await api('POST', `/sessions/${s2}/exercises/${e}/sets`, { id: `${e}_s${i}` });
+      await page.evaluate(() => {
+        const p = JSON.parse(localStorage.getItem('liftlog.restPrefs') || '{}');
+        localStorage.setItem('liftlog.restPrefs', JSON.stringify({ ...p, auto: false }));
+      });
+      await page.reload();
+      await page.waitForSelector('#in-progress-banner.visible');
+      await page.evaluate(() => showView('workout'));
+      await page.waitForSelector(`#setrow-${a}_s0`);
+      assert.strictEqual(await autoOn(), 'false');
+
+      await page.fill(`#setrow-${a}_s0 input[data-field=reps]`, '8');
+      await page.fill(`#setrow-${a}_s0 input[data-field=weight]`, '135');
+      await press(`#setrow-${a}_s0 .set-save-btn`);
+      await page.waitForSelector(`#setrow-${a}_s0 .set-saved-check`);
+      assert.strictEqual(await page.locator('#rest-go').count(), 0, 'round not done yet: nothing offered');
+
+      await page.fill(`#setrow-${b}_s0 input[data-field=duration]`, '500');
+      await press(`#setrow-${b}_s0 .set-save-btn`);
+      await page.waitForSelector(`.rd-after[data-after="${b}_s0"] #rest-go`);
+      assert.ok(!(await restRunning()), 'auto off: finishing the round does not start the rest');
+      assert.match(await page.textContent('#rest-go'), /^start rest \d+:\d\d$/);
+      const vw = await page.evaluate(() => innerWidth);
+      const go = await page.locator('#rest-go').boundingBox();
+      const line = await page.locator('.round-done').first().boundingBox();
+      assert.ok(go.y >= line.y + line.height - 1, 'under the folded round line');
+      assert.ok(go.x + go.width <= vw && go.height >= 44, 'inside the screen, 44px tall');
+
+      await press('#rest-go');
+      await page.waitForSelector('body.has-rest');
+      const st = await page.evaluate(() => JSON.parse(localStorage.getItem('liftlog.rest')));
+      assert.strictEqual(st.setId, `${b}_s0`);
+      assert.strictEqual(await page.locator('#rest-go').count(), 0, 'button gone once the rest starts');
+      assert.strictEqual(await page.locator('.rd-after').count(), 0, 'its line goes with it');
+      assert.strictEqual(
+        await page.evaluate(() => document.activeElement && document.activeElement.id),
+        'rest-peek-t',
+        'focus moves to the timer',
+      );
       await page.evaluate(() => restSkip());
     });
 

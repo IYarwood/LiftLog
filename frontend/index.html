@@ -867,16 +867,35 @@
   .rt-adj-foot .seg-mini button { padding: 0 10px; }
   .rt-adj-foot .link-btn { margin-top: 10px; font-size: 12px; padding: 0 6px; }
 
-  /* manual start, on the workout's "N sets saved" line */
-  /* The link sits over the right end of the line (44px tap area) without
-     making the line taller: the cards below never move when it comes or goes. */
-  .wk-sub { position: relative; margin-bottom: 20px; }
-  .wk-sub #workout-sub { padding-right: 100px; }
-  .rest-link { position: absolute; right: 0; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 2px 0 12px; background: none; border: 0;
+  /* manual start + "auto rest" switch, on the workout's "N sets saved" line */
+  /* Both have a 44px tap area, pulled in by negative margins so the line is no
+     taller than its text: the cards below never move when the link comes or goes. */
+  .wk-sub { display: flex; align-items: center; flex-wrap: wrap; gap: 0 4px; margin-bottom: 20px; }
+  .wk-sub #workout-sub { flex: 1; min-width: 0; overflow-wrap: anywhere; }   /* a long username breaks, never overflows */
+  .rest-link { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin: -12px 0; padding: 0 2px 0 10px; background: none; border: 0; flex-shrink: 0;
     font-family: var(--mono); font-size: 11px; letter-spacing: .5px; color: var(--text-m); }
+  .auto-sw { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; margin: -12px 0; padding: 0 0 0 10px; background: none; border: 0; flex-shrink: 0;
+    font-family: var(--mono); font-size: 11px; letter-spacing: .5px; color: var(--text-m); white-space: nowrap; }
+  .sw { width: 34px; height: 20px; border-radius: 10px; border: 1px solid var(--border-h); background: var(--surface); position: relative; flex-shrink: 0; }
+  .sw::after { content: ''; position: absolute; top: 3px; left: 3px; width: 12px; height: 12px; border-radius: 50%; background: var(--text-d); }
+  .auto-sw[aria-checked="true"] .sw { background: var(--accent-dim); border-color: rgba(74,240,176,.45); }
+  .auto-sw[aria-checked="true"] .sw::after { left: 17px; background: var(--accent); }
+  /* narrow phones: no clock icons, so "12 sets saved" and "start rest 2:30 · add drop"
+     stay on one line (at 375px; 320px may wrap) */
+  @media (max-width: 399px) { .wk-sub .rest-link .ic, .rest-go .ic { display: none; } .rest-link, .auto-sw { padding-left: 8px; }
+    /* Narrow: "N sets saved · from X's plan" gets its own line; the link + switch a second one, on the right. */
+    .wk-sub { row-gap: 6px; } .wk-sub #workout-sub { flex-basis: 100%; } .wk-sub .rest-link { margin-left: auto; } }
+  /* auto rest off: "start rest 2:30" under the set just saved, beside "add drop" */
+  .after-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin: -6px 0 2px 28px; }
+  .after-row .drop-add { margin: 0; }
+  .after-row.rd-after { margin: 6px 0 4px 28px; }
+  .rest-go { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 12px; border: 1px solid var(--border-h); border-radius: 8px; background: var(--surface);
+    color: var(--text); font-family: var(--mono); font-size: 12px; letter-spacing: .5px; }
+  .rest-go .ic { width: 14px; height: 14px; color: var(--text-m); }
+  .rest-go b { font-weight: 500; font-variant-numeric: tabular-nums; }
   .rest-link span { border-bottom: 1px dashed var(--border-h); padding-bottom: 1px; }
   .rest-link .ic { width: 14px; height: 14px; }
-  body.has-rest .rest-link { display: none; }
+  body.has-rest .rest-link { visibility: hidden; }   /* keeps its space: the header doesn't jump */
 
   /* plan editor: optional rest per exercise */
   .pe-rest-k { margin-top: 10px; }
@@ -949,6 +968,7 @@
     <div class="wk-sub">
       <div class="text-d" id="workout-sub"></div>
       <button class="rest-link" id="rest-start" onclick="startRestByHand()"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="9" r="5.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 6v3l2 1.5M6.5 1.8h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span id="rest-start-t">rest 1:30</span></button>
+      <button class="auto-sw" id="rest-auto" role="switch" aria-checked="true" onclick="restAuto(this.getAttribute('aria-checked') !== 'true')">auto rest<span class="sw" aria-hidden="true"></span></button>
     </div>
     <div id="exercises-list"></div>
     <button class="btn-secondary" id="add-ex-btn" onclick="openOverlay()">+ ADD EXERCISE</button>
@@ -2331,6 +2351,7 @@ function updateSetField(exId, setId, field, val) {
   const s = ex.sets.find(s => s.id === setId) || dropIn(ex, setId);
   if (!s) return;
   s[field] = val;
+  if (restOffer) dropRestOffer();
   showSetErrors(setId, s);
   if (s.dropIndex !== undefined) dropHint(ex, setId);
   // A drop still being created: its values are sent once it exists (addDrop).
@@ -2609,20 +2630,23 @@ function dropHint(ex, dropId) {
 // "↓ add drop" under the set saved last.
 // roundOpen: a finished superset round tapped open shows "↓ add drop" under
 // each of its saved weighted members, not just the last one saved.
+// Auto rest off: "start rest 2:30" (restGoHtml) shares that line.
 function dropsHtml(ex, s, si, flashSetId, roundOpen = false) {
-  if (!canDrop(trk(ex))) return '';
+  const go = restGoHtml(s.id);
+  const tail = (link) => link || go ? `<div class="after-row" data-after="${esc(s.id)}">${go}${link}</div>` : '';
+  if (!canDrop(trk(ex))) return tail('');
   const ds = dropsOf(s);
   const anchor = !!s.savedAt && s.id === dropAnchorId();
   const opened = openDrops.has(s.id) || roundOpen;
   const canAdd = !!s.savedAt && (anchor || opened) && ds.length < MAX_DROPS && ds.every(d => d.savedAt);
   const link = canAdd ? `<button class="drop-add" onclick="addDrop(${jsArg(ex.id)},${jsArg(s.id)})" aria-label="add a drop to ${esc(ex.name)}, ${ex.supersetId ? `round ${si + 1 + (ex.roundOffset > 0 ? ex.roundOffset : 0)}` : `set ${si + 1}`}"><i>↓</i><span>add drop</span></button>` : '';
-  if (!ds.length) return link;
+  if (!ds.length) return tail(link);
   const open = !s.savedAt || anchor || opened || ds.some(d => !d.savedAt);
   if (!open) {
     return `<button class="drop-line" onclick="toggleDrops(${jsArg(s.id)})" aria-label="set ${si + 1} drops: ${esc(ds.map(d => fmtDrop(d, trk(ex))).join(', '))} — tap to edit">${ds.map(d =>
-      `<span class="nowrap"><span class="ar">↓</span> <b>${esc(fmtDrop(d, trk(ex)).split(' × ')[0])}</b>${rowWeight(d) > 0 ? ` × ${esc(rowWeight(d))}` : ''}</span>`).join('')}<span class="ed">edit</span></button>`;
+      `<span class="nowrap"><span class="ar">↓</span> <b>${esc(fmtDrop(d, trk(ex)).split(' × ')[0])}</b>${rowWeight(d) > 0 ? ` × ${esc(rowWeight(d))}` : ''}</span>`).join('')}<span class="ed">edit</span></button>` + tail('');
   }
-  return ds.map((d, k) => dropRowHtml(ex, s, d, si, k, flashSetId)).join('') + link;
+  return ds.map((d, k) => dropRowHtml(ex, s, d, si, k, flashSetId)).join('') + tail(link);
 }
 function toggleDrops(setId) {
   if (openDrops.has(setId)) openDrops.delete(setId); else openDrops.add(setId);
@@ -2844,6 +2868,7 @@ function startTimer(exId, setId) {
   timer = { sessionId: active.id, setId, startedAt: Date.now() };
   saveTimer(storage(), timer);
   timerFilledId = null;
+  restOffer = null;   // timing the next set: the offered rest is gone
   keepAwake();
   ensureTimerTick();
   renderWorkout();
@@ -2963,6 +2988,10 @@ let restBtnsKey = '';
 let restAria = '';
 let restPeekName = '';
 let audioCtx = null;          // one AudioContext, unlocked by a tap (iOS plays nothing otherwise)
+// Auto rest off: the rest a save would have started, offered as "start rest 2:30"
+// under that set: { sessionId, setId, exId } (exId: the exercise rested), or null.
+let restOffer = null;
+const CLOCK_SVG = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="9" r="5.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 6v3l2 1.5M6.5 1.8h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
 
 function restLive() { return rest && active && rest.sessionId === active.id ? rest : null; }
 function resumeRest() {
@@ -2992,6 +3021,7 @@ function restSecsFor(name) {
 }
 function startRest(ex, setId) {
   if (!active) return;
+  dropRestOffer();
   const secs = restSecsFor(ex ? ex.name : '');
   rest = newRest({ sessionId: active.id, exId: ex ? ex.id : '', name: ex ? ex.name : '', setId: setId || '' }, secs);
   saveRest(storage(), rest);
@@ -3007,20 +3037,64 @@ function startRest(ex, setId) {
 // queue; the row reads as saved, so the rest starts all the same.
 // A superset's rest is its non-cardio members' (they all carry the round's
 // rest), so a cardio member finishing the round starts it too.
+// With auto rest off it offers the rest instead ("start rest 2:30" under the set).
 function restAfterSave(exId, setId, { queued = false } = {}) {
-  if (!active || !loadPrefs(storage()).auto) return;
+  if (!active) return;
   const ex = active.exercises.find(e => e.id === exId);
   if (!ex) return;
+  let restEx = ex;
   const u = supersetUnits(active.exercises).find(x => x.exercises.includes(ex));
   if (u && u.group) {
     const r = supersetRounds(u.exercises).find(x => x.cells.some(c => c && c.set.id === setId));
     if (r && !r.cells.every(c => !c || c.set.savedAt || (queued && c.set.id === setId))) return;
-    const restEx = isCardio(trk(ex)) ? u.exercises.find(e => !isCardio(trk(e))) : ex;
-    if (restEx) startRest(restEx, setId);
-    return;
-  }
-  if (isCardio(trk(ex))) return;
-  startRest(ex, setId);
+    restEx = isCardio(trk(ex)) ? u.exercises.find(e => !isCardio(trk(e))) : ex;
+  } else if (isCardio(trk(ex))) return;
+  if (!restEx) return;
+  if (loadPrefs(storage()).auto) { startRest(restEx, setId); return; }
+  offerRest(restEx, setId);
+}
+// Auto rest off: show "start rest 2:30" under set `setId` (no re-render: the
+// save just rendered, or the row is being typed in after a queued save).
+function offerRest(restEx, setId) {
+  dropRestOffer();
+  if (restLive()) return;   // a rest already runs: nothing to start
+  restOffer = { sessionId: active.id, setId, exId: restEx.id };
+  const slot = document.querySelector(`[data-after="${CSS.escape(setId)}"]`);
+  if (slot) slot.insertAdjacentHTML('afterbegin', restGoHtml(setId));
+  // No "add drop" line to sit in: draw it, unless a box is being typed in
+  // (a queued save; the next render shows it).
+  else if (currentView === 'workout' && !document.activeElement?.matches?.('input, textarea')) renderKeepingRow(setId);
+}
+function restGoHtml(setId) {
+  if (!restOffer || restOffer.setId !== setId || !active || restOffer.sessionId !== active.id || restLive()) return '';
+  const ex = active.exercises.find(e => e.id === restOffer.exId);
+  if (!ex) return '';
+  const secs = restSecsFor(ex.name);
+  return `<button class="rest-go" id="rest-go" onclick="startOfferedRest()" aria-label="start rest ${esc(fmtRest(secs))} for ${esc(ex.name)}">${CLOCK_SVG}start rest <b>${esc(fmtRest(secs))}</b></button>`;
+}
+function startOfferedRest() {
+  unlockAudio();
+  const o = restOffer;
+  const ex = o && active && active.exercises.find(e => e.id === o.exId);
+  if (!ex) { dropRestOffer(); return; }
+  startRest(ex, o.setId);
+  // The button is gone: focus moves to the timer that took its place.
+  el('rest-peek-t')?.focus({ preventScroll: true });
+}
+// The offer goes once a rest starts, a set is typed or timed, or auto rest is
+// switched on. The rows under it are held still (the button may be the only
+// thing on its line).
+function dropRestOffer() {
+  restOffer = null;
+  const b = el('rest-go');
+  if (!b) return;
+  const a = document.activeElement;
+  const anchor = a && a.closest && a.closest('.set-row') ? a : null;
+  const before = anchor?.getBoundingClientRect().top;
+  (b.closest('.rd-after') || b).remove();   // a folded round's line holds only the button
+  const after = anchor?.getBoundingClientRect().top;
+  const m = el('main');
+  if (m && before != null && after != null && Math.abs(after - before) > 1) m.scrollTop += after - before;
 }
 // The set saved last in this workout: { ex, s } or null.
 function lastSavedSet() {
@@ -3046,6 +3120,12 @@ function drawRestStart() {
   const ex = last ? last.ex : restNextFrom(null)?.ex;
   el('rest-start-t').textContent = `rest ${fmtRest(restSecsFor(ex && !isCardio(trk(ex)) ? ex.name : ''))}`;
   b.setAttribute('aria-label', `start a rest timer, ${el('rest-start-t').textContent.slice(5)}`);
+  drawRestAuto();
+}
+// The "auto rest" switch: the same per-phone setting as the sheet's.
+function drawRestAuto() {
+  const sw = el('rest-auto');
+  if (sw) sw.setAttribute('aria-checked', String(!!loadPrefs(storage()).auto));
 }
 
 // What comes next: the first unsaved set from the rested exercise on
@@ -3220,8 +3300,8 @@ function drawRestSheet(r, v, next) {
         <div class="rt-note">${esc(note)}</div>
         <div class="rt-adj-foot">
           <div class="seg-mini" role="group" aria-label="start the rest timer">
-            <button class="${prefs.auto ? 'on' : ''}" data-f="auto" aria-pressed="${prefs.auto}" onclick="restAuto(true)">after each set</button>
-            <button class="${prefs.auto ? '' : 'on'}" data-f="hand" aria-pressed="${!prefs.auto}" onclick="restAuto(false)">by hand</button>
+            <button class="${prefs.auto ? 'on' : ''}" data-f="auto" aria-pressed="${prefs.auto}" onclick="restAuto(true)">start after each set</button>
+            <button class="${prefs.auto ? '' : 'on'}" data-f="hand" aria-pressed="${!prefs.auto}" onclick="restAuto(false)">I start it</button>
           </div>
           <button class="link-btn" data-f="done" onclick="restShowRing()">done</button>
         </div>
@@ -3320,7 +3400,9 @@ function restSound() {
 }
 function restAuto(on) {
   savePrefs(storage(), { ...loadPrefs(storage()), auto: !!on });
-  drawRest();
+  if (on) dropRestOffer();
+  drawRestAuto();
+  if (restLive()) drawRest();
 }
 function restExpand() {
   unlockAudio();
@@ -3422,6 +3504,7 @@ function renderWorkout(flashSetId) {
   if (!document.body.classList.contains('finishing')) {
     for (const id of ['add-ex-btn', 'discard-btn']) { const b = el(id); if (b) b.disabled = false; }
   }
+  drawRestAuto();   // before the early returns: an empty workout shows the switch right too
   el('workout-title').textContent = fmtDate(active.startedAt);
   el('workout-time').textContent = fmtTime(active.startedAt);
   el('workout-sub').innerHTML = esc(`${plural(totalSavedSets(active), 'set')} saved`) +
@@ -3831,7 +3914,11 @@ function supersetCardHtml(u, flashSetId) {
         const subs = canDrop(trk(c.ex)) ? loggedDrops(c.set, trk(c.ex)).map(d => `<span class="sub">↓ ${esc(fmtDrop(d, trk(c.ex)))}</span>`).join('') : '';
         return `<span class="c"><b>${esc(main)}</b>${dist ? `<span class="nowrap"> · ${esc(dist)}</span>` : w > 0 ? `<span class="nowrap"> × ${esc(w)}</span>` : ''} ${esc(short(exs[k]))}${subs}</span>`;
       }).join('');
-      return `<button class="round-done" style="${cols}" onclick="toggleRound(${jsArg(key)})" aria-label="round ${r.index + 1}, done — show its sets"><span class="n">${r.index + 1}</span>${cells}<span class="ck">✓</span></button>`;
+      // Auto rest off: "start rest" under the round's folded line.
+      const off = restOffer && r.cells.find(c => c && c.set.id === restOffer.setId);
+      const go = off ? restGoHtml(off.set.id) : '';
+      return `<button class="round-done" style="${cols}" onclick="toggleRound(${jsArg(key)})" aria-label="round ${r.index + 1}, done — show its sets"><span class="n">${r.index + 1}</span>${cells}<span class="ck">✓</span></button>` +
+        (go ? `<div class="after-row rd-after" data-after="${esc(off.set.id)}">${go}</div>` : '');
     }
     if (!open) {
       // A later round: one quiet line with what's planned / typed so far.
@@ -6860,7 +6947,7 @@ Object.assign(window, {
   planIvField, planIvTime, planIvStep, planIvAdd, planIvRemove,
   addDrop, saveDrop, removeDrop, toggleDrops, editAddDrop, editRemoveDrop,
   planDropAdd, planDropRemove, planDropsOn, planDropField, planDropTime, planDropStep,
-  startRestByHand, restExpand, restCollapse, restAdjust, restPreset, restSkip, restBackToSet, restSound, restAuto,
+  startRestByHand, startOfferedRest, restExpand, restCollapse, restAdjust, restPreset, restSkip, restBackToSet, restSound, restAuto,
   restShowAdjust, restShowRing, restPillTap, planRest, planRestInput, planRestBlur,
 });
 

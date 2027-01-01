@@ -72,6 +72,18 @@ test('plans: sets, reps, drops; drop sets', async () => {
   for (const m of src.matchAll(/drops\.length > (\d+)/g)) assert.strictEqual(Number(m[1]), dropsS.MAX_DROPS);
 });
 
+test('plan substitutes: how many; the migration CHECKs', async () => {
+  const subsC = await client('substitutes.js');
+  const subsS = require('../src/db/substitutes');
+  assert.strictEqual(subsC.MAX_SUBSTITUTES, planS.MAX_SUBSTITUTES);
+  assert.strictEqual(subsS.MAX_SESSION_SUBS, planS.MAX_SUBSTITUTES + 1, 'the plan list + the original');
+  const schema = fs.readFileSync(path.resolve(__dirname, '../schema.sql'), 'utf8');
+  assert.match(schema, new RegExp(`jsonb_array_length\\(substitutes\\) BETWEEN 1 AND ${planS.MAX_SUBSTITUTES}`));
+  assert.match(schema, new RegExp(`jsonb_array_length\\(plan_substitutes\\) BETWEEN 1 AND ${subsS.MAX_SESSION_SUBS}`));
+  assert.match(schema, new RegExp(`char_length\\(substituted_for\\) BETWEEN 1 AND ${MAX_EXERCISE_NAME_LENGTH}`));
+  assert.match(schema, new RegExp(`char_length\\(plan_name\\) BETWEEN 1 AND ${planS.MAX_PLAN_NAME_LENGTH}`));
+});
+
 test('muscle groups', async () => {
   const mgC = await client('muscleGroups.js');
   assert.deepStrictEqual(mgC.MUSCLE_GROUPS, MUSCLE_GROUPS);

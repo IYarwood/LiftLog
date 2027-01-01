@@ -19,6 +19,7 @@ import {
   MAX_INCLINE,
   PLAN_DURATION,
 } from './timed.js?v=dev';
+import { subsLine } from './substitutes.js?v=dev';
 import { splitDropWords, planDropsFor, fmtPlanDrops, dropsOnText, dropsOf, canDrop } from './drops.js?v=dev';
 
 export const PLAN_LIMITS = { sets: [1, 20], reps: [1, 100] };
@@ -285,20 +286,28 @@ export function fmtSupersetTarget(exs) {
   return `${sets[0]} × ${supersetParts(exs)}`;
 }
 
-// Plan lines for a card: [{ name, target, superset: bool }] — one per
+// Plan lines for a card: [{ name, target, superset: bool, subs? }] — one per
 // superset (names joined with " + ") or exercise. Plan exercises carry
-// `superset` (the server's group number).
+// `superset` (the server's group number). `subs`: the quiet "or Dumbbell
+// Press, Smith Machine Bench" line (a superset's: every member's), when any.
 export function planLines(exercises) {
-  return supersetUnits(exercises || [], 'superset').map((u) =>
-    u.group
-      ? { name: u.exercises.map((e) => e.name).join(' + '), target: fmtSupersetTarget(u.exercises), superset: true }
+  return supersetUnits(exercises || [], 'superset').map((u) => {
+    const subs = subsLine(u.exercises.flatMap((e) => e.substitutes || []));
+    return u.group
+      ? {
+          name: u.exercises.map((e) => e.name).join(' + '),
+          target: fmtSupersetTarget(u.exercises),
+          superset: true,
+          ...(subs ? { subs } : {}),
+        }
       : {
           name: u.exercises[0].name,
           target: fmtTarget(u.exercises[0]),
           superset: false,
           ...planDropsLine(u.exercises[0]),
-        },
-  );
+          ...(subs ? { subs } : {}),
+        };
+  });
 }
 // A plan exercise's drops for its line: { drops: "↓ 4 @ 135 ↓ 4 @ 115",
 // dropsWhere: "on every set" (only when not the default last set) }, or {}.

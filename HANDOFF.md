@@ -21,6 +21,7 @@ Start with the [README](README.md) for layout, running locally, tests, deploys a
 | [cardio.md](docs/handoff/cardio.md) | Cardio (Update 04) |
 | [drop-sets.md](docs/handoff/drop-sets.md) | Drop sets (Update 05) |
 | [rest-timer.md](docs/handoff/rest-timer.md) | Rest timer |
+| [substitutes.md](docs/handoff/substitutes.md) | Plan substitutes |
 
 Older history: [docs/db-auth-fix.md](docs/db-auth-fix.md) (superseded by "DB roles").
 

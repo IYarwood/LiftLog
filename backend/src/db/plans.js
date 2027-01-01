@@ -28,7 +28,7 @@ async function hydratePlans(rows) {
   if (!rows.length) return [];
   const ex = await pool.query(
     `SELECT pe.plan_id, pe.name, pe.target_sets, pe.target_reps, pe.target_weight, pe.target_duration, pe.superset_group,
-            pe.target_intervals, pe.distance_unit, pe.target_drops, pe.drops_every, pe.rest_seconds, x.tracks AS lib_tracks, x.distance_unit AS lib_unit
+            pe.target_intervals, pe.distance_unit, pe.target_drops, pe.drops_every, pe.rest_seconds, pe.substitutes, x.tracks AS lib_tracks, x.distance_unit AS lib_unit
        FROM plan_exercises pe
        LEFT JOIN LATERAL (SELECT tracks, distance_unit FROM exercises x WHERE lower(x.name) = lower(pe.name) LIMIT 1) x ON true
       WHERE pe.plan_id = ANY($1) ORDER BY pe.position ASC, pe.id ASC`,
@@ -66,6 +66,9 @@ async function hydratePlans(rows) {
       // Rest between sets in seconds (the live workout's rest timer); only
       // present when set.
       ...(e.rest_seconds != null ? { rest: e.rest_seconds } : {}),
+      // Substitutes [{ name, reps?, duration?, weight? }] in case the station
+      // is taken (validation/plan.js); only present when there are some.
+      ...(Array.isArray(e.substitutes) && e.substitutes.length ? { substitutes: e.substitutes } : {}),
     });
   }
   return rows.map((r) => {

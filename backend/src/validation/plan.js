@@ -119,6 +119,55 @@ function readDrops(list, dropsOn, exName, timed) {
   return { drops: out, every: dropsOn === 'every' };
 }
 
+// Substitutes (in case the station is taken): an exercise's `substitutes`,
+// 1..MAX_SUBSTITUTES of { name, reps?, duration?, weight? }. Named like any
+// plan exercise; never the exercise itself, never twice. Cardio (`cardio`) takes
+// cardio substitutes with no targets of their own (the intervals carry over).
+// Otherwise a substitute may carry its own target (reps, or a time in seconds,
+// not both: for one that counts the other way) and an optional weight (blank by
+// default: 185 on a barbell means nothing on dumbbells). Whether each
+// substitute is cardio, timed or reps is the library's; routes/plans.js checks
+// that (substitutesError). Returns { subs } (null = none) or { error }.
+const MAX_SUBSTITUTES = 3;
+function readSubstitutes(list, exName, cardio) {
+  if (list === undefined || list === null || (Array.isArray(list) && !list.length)) return { subs: null };
+  if (!Array.isArray(list)) return { error: `${exName}: substitutes must be a list of { name }` };
+  if (list.length > MAX_SUBSTITUTES) return { error: `${exName}: at most ${MAX_SUBSTITUTES} substitutes` };
+  const seen = new Set([exName.toLowerCase()]);
+  const given = (v) => v !== undefined && v !== null && v !== '';
+  const out = [];
+  for (const raw of list) {
+    const d = raw && typeof raw === 'object' ? raw : {};
+    const { name, error } = parseExerciseName(d.name);
+    if (error) return { error: `${exName}: substitute ${error}` };
+    const key = name.toLowerCase();
+    if (key === exName.toLowerCase()) return { error: `${exName} can't be its own substitute` };
+    if (seen.has(key)) return { error: `${exName}: ${name} is a substitute twice` };
+    seen.add(key);
+    if (cardio) {
+      if (given(d.reps) || given(d.duration) || given(d.weight))
+        return { error: `${exName}: a cardio substitute takes the intervals as they are (no reps, time or weight)` };
+      out.push({ name });
+      continue;
+    }
+    if (given(d.reps) && given(d.duration)) return { error: `${exName}: ${name} takes reps or a time, not both` };
+    const sub = { name };
+    if (given(d.reps)) {
+      sub.reps = readInt(d.reps, MIN_REPS, MAX_REPS);
+      if (sub.reps === null) return { error: `${exName}: ${name}'s reps must be ${MIN_REPS}–${MAX_REPS}` };
+    }
+    if (given(d.duration)) {
+      sub.duration = readInt(d.duration, MIN_PLAN_DURATION, MAX_PLAN_DURATION);
+      if (sub.duration === null) return { error: `${exName}: ${name}'s time must be 0:01–9:59:59 (seconds)` };
+    }
+    const w = readWeight(d.weight);
+    if (w.bad) return { error: `${exName}: ${name}'s weight must be a number from 0 to ${MAX_WEIGHT}` };
+    if (w.value !== null) sub.weight = w.value;
+    out.push(sub);
+  }
+  return { subs: out };
+}
+
 // 'YYYY-MM-DD' that is a real calendar date (years 2000–2100).
 function isPlanDate(s) {
   const m = typeof s === 'string' && /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
@@ -167,7 +216,8 @@ function readRest(v) {
   return n === null ? { bad: true } : { value: n };
 }
 
-// body: { kind, name?, plannedFor?, exercises: [{ name, sets, reps | duration | intervals, weight?, superset?, drops?, dropsOn?, rest? }] }
+// body: { kind, name?, plannedFor?, exercises: [{ name, sets, reps | duration | intervals, weight?, superset?, drops?, dropsOn?, rest?, substitutes? }] }
+// (substitutes: [{ name, reps?, duration?, weight? }], readSubstitutes above; present in the result only when set)
 // (rest: seconds between sets, readRest above; present in the result only when set)
 // (drops / dropsOn: planned drop sets, readDrops above; never on cardio)
 // Each exercise has a target of reps OR (timed) a duration in seconds, never both,
@@ -220,8 +270,13 @@ function parsePlan(body, fixedKind) {
       return {
         error: `${exName}: rest must be a whole number of seconds from ${MIN_REST} to ${MAX_REST} (0:05–10:00)`,
       };
-    const rest = rs.value !== null ? { rest: rs.value } : {};
-    if (e.intervals !== undefined && e.intervals !== null) {
+    // Optional fields, present only when set: rest, substitutes.
+    const extra = rs.value !== null ? { rest: rs.value } : {};
+    const cardio = e.intervals !== undefined && e.intervals !== null;
+    const sb = readSubstitutes(e.substitutes, exName, cardio);
+    if (sb.error) return { error: sb.error };
+    if (sb.subs) extra.substitutes = sb.subs;
+    if (cardio) {
       if (given(e.reps) || given(e.duration)) return { error: `${exName}: give intervals, or reps / a time, not both` };
       if (Array.isArray(e.drops) && e.drops.length) return { error: `${exName}: cardio has no drop sets` };
       const iv = readIntervals(e.intervals, exName);
@@ -237,7 +292,7 @@ function parsePlan(body, fixedKind) {
         weight: null,
         intervals: iv.intervals,
         ...(unit ? { unit } : {}),
-        ...rest,
+        ...extra,
       });
       continue;
     }
@@ -264,8 +319,8 @@ function parsePlan(body, fixedKind) {
     keys.push(g0.key);
     exercises.push(
       duration !== null
-        ? { name: exName, sets, reps: null, duration, weight: w.value, ...drops, ...rest }
-        : { name: exName, sets, reps, weight: w.value, ...drops, ...rest },
+        ? { name: exName, sets, reps: null, duration, weight: w.value, ...drops, ...extra }
+        : { name: exName, sets, reps, weight: w.value, ...drops, ...extra },
     );
   }
   // Linked exercises carry `superset` (1, 2, ...); others have none.
@@ -284,6 +339,7 @@ module.exports = {
   MIN_REPS,
   MAX_REPS,
   MAX_PLAN_DROPS,
+  MAX_SUBSTITUTES,
   MIN_PLAN_DURATION,
   MAX_PLAN_DURATION,
   MAX_PLAN_EXERCISES,

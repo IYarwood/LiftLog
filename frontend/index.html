@@ -597,6 +597,28 @@
   .plan-line.wd .t { flex: 0 1 60%; min-width: 0; text-align: right; }
   .plan-line .t .d { color: var(--text-m); }
   .nowrap { white-space: nowrap; }
+  /* ── Plan substitutes: dashed = an option, not a record ── */
+  .plan-or { font-size: 11px; color: var(--text-m); padding: 0 0 3px 12px; overflow-wrap: anywhere; }
+  .sub-block { margin-top: 12px; padding-top: 8px; border-top: 1px dashed var(--border-h); }
+  .sub-h { font-size: 11px; color: var(--text-m); margin-bottom: 2px; }
+  .sub-row { display: flex; align-items: center; gap: 8px; min-height: 48px; }
+  .sub-row .or { font-size: 11px; color: var(--text-m); flex-shrink: 0; }
+  .sub-row .nm { flex: 1; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
+  .sub-row .nm small { display: block; font-size: 10px; color: var(--warn); letter-spacing: .3px; margin-top: 2px; }
+  .sub-row .tg { font-size: 12px; color: var(--text-d); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .sub-row .w-input { width: 64px; }
+  .sub-row .w-input.own { width: 64px; }
+  .sub-row .st-k { flex-shrink: 0; }
+  .link-btn.sb { color: var(--text-m); }
+  .ex-alt { font-size: 11px; color: var(--text-m); margin-top: 4px; line-height: 1.5; }
+  .ex-alt b { font-weight: 500; color: var(--text-d); }
+  .ex-alt .link-btn { font-size: 11px; min-height: 44px; margin: -12px 0; padding: 0 8px; }
+  .ex-swap .cnt { margin-left: 5px; padding: 0 5px; border-radius: 6px; background: var(--accent-dim); color: var(--accent-t); font-size: 10px; letter-spacing: 0; }
+  .ex-pick-btn.sub-pick { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .ex-pick-btn.sub-pick .tg { font-size: 11px; color: var(--text-m); }
+  .ex-pick-btn.sub-pick .go { font-size: 11px; color: var(--accent-t); flex-shrink: 0; }
+  .ex-pick-btn:disabled { opacity: .4; }
+  .hist-sub { font-size: 11px; color: var(--text-m); margin: -6px 0 10px; }
   .ex-card .btn-ghost { min-height: 44px; }
   .plan-rel { font-family: var(--mono); font-size: 11px; letter-spacing: 0; color: var(--text-d); margin-left: 8px; white-space: nowrap; }
   .btn-ghost.plan-ghost { margin-top: 0; min-height: 44px; color: var(--text-d); border-color: var(--border-h); }
@@ -1144,6 +1166,7 @@ import { PLAN_LIMITS, DEFAULT_TARGET, finishedCopy, setSaveValues, hasLoggedSet,
 import { MUSCLE_GROUPS, CHIPS, libraryFrom, groupFor, sheetView, chipCounts, manageSections, workoutGroups, loadChip, saveChip } from './js/muscleGroups.js?v=dev';
 import { MAX_DROPS, canDrop, dropsOf, nextDropWeight, suggestDrop, rowWeight, dropSaveValues, fmtDrop, dropHeavier, loggedDrops, dropCount, fmtPlanDrops, dropSetIndexes } from './js/drops.js?v=dev';
 import { createWakeLock, restKey, DEFAULT_REST, PRESETS, AWAKE_OVER_SECS, REST_MSG, fmtRest, parseRest, restError, restFor, newRest, restView, adjustRest, presetRest, beepDue, signedLeft, restAnnouncement, spokenSecs, restLabel, loadRest, saveRest, clearRest, loadPrefs, savePrefs, rememberRest, planRestsOf, loadPlanRests, savePlanRests } from './js/rest.js?v=dev';
+import { MAX_SUBSTITUTES, subKind, canSubstitute, subsLine, subTargets, subTargetText, subForLine } from './js/substitutes.js?v=dev';
 import { supersetUnits, normalizeGroups, supersetTitle, linkWithNext, unlinkBefore, splitGroup, moveUnit, insertAfterUnit, supersetMap, supersetRounds, supersetRoundCount, roundDone, carryWeight, carryFills, setGroup, joinTopUps } from './js/supersets.js?v=dev';
 
 // ─── State ────────────────────────────────────────────────────────────────────
@@ -1819,7 +1842,7 @@ function startSwap(exId) {
   swapFromId = exId;
   openOverlay('swap');
 }
-async function swapExercise(name) {
+async function swapExercise(name, { quiet = false } = {}) {
   if (!active || swapBusy) return;
   name = String(name || '').trim();
   let from = active.exercises.find(e => e.id === swapFromId);
@@ -1859,7 +1882,7 @@ async function swapExercise(name) {
         ? `Keep your ${plural(saved, 'saved set')} on ${from.name} and move the rest to ${target}?`
         : `Keep your ${plural(saved, 'saved set')} on ${from.name} and add ${target} after it?`;
     }
-    if (ask && !confirm(ask)) return;   // sheet stays open: pick another or close it
+    if (ask && !quiet && !confirm(ask)) return;   // sheet stays open: pick another or close it
     let r;
     try {
       r = await POST(`/sessions/${active.id}/exercises/${encodeURIComponent(from.id)}/swap`, { name, ...kindBody(name) });
@@ -1891,6 +1914,36 @@ async function swapExercise(name) {
     renderWorkout();
     focusExerciseCard(r.exerciseId);
   } finally { swapBusy = false; }
+}
+
+// "swap back" on a substitute ("instead of Bench Press"): the same swap, to
+// the planned exercise, whose targets come back (server: db/substitutes.js).
+// No confirm: the saved sets stay where they are and the button says what it does.
+function swapBack(exId) {
+  const ex = active && active.exercises.find(e => e.id === exId);
+  if (!ex || !ex.substitutedFor || swapBusy) return;
+  swapFromId = exId;
+  overlayMode = 'swap';
+  swapExercise(ex.substitutedFor, { quiet: true });
+}
+// The live card's substitute line: "instead of Bench Press · swap back", or
+// "plan subs: Dumbbell Press, Push-Up Hold", or (the planned one, after its
+// rest moved) "1 set done, the rest moved to Dumbbell Press".
+function subsNoteHtml(ex) {
+  if (ex.substitutedFor) {
+    return `<div class="ex-alt">instead of <b>${esc(ex.substitutedFor)}</b><button class="link-btn" onclick="swapBack(${jsArg(ex.id)})" aria-label="swap back to ${esc(ex.substitutedFor)}">swap back</button></div>`;
+  }
+  const to = active && active.exercises.find(o => o.id !== ex.id && o.substitutedFor && sameName(o.substitutedFor, ex.name));
+  if (to && ex.sets.length && ex.sets.every(st => st.savedAt)) {
+    return `<div class="ex-alt">${esc(plural(ex.sets.length, 'set'))} done, the rest moved to ${esc(to.name)}</div>`;
+  }
+  const subs = Array.isArray(ex.planSubstitutes) ? ex.planSubstitutes : [];
+  return subs.length ? `<div class="ex-alt">plan subs: ${esc(subs.map(x => x.name).join(', '))}</div>` : '';
+}
+// ⇄ swap, with the number of plan substitutes when there are some.
+function swapBtnHtml(ex) {
+  const n = Array.isArray(ex.planSubstitutes) ? ex.planSubstitutes.filter(x => x && !sameName(x.name, ex.name)).length : 0;
+  return `<button class="mini-btn ex-swap" onclick="startSwap(${jsArg(ex.id)})" aria-label="swap ${esc(ex.name)} for another exercise${n ? `, ${plural(n, 'plan substitute')}` : ''}">⇄<span class="l">&nbsp;swap</span>${n ? `<span class="cnt" aria-hidden="true">${n}</span>` : ''}</button>`;
 }
 
 // ── Reorder exercises (live workout) ──
@@ -3800,11 +3853,11 @@ function cardioCardHtml(ex, flashSetId) {
       <div class="ex-header">
         <div class="flex-fill"><div class="disp-md">${esc(ex.name)}</div></div>
         <div class="ex-actions">
-          <button class="mini-btn ex-swap" onclick="startSwap(${jsArg(ex.id)})" aria-label="swap ${esc(ex.name)} for another exercise">⇄<span class="l">&nbsp;swap</span></button>
+          ${swapBtnHtml(ex)}
           <button class="ex-del" onclick="removeExercise(${jsArg(ex.id)})" aria-label="remove ${esc(ex.name)}">×</button>
         </div>
       </div>
-      <div class="ex-meta">${cardioTargetHtml(ex)}${cardioStatsHtml(ex)}</div>
+      <div class="ex-meta">${cardioTargetHtml(ex)}${subsNoteHtml(ex)}${cardioStatsHtml(ex)}</div>
       ${ex.sets.some(s => !s.savedAt) ? setHeadersHtml('cardio') : ''}
       ${ex.sets.map((s, si) => setRowHtml(ex, s, si, { flashSetId }) + (si === timerAt ? timerBtnHtml(ex, s, si) : '')).join('')}
       <div class="cv-tot" id="cvtot-${esc(ex.id)}">${cardioTotalsHtml(ex)}</div>
@@ -3857,11 +3910,11 @@ function exerciseCardHtml(ex, flashSetId) {
           <div class="disp-md">${esc(ex.name)}</div>
         </div>
         <div class="ex-actions">
-          <button class="mini-btn ex-swap" onclick="startSwap(${jsArg(ex.id)})" aria-label="swap ${esc(ex.name)} for another exercise">⇄<span class="l">&nbsp;swap</span></button>
+          ${swapBtnHtml(ex)}
           <button class="ex-del" onclick="removeExercise(${jsArg(ex.id)})" aria-label="remove ${esc(ex.name)}">×</button>
         </div>
       </div>
-      <div class="ex-meta">${targetHtml}${statsHtml}</div>
+      <div class="ex-meta">${targetHtml}${subsNoteHtml(ex)}${statsHtml}</div>
       ${ex.sets.length ? setHeadersHtml(trk(ex)) : ''}
       ${ex.sets.map((s, si) => setRowHtml(ex, s, si, { flashSetId }) + dropsHtml(ex, s, si, flashSetId) + (si === timerAt ? timerBtnHtml(ex, s, si) : '')).join('')}
       <div class="ex-foot">
@@ -3893,8 +3946,8 @@ function supersetCardHtml(u, flashSetId) {
   const mixed = exs.some(e => trk(e) !== trk(exs[0]));
   const members = exs.map(ex => `
       <div class="ss-member">
-        <div class="nm">${esc(ex.name)}</div>
-        <button class="mini-btn ex-swap" onclick="startSwap(${jsArg(ex.id)})" aria-label="swap ${esc(ex.name)} for another exercise">⇄<span class="l">&nbsp;swap</span></button>
+        <div class="nm">${esc(ex.name)}${subsNoteHtml(ex)}</div>
+        ${swapBtnHtml(ex)}
         <button class="ex-del" onclick="removeExercise(${jsArg(ex.id)})" aria-label="remove ${esc(ex.name)}">×</button>
       </div>`).join('');
   const cols = `grid-template-columns: 20px repeat(${exs.length}, minmax(0, 1fr)) 22px`;
@@ -4040,6 +4093,11 @@ function openFriendDetail(sess, returnTo) {
   stopEditing();
   detailReturn = returnTo;
   showView('session-detail');
+}
+// "sub for Bench Press, from Push Day" under a substitute in history.
+function histSubHtml(ex) {
+  const t = subForLine(ex, detailSession && detailSession.planName);
+  return t ? `<div class="hist-sub">${esc(t)}</div>` : '';
 }
 function renderDetail() {
   if (!detailSession) return;
@@ -4209,7 +4267,7 @@ function detailExerciseHtml(ex) {
 
     return `
       <div class="card" style="margin-bottom:14px;">
-        <div class="disp-md" style="margin-bottom:10px;">${esc(ex.name)}</div>
+        <div class="disp-md" style="margin-bottom:10px;">${esc(ex.name)}</div>${histSubHtml(ex)}
         ${allTimeHtml}
         <div class="detail-grid">
           <div class="detail-head">SET</div><div class="detail-head">REPS</div>
@@ -4254,7 +4312,7 @@ function detailCardioHtml(ex) {
     : prs.farthest >= 0 ? `interval ${prs.farthest + 1} went farther than ever` : `interval ${prs.longest + 1} was your longest yet`;
   return `
     <div class="card" style="margin-bottom:14px;">
-      <div class="disp-md" style="margin-bottom:10px;">${esc(ex.name)}${anyPr ? ' <span class="pr-tag">PR</span>' : ''}</div>
+      <div class="disp-md" style="margin-bottom:10px;">${esc(ex.name)}${anyPr ? ' <span class="pr-tag">PR</span>' : ''}</div>${histSubHtml(ex)}
       ${allTimeHtml}
       <div class="detail-grid" style="grid-template-columns: 30px repeat(${cols - 1}, minmax(0, 1fr));">
         <div class="detail-head">INT</div><div class="detail-head">TIME</div>
@@ -4300,7 +4358,7 @@ function detailTimedHtml(ex) {
     </div>` : '';
   return `
     <div class="card" style="margin-bottom:14px;">
-      <div class="disp-md" style="margin-bottom:10px;">${esc(ex.name)}</div>
+      <div class="disp-md" style="margin-bottom:10px;">${esc(ex.name)}</div>${histSubHtml(ex)}
       ${allTimeHtml}
       <div class="detail-grid">
         <div class="detail-head">SET</div><div class="detail-head">TIME</div>
@@ -5671,7 +5729,7 @@ function planCard(p, { who = false, open = '', start = false, friend = false, to
   // A superset is one line: "Dips + Push-Up   3 × 10 + 10".
   const lines = planLines(p.exercises).map(l =>
     `<div class="plan-line ${l.superset ? 'ss' : ''} ${l.drops || l.target.includes('↓') ? 'wd' : ''}"><span class="n">${esc(l.name)}</span><span class="t">${planTargetHtml(l.target)}${l.drops
-      ? ` <span class="d">${planTargetHtml(l.drops)}${l.dropsWhere ? ` ${esc(l.dropsWhere)}` : ''}</span>` : ''}</span></div>`).join('');
+      ? ` <span class="d">${planTargetHtml(l.drops)}${l.dropsWhere ? ` ${esc(l.dropsWhere)}` : ''}</span>` : ''}</span></div>${l.subs ? `<div class="plan-or">${esc(l.subs)}</div>` : ''}`).join('');
   // Your own done plan is a record, not a to-do: no start on the card (the
   // editor still has START NOW). A friend's done plan can still be copied.
   const startBtn = start && !(done && !friend)
@@ -5730,6 +5788,12 @@ function planDropsDraft(e) {
   return { drops: e.drops.map(d => ({ reps: d.reps == null ? '' : String(d.reps), duration: d.duration == null ? '' : fmtSecs(d.duration),
     weight: d.weight == null ? '' : String(d.weight) })), dropsOn: e.dropsOn === 'every' ? 'every' : 'last' };
 }
+// A plan exercise's substitutes as editor text: { subs: [{ name, reps, duration, weight }] }, or {}.
+function planSubsDraft(e) {
+  if (!Array.isArray(e.substitutes) || !e.substitutes.length) return {};
+  return { subs: e.substitutes.map(x => ({ name: x.name, reps: x.reps == null ? '' : String(x.reps),
+    duration: x.duration == null ? '' : fmtSecs(x.duration), weight: x.weight == null ? '' : String(x.weight) })) };
+}
 function draftOf(p) {
   const d = {
     id: p.id ?? null, kind: p.kind, name: p.name || '', plannedFor: p.plannedFor || null,
@@ -5748,6 +5812,7 @@ function draftOf(p) {
       weight: e.weight == null ? '' : String(e.weight),
       rest: e.rest == null ? '' : fmtRest(e.rest),   // rest between sets ('' = not set: remembered / 1:30)
       ...planDropsDraft(e),
+      ...planSubsDraft(e),
       group: e.superset != null ? 'g' + e.superset : null })),   // neighbours with one group = a superset
   };
   // A superset has one rounds count (the editor's stepper): old data with
@@ -5938,9 +6003,9 @@ function stepperHtml(i, field, val, label) {
     </div>`;
 }
 function planExErr(e) {
-  if (e.cardio) return [...new Set(e.intervals.map(iv => ivErr(iv, unitOf(e.unit))).filter(Boolean))].join(' ');
+  if (e.cardio) return [...new Set(e.intervals.map(iv => ivErr(iv, unitOf(e.unit))).filter(Boolean))].join(' ');   // cardio subs have no values
   return [targetError('sets', e.sets), e.timed ? targetDurationError(e.duration) : targetError('reps', e.reps),
-    setFieldError('weight', e.weight), planDropsErr(e), restError(e.rest)].filter(Boolean).join(' ');
+    setFieldError('weight', e.weight), planDropsErr(e), planSubsErr(e), restError(e.rest)].filter(Boolean).join(' ');
 }
 // '' or what's wrong with a plan exercise's drops (reps 1–100 or blank, a
 // time 0:01–9:59:59 or blank, weight 0–9999.99 or blank).
@@ -6105,6 +6170,135 @@ function planRestBlur(inp, i) {
   inp.value = PRESETS.includes(secs) ? '' : txt;              // a preset: its chip lights instead
   planRestSet(i, txt);
 }
+// ── Substitutes (js/substitutes.js): in case a station is taken ──
+// A draft exercise's `subs`: [{ name, reps, duration, weight }] (editor text).
+// Same kind (reps ↔ reps, time ↔ time): it keeps the sets and the reps / time,
+// with an optional weight. The other kind: it asks for its own reps / time
+// (amber "counts reps, not time"). Cardio: cardio only, no values.
+const planSubsOf = (e) => (e && Array.isArray(e.subs) ? e.subs : []);
+const planMainTracks = (e) => (e.cardio ? 'cardio' : e.timed ? 'time_weight' : 'reps_weight');
+const subTracksOf = (name) => exTracksOf(name) || 'reps_weight';   // not in the library: reps + lb, as an add makes it
+// Does this substitute count the other way (and so need its own reps / time)?
+const subOwnKind = (e, sb) => !e.cardio && isTimed(subTracksOf(sb.name)) !== !!e.timed;
+function planSubsErr(e) {
+  if (e.cardio) return '';
+  for (const sb of planSubsOf(e)) {
+    const t = subTracksOf(sb.name);
+    if (subOwnKind(e, sb) && (isTimed(t) ? targetDurationError(sb.duration) : targetError('reps', sb.reps))) {
+      return isTimed(t) ? `${sb.name} needs a time, 0:01–9:59:59.` : `${sb.name} needs reps, ${PLAN_LIMITS.reps.join('–')}.`;
+    }
+    if (hasWeight(t) && setFieldError('weight', sb.weight)) return `${sb.name} weight: 0–9999.99 lb.`;
+  }
+  return '';
+}
+function planSubsBody(e) {
+  const subs = planSubsOf(e);
+  if (!subs.length) return {};
+  return { substitutes: subs.map(sb => {
+    if (e.cardio) return { name: sb.name };
+    const t = subTracksOf(sb.name);
+    const own = subOwnKind(e, sb) ? (isTimed(t) ? { duration: parseDuration(sb.duration) } : { reps: Number(sb.reps) }) : {};
+    const w = hasWeight(t) ? setFieldNumber(sb.weight) : null;
+    return { name: sb.name, ...own, ...(w != null ? { weight: w } : {}) };
+  }) };
+}
+function planSubLinkHtml(i, e, label = '') {
+  if (planSubsOf(e).length >= MAX_SUBSTITUTES) return '';
+  return `<button class="link-btn sb" onclick="startPlanSub(${i})" aria-label="add a substitute for ${esc(e.name)}">⇄ add substitute${label ? ` · ${esc(label)}` : ''}</button>`;
+}
+// "if Bench Press is taken": one "or" row per substitute.
+function planSubsHtml(i, e) {
+  const subs = planSubsOf(e);
+  if (!subs.length) return '';
+  const main = e.timed ? (e.duration || '—') : (e.reps || '—');
+  return `
+      <div class="sub-block">
+        <div class="sub-h">if ${esc(e.name)} is taken</div>
+        ${subs.map((sb, k) => {
+          const t = subTracksOf(sb.name), own = subOwnKind(e, sb), timed = isTimed(t);
+          const ownBad = own && (timed ? targetDurationError(sb.duration) : targetError('reps', sb.reps));
+          const target = e.cardio ? '<span class="tg">same intervals</span>'
+            : own ? `<span class="tg">${esc(e.sets)} ×</span><input class="w-input own ${ownBad ? 'invalid' : ''}" id="pe-sbr-${i}-${k}" type="text" inputmode="numeric" autocomplete="off"
+                placeholder="${timed ? '0:00' : 'reps'}" aria-label="${esc(sb.name)} ${timed ? 'time' : 'reps'}" value="${esc(timed ? sb.duration : sb.reps)}"
+                ${timed ? `oninput="planSubTime(this,${i},${k})" onblur="planSubTime(this,${i},${k},true)"` : `oninput="planSubField(${i},${k},'reps',this.value)"`}>`
+            : `<span class="tg">${esc(e.sets)} × ${esc(main)}</span>`;
+          const w = !e.cardio && hasWeight(t) ? `<input class="w-input ${setFieldError('weight', sb.weight) ? 'invalid' : ''}" id="pe-sbw-${i}-${k}" type="text" inputmode="decimal" autocomplete="off"
+                placeholder="lb" aria-label="${esc(sb.name)} weight in lb (optional)" value="${esc(sb.weight)}" oninput="planSubField(${i},${k},'weight',this.value)">` : '';
+          return `
+        <div class="sub-row">
+          <span class="or">or</span>
+          <span class="nm">${esc(sb.name)}${own ? `<small>counts ${timed ? 'time, not reps' : 'reps, not time'}</small>` : ''}</span>
+          ${target}${w}
+          <button class="ex-del sm" onclick="planSubRemove(${i},${k})" aria-label="remove substitute ${esc(sb.name)}">×</button>
+        </div>`; }).join('')}
+      </div>`;
+}
+function planSubChanged(i) {
+  const e = planDraft && planDraft.exercises[i];
+  const m = el(`pe-err-${i}`);
+  if (e && m) m.textContent = planExErr(e);
+}
+function planSubField(i, k, field, val) {
+  const e = planDraft && planDraft.exercises[i];
+  const sb = planSubsOf(e)[k];
+  if (!sb) return;
+  sb[field] = val;
+  const inp = el(field === 'weight' ? `pe-sbw-${i}-${k}` : `pe-sbr-${i}-${k}`);
+  if (inp) inp.classList.toggle('invalid', !!(field === 'weight' ? setFieldError('weight', val) : targetError('reps', val)));
+  planSubChanged(i);
+}
+function planSubTime(inp, i, k, blur = false) {
+  const e = planDraft && planDraft.exercises[i];
+  const sb = planSubsOf(e)[k];
+  if (!sb) return;
+  const txt = blur ? normalizeTimeText(inp.value) : timeInputText(inp.value);
+  if (inp.value !== txt) inp.value = txt;
+  sb.duration = txt;
+  inp.classList.toggle('invalid', !!targetDurationError(txt));
+  planSubChanged(i);
+}
+function planSubRemove(i, k) {
+  const e = planDraft && planDraft.exercises[i];
+  if (!planSubsOf(e)[k]) return;
+  e.subs = e.subs.filter((_, j) => j !== k);
+  if (!e.subs.length) delete e.subs;
+  renderPlanList();
+}
+// "⇄ add substitute": the add-exercise sheet, titled ADD SUBSTITUTE · for X.
+let subPlanAnchor = -1;
+function startPlanSub(i) {
+  if (!planDraft || !planDraft.exercises[i] || planSubsOf(planDraft.exercises[i]).length >= MAX_SUBSTITUTES) return;
+  subPlanAnchor = i;
+  openOverlay('plan-sub');
+}
+const planSubAnchor = () => (planDraft && subPlanAnchor >= 0 ? planDraft.exercises[subPlanAnchor] : null);
+// Why `name` can't stand in for the anchor ('' = it can).
+function planSubBlock(name) {
+  const e = planSubAnchor();
+  if (!e) return '';
+  if (sameName(e.name, name)) return 'this exercise';
+  if (planSubsOf(e).some(sb => sameName(sb.name, name))) return 'added';
+  if (!canSubstitute(planMainTracks(e), subTracksOf(name))) return e.cardio ? 'not cardio' : 'cardio';
+  return '';
+}
+function planSubWith(name) {
+  const e = planSubAnchor();
+  const i = subPlanAnchor;
+  name = String(name || '').trim();
+  if (!e || !name) { closeOverlay(); return; }
+  const why = planSubBlock(name);
+  if (why === 'cardio' || why === 'not cardio') { alert("Cardio and strength can't stand in for each other."); return; }
+  closeOverlay();
+  if (why) return;
+  const sb = { name, reps: '', duration: '', weight: '' };
+  if (subOwnKind(e, sb)) {
+    if (isTimed(subTracksOf(name))) sb.duration = fmtSecs(DEFAULT_DURATION);
+    else sb.reps = String(DEFAULT_TARGET.reps);
+  }
+  e.subs = [...planSubsOf(e), sb];
+  renderPlanList();
+  flashPlanCard(i);
+}
 function renderPlanList() {
   const d = planDraft;
   const units = supersetUnits(d.exercises, 'group');
@@ -6129,8 +6323,10 @@ function renderPlanList() {
       <div class="pe-wrow">
         <button class="link-btn" onclick="planIvAdd(${i})">+ add interval</button>
         <span class="flex-fill"></span>
+        ${planSubLinkHtml(i, e)}
         <button class="link-btn ss" onclick="startPlanSuperset(${i})">+ superset</button>
       </div>
+      ${planSubsHtml(i, e)}
       <div class="pe-err" id="pe-err-${i}">${esc(planExErr(e))}</div>
     </div>`;
     }
@@ -6152,13 +6348,15 @@ function renderPlanList() {
           placeholder="optional" aria-label="target weight in lb (optional)" value="${esc(e.weight)}" oninput="planField(${i},'weight',this.value)">
         <span class="st-k">lb</span>` : ''}
         <span class="flex-fill"></span>
-        ${planCanDrop(e) ? '' : `<button class="link-btn ss" onclick="startPlanSuperset(${i})">+ superset</button>`}
+        ${planCanDrop(e) ? '' : `${planSubLinkHtml(i, e)}<button class="link-btn ss" onclick="startPlanSuperset(${i})">+ superset</button>`}
       </div>
       ${planDropsHtml(i, e)}
-      ${planCanDrop(e) ? `<div class="link-row pe-links">
+      ${planCanDrop(e) ? `<div class="link-row pe-links wrap">
         ${dropsOf(e).length < MAX_DROPS ? `<button class="link-btn dp" onclick="planDropAdd(${i})">↓ add drop</button>` : ''}
         <button class="link-btn ss" onclick="startPlanSuperset(${i})">+ superset</button>
+        ${planSubLinkHtml(i, e)}
       </div>` : ''}
+      ${planSubsHtml(i, e)}
       ${planRestHtml(i, e)}
       <div class="pe-err" id="pe-err-${i}">${esc(planExErr(e))}</div>
     </div>`;
@@ -6184,10 +6382,12 @@ function renderPlanList() {
       </div>
       ${exs.map((e, k) => !e.cardio ? '' : `<div class="pe-ivs"><div class="st-k">${esc(e.name.toLowerCase())}</div>${cardioPlanHtml(idx[k], e, true)}</div>`).join('')}
       ${exs.map((e, k) => planDropsHtml(idx[k], e, e.name.toLowerCase())).join('')}
+      ${exs.map((e, k) => planSubsHtml(idx[k], e)).join('')}
       ${exs.some(e => !e.cardio) ? planRestHtml(i, exs.find(e => !e.cardio), 'after each round') : ''}
       ${idx.map(j => `<div class="pe-err" id="pe-err-${j}">${esc(planExErr(d.exercises[j]))}</div>`).join('')}
       ${exs.some(e => planCanDrop(e) && dropsOf(e).length < MAX_DROPS) ? `<div class="link-row pe-links wrap">${exs.map((e, k) => planCanDrop(e) && dropsOf(e).length < MAX_DROPS
         ? `<button class="link-btn dp" onclick="planDropAdd(${idx[k]})">↓ add drop · ${esc(e.name.toLowerCase())}</button>` : '').join('')}</div>` : ''}
+      ${exs.some(e => planSubsOf(e).length < MAX_SUBSTITUTES) ? `<div class="link-row pe-links wrap">${exs.map((e, k) => planSubLinkHtml(idx[k], e, e.name.toLowerCase())).join('')}</div>` : ''}
       <div class="link-row" style="justify-content:flex-start; margin-top:4px">
         <button class="link-btn ss" onclick="splitPlanSuperset(${i})">split into ${exs.length === 2 ? 'two' : 'separate'} exercises</button>
         <button class="link-btn ss" onclick="startPlanSuperset(${i})">+ superset</button>
@@ -6431,6 +6631,7 @@ function validatePlanDraft() {
   if (bad !== -1) {
     (el('pe-err-' + bad)?.closest('.pe-card'))?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     if (restError(d.exercises[bad].rest)) return `Fix ${d.exercises[bad].name}: ${REST_MSG}`;
+    if (planSubsErr(d.exercises[bad])) return `Fix ${d.exercises[bad].name}: ${planSubsErr(d.exercises[bad])}`;
     if (d.exercises[bad].cardio) return `Fix ${d.exercises[bad].name}: each interval needs a time (0:01–9:59:59); distance and incline are optional (incline 0–40 %).`;
     return `Fix ${d.exercises[bad].name}: sets ${PLAN_LIMITS.sets.join('–')}, ${d.exercises[bad].timed ? 'time 0:01–9:59:59' : `reps ${PLAN_LIMITS.reps.join('–')}`}, weight 0–9999.99 lb.`;
   }
@@ -6440,6 +6641,7 @@ const planExercisesBody = () => planDraft.exercises.map(e => e.cardio ? {
   name: e.name,
   intervals: e.intervals.map(iv => ({ duration: parseDuration(iv.duration), distance: setFieldNumber(iv.distance), incline: setFieldNumber(iv.incline) })),
   unit: unitOf(e.unit),   // what the distances are in (kept with the plan)
+  ...planSubsBody(e),
   ...(parseRest(e.rest) > 0 ? { rest: parseRest(e.rest) } : {}),
   ...(e.group ? { superset: String(e.group) } : {}),
 } : ({
@@ -6451,6 +6653,7 @@ const planExercisesBody = () => planDraft.exercises.map(e => e.cardio ? {
       : { reps: setFieldNumber(d.reps), weight: setFieldNumber(d.weight) })),
     dropsOn: e.dropsOn === 'every' ? 'every' : 'last',
   } : {}),
+  ...planSubsBody(e),
   ...(parseRest(e.rest) > 0 ? { rest: parseRest(e.rest) } : {}),   // seconds; absent = not set
   ...(e.group ? { superset: String(e.group) } : {}),   // neighbours with the same value = a superset
 }));
@@ -6591,24 +6794,28 @@ function fitOverlayToViewport() {
   o.style.height = vv.height + 'px';
 }
 function openOverlay(mode = 'workout') {
-  overlayMode = ['plan', 'swap', 'superset', 'plan-superset'].includes(mode) ? mode : 'workout';
+  overlayMode = ['plan', 'swap', 'superset', 'plan-superset', 'plan-sub'].includes(mode) ? mode : 'workout';
   if (overlayMode !== 'swap') swapFromId = null;
   if (overlayMode !== 'superset') ssAnchorId = null;
   if (overlayMode !== 'plan-superset') ssPlanAnchor = -1;
+  if (overlayMode !== 'plan-sub') subPlanAnchor = -1;
+  const subFor = overlayMode === 'plan-sub' ? planSubAnchor() : null;
   const from = overlayMode === 'swap' && active && active.exercises.find(e => e.id === swapFromId);
   // "+ superset": SUPERSET WITH DIPS (or with the whole superset it is in)
   const with_ = overlayMode === 'superset' ? supersetAnchorName()
     : overlayMode === 'plan-superset' ? planSupersetAnchorName() : '';
-  el('overlay-title').textContent = from ? 'SWAP EXERCISE' : with_ ? `SUPERSET WITH ${with_.toUpperCase()}` : 'ADD EXERCISE';
+  el('overlay-title').textContent = from ? 'SWAP EXERCISE' : with_ ? `SUPERSET WITH ${with_.toUpperCase()}` : subFor ? 'ADD SUBSTITUTE' : 'ADD EXERCISE';
   el('overlay-sub').innerHTML = from ? `replacing <span style="color:var(--text)">${esc(from.name)}</span>`
-    : with_ ? `done back to back with <span style="color:var(--text)">${esc(with_)}</span>, then rest` : '';
-  el('overlay-sub').style.display = from || with_ ? '' : 'none';
+    : with_ ? `done back to back with <span style="color:var(--text)">${esc(with_)}</span>, then rest`
+    : subFor ? `for <span style="color:var(--text)">${esc(subFor.name)}</span>` : '';
+  el('overlay-sub').style.display = from || with_ || subFor ? '' : 'none';
   el('ex-filter').value = '';
   el('ex-filter').placeholder = overlayMode === 'plan' ? 'e.g. Dips 3x10 + Rows 3x8' : 'search or type new...';
   // Which chip it opens on: add = the last one used here; swap = the replaced
   // exercise's group; "+ superset" = all (supersets usually pair muscles).
   sheetChip = overlayMode === 'workout' || overlayMode === 'plan' ? loadChip(localStorageOrNull())
     : from ? (exGroupOf(from.name) || 'all')
+    : subFor ? (exGroupOf(subFor.name) || 'all')
     : 'all';
   sheetPickNew = null;
   sheetPickTracks = null;
@@ -6662,7 +6869,9 @@ function setSheetChip(g) {
   scrollChipIntoView(el('ex-chips'));
 }
 function pickRowHtml(name, tag) {
-  return `<button class="ex-pick-btn g ${overlayIsCurrent(name) ? 'current' : ''}" data-name="${esc(name)}">
+  // ADD SUBSTITUTE: cardio ↔ strength (and the exercise itself) are greyed out.
+  const off = overlayMode === 'plan-sub' && ['this exercise', 'cardio', 'not cardio'].includes(planSubBlock(name));
+  return `<button class="ex-pick-btn g ${overlayIsCurrent(name) ? 'current' : ''}" data-name="${esc(name)}"${off ? ' disabled' : ''}>
       <span class="nm">${esc(name)}${overlayTag(name)}</span>${tag ? `<span class="gtag">${esc(exGroupOf(name) || 'misc')}</span>` : ''}
     </button>`;
 }
@@ -6740,7 +6949,25 @@ function renderOverlay() {
       html += `<div class="list-foot"><span>${view.inChip} in ${esc(chip)} · ${view.total} in all</span><button type="button" class="link-btn sheet-show-all">show all</button></div>`;
     }
   }
-  el('ex-list').innerHTML = html;
+  el('ex-list').innerHTML = swapPlanSubsHtml(filter) + html;
+}
+// SWAP EXERCISE on an exercise from a plan with substitutes: those first, each
+// with the targets it will get ("3 sets left, 6 reps @ 70 lb"), then "or
+// anything else" (the library). Hidden while searching.
+function swapPlanSubsHtml(filter) {
+  const from = overlayMode === 'swap' && active && active.exercises.find(e => e.id === swapFromId);
+  const subs = from && Array.isArray(from.planSubstitutes) ? from.planSubstitutes.filter(x => x && !sameName(x.name, from.name)) : [];
+  if (!subs.length || filter) return '';
+  const open = from.sets.filter(st => !st.savedAt);
+  const row = open[0] ? { reps: open[0].targetReps, duration: open[0].targetDuration } : null;
+  return `<div class="other-h">from your plan</div>` + subs.map(sb => {
+    const planned = from.substitutedFor && sameName(sb.name, from.substitutedFor);
+    return `<button class="ex-pick-btn sub-pick" data-name="${esc(sb.name)}">
+      <span><span class="nm">${esc(sb.name)}${planned ? ' <span style="color:var(--text-d); font-size:10px;">planned</span>' : ''}</span>
+      <span class="tg" style="display:block">${esc(subTargetText(open.length, trk(from), subTracksOf(sb.name), row, sb))}</span></span>
+      <span class="go">${planned ? 'swap back' : 'swap'}</span>
+    </button>`;
+  }).join('') + `<div class="other-h">or anything else</div>`;
 }
 
 // Library names are unique ignoring case. If the name already exists in any
@@ -6787,6 +7014,11 @@ function overlayTag(name) {
     if (overlayIsCurrent(name)) return ' <span style="color:var(--text-d); font-size:10px;">in this superset</span>';
     return planDraft && planDraft.exercises.some(e => sameName(e.name, name)) ? ' <span style="color:var(--text-d); font-size:10px;">in this plan · link</span>' : '';
   }
+  if (overlayMode === 'plan-sub') {
+    const why = planSubBlock(name);
+    if (why === 'added') return ' <span style="color:var(--accent-t); font-size:10px;">✓ added</span>';
+    return why ? ` <span style="color:var(--text-d); font-size:10px;">${why === 'this exercise' ? 'this exercise' : why}</span>` : '';
+  }
   if (overlayMode === 'swap') {
     const from = active && active.exercises.find(e => e.id === swapFromId);
     if (from && sameName(from.name, name)) return ' <span style="color:var(--text-d); font-size:10px;">current</span>';
@@ -6806,7 +7038,7 @@ function overlayIsCurrent(name) {
 }
 function overlayHas(name) {
   // swap / superset handle a name already in the workout (or plan) themselves
-  if (overlayMode === 'swap' || overlayMode === 'superset' || overlayMode === 'plan-superset') return false;
+  if (overlayMode === 'swap' || overlayMode === 'superset' || overlayMode === 'plan-superset' || overlayMode === 'plan-sub') return false;
   return overlayMode === 'plan'
     ? !!(planDraft && planDraft.exercises.some(e => sameName(e.name, name)))
     : !!workoutExercise(name);
@@ -6815,6 +7047,7 @@ function pickExercise(name) {
   if (overlayMode === 'swap') return swapExercise(name);
   if (overlayMode === 'superset') return supersetWith(name);
   if (overlayMode === 'plan-superset') return planSupersetWith(name);
+  if (overlayMode === 'plan-sub') return planSubWith(name);
   return overlayMode === 'plan' ? addExerciseToPlan(name) : addExerciseToSession(name);
 }
 
@@ -6948,6 +7181,7 @@ Object.assign(window, {
   addDrop, saveDrop, removeDrop, toggleDrops, editAddDrop, editRemoveDrop,
   planDropAdd, planDropRemove, planDropsOn, planDropField, planDropTime, planDropStep,
   startRestByHand, startOfferedRest, restExpand, restCollapse, restAdjust, restPreset, restSkip, restBackToSet, restSound, restAuto,
+  startPlanSub, planSubField, planSubTime, planSubRemove, swapBack,
   restShowAdjust, restShowRing, restPillTap, planRest, planRestInput, planRestBlur,
 });
 

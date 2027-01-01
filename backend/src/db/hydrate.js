@@ -25,6 +25,18 @@ function cardioExFields(ex) {
   return isCardio(ex.tracks) ? { unit: unitOf(ex.distance_unit) } : {};
 }
 
+// Plan substitutes (routes/plans.js start, the swap route): the plan's stand-ins
+// for this exercise, and the planned exercise it stands in for. Only present
+// when set, so other exercises' JSON is unchanged.
+function planExFields(ex) {
+  return {
+    ...(Array.isArray(ex.plan_substitutes) && ex.plan_substitutes.length
+      ? { planSubstitutes: ex.plan_substitutes }
+      : {}),
+    ...(ex.substituted_for ? { substitutedFor: ex.substituted_for } : {}),
+  };
+}
+
 // One set row -> its JSON (a drop gets the same fields; db/drops.js nests it).
 function setJson(tracks, s) {
   return {
@@ -78,6 +90,7 @@ async function hydrateSessions(rows) {
       ...cardioExFields(ex),
       ...(ex.superset_id ? { supersetId: ex.superset_id } : {}), // only when linked
       ...(ex.superset_id && ex.round_offset > 0 ? { roundOffset: ex.round_offset } : {}),
+      ...planExFields(ex),
       sets: nestSets(rowsByEx.get(ex.id) || [], (s) => setJson(ex.tracks, s)),
     });
   }
@@ -90,9 +103,11 @@ async function hydrateSessions(rows) {
       editedAt: r.edited_at || null,
       exercises: exBySession.get(r.id) || [],
     };
+    // The plan it was started from (a snapshot of its name); only when known.
+    if (r.plan_name) out.planName = r.plan_name;
     if (r.username !== undefined) out.username = r.username;
     return out;
   });
 }
 
-module.exports = { hydrateSessions, toWeight, cardioSetFields, cardioExFields, setJson };
+module.exports = { hydrateSessions, toWeight, cardioSetFields, cardioExFields, planExFields, setJson };

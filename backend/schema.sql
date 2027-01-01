@@ -380,3 +380,17 @@ END $$;
 -- between sets, in seconds (NULL = not set).
 ALTER TABLE plan_exercises ADD COLUMN IF NOT EXISTS rest_seconds INTEGER
   CHECK (rest_seconds BETWEEN 5 AND 600);
+
+-- Plan substitutes (migrations/2027-01-01-plan-substitutes.sql): a plan row's
+-- stand-ins [{ name, reps?, duration?, weight? }] (1..3); their snapshot on a
+-- started workout's exercise (up to 4: after a swap it also holds the
+-- original); which planned exercise a workout exercise stands in for; the
+-- started plan's name.
+ALTER TABLE plan_exercises ADD COLUMN IF NOT EXISTS substitutes JSONB
+  CHECK (substitutes IS NULL OR (jsonb_typeof(substitutes) = 'array' AND jsonb_array_length(substitutes) BETWEEN 1 AND 3));
+ALTER TABLE session_exercises ADD COLUMN IF NOT EXISTS plan_substitutes JSONB
+  CHECK (plan_substitutes IS NULL OR (jsonb_typeof(plan_substitutes) = 'array' AND jsonb_array_length(plan_substitutes) BETWEEN 1 AND 4));
+ALTER TABLE session_exercises ADD COLUMN IF NOT EXISTS substituted_for TEXT
+  CHECK (substituted_for IS NULL OR char_length(substituted_for) BETWEEN 1 AND 60);
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS plan_name TEXT
+  CHECK (plan_name IS NULL OR char_length(plan_name) BETWEEN 1 AND 60);

@@ -178,7 +178,7 @@ test('layout: the card is as tall as its content, key right under the rows; noth
   }
   assert.ok(texts.includes('1 h 12 min, 13 sets, 9,640 lb lifted'));
   // PR set amber, best set mint
-  const amber = l.items.filter((i) => i.kind === 'text' && i.color === '#f0a030').map((i) => i.text);
+  const amber = l.items.filter((i) => i.kind === 'text' && i.color === 'warn').map((i) => i.text);
   assert.deepStrictEqual(amber, ['205']);
 });
 
@@ -235,7 +235,7 @@ test('key lists only markers on the card; a single-set exercise is never mint', 
   const one = sess('one', '2026-11-21T18:02:00', [['Squat', sets([225, 5])]]);
   const l1 = layoutCard(buildShareModel(one, [one], 'u', NOW), measure);
   assert.ok(!l1.items.some((i) => i.text === 'best set' || i.text === 'personal record'));
-  assert.ok(!l1.items.some((i) => i.color === '#4af0b0' && i.text !== 'LIFTLOG'));
+  assert.ok(!l1.items.some((i) => i.color === 'accent' && i.text !== 'LIFTLOG'));
   assert.strictEqual(l1.height, Math.ceil(lastDivider(l1) + 54)); // no key: ends after the rows
   // a single-set PR: amber, key shows only "personal record"
   const prior = sess('p', '2026-11-14T18:02:00', [['Squat', sets([200, 5])]]);

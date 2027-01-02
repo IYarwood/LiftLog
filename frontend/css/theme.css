@@ -1,0 +1,77 @@
+/* LiftLog theme: every colour the app uses, in one place.
+ *
+ * Nothing outside this file may write a colour literal (hex, rgb()/rgba()/
+ * hsl() with numbers, or a named colour): use var(--token) in CSS, and
+ * cssVar('--token') (js/theme.js) from JS. backend/test/theme-colors.test.js
+ * fails the normal test run if a literal turns up anywhere else in frontend/.
+ *
+ * Alpha variants: the *-rgb tokens are the same colour as bare triplets, so
+ * CSS can say rgba(var(--accent-rgb), 0.25) (works in every Safari; no
+ * color-mix needed). Each *-rgb MUST match its hex token; the test checks.
+ *
+ * Adding a light palette later: add a block below like
+ *   :root[data-theme="light"] { --bg: ...; --text: ...; ... }
+ * overriding the tokens (the -rgb ones too), set data-theme on <html>, and
+ * update <meta name="theme-color"> from JS (it can't read CSS variables; the
+ * test keeps its HTML value equal to the dark --bg), and consider adding
+ * color-scheme there. LiftLog is dark-only for now; no color-scheme is set
+ * (setting it would restyle native controls and scrollbars).
+ */
+:root {
+  /* ── Surfaces (darkest to lightest) ── */
+  --bg: #080b0f;            /* page, share-card background, text on accent buttons */
+  --surface: #0f1318;       /* sheets, tab bar, pressed rows */
+  --card: #141920;          /* cards, login card */
+  --card-press: #171e26;    /* a clickable card while pressed */
+  --border: #1e2530;
+  --border-h: #2e3a48;      /* stronger border (hover / pressed / focus on login) */
+  --scrim: rgba(0, 0, 0, 0.7);          /* behind sheets and the rest timer */
+  --scrim-strong: rgba(0, 0, 0, 0.92);  /* behind the share preview */
+
+  /* ── Text (brightest to faintest) ── */
+  --text-strong: #e8edf2;   /* login page text */
+  --text: #c8d8e8;          /* body text */
+  --text-2: #8299ac;        /* secondary text that must pass ~5:1 (share hint, "later" rounds, share card) */
+  --text-m: #7d93a3;        /* secondary labels that must pass 4.5:1 (group tags, chips) */
+  --text-label: #6b7888;    /* login field labels */
+  --text-d: #5a7080;        /* dim text */
+  --muted: #3a4a58;         /* column heads, disabled */
+  --text-f: #2e3e4e;        /* faintest: placeholders, delete x */
+
+  /* ── Accent (green = saved / done / you) ── */
+  --accent: #4af0b0;
+  --accent-rgb: 74, 240, 176;
+  --accent-t: #2dd896;      /* accent as text on dark surfaces */
+  --accent-dim: #1a3d30;    /* accent-tinted surface */
+  --accent-bg: #0f1f19;     /* your own leaderboard row */
+  --on-accent: #04110b;     /* text on a solid accent button (login) */
+
+  /* ── Warn (amber = target / PR / overtime) ── */
+  --warn: #f0a030;
+  --warn-rgb: 240, 160, 48;
+  --warn-dim: #1a150d;                     /* overtime surface (rest timer) */
+  --warn-line: rgba(var(--warn-rgb), 0.45); /* overtime border / flash, "soon" tag */
+
+  /* ── Danger ── */
+  --danger: #ff4455;
+  --danger-rgb: 255, 68, 85;
+  --error-text: #ff6b6b;    /* login error message */
+
+  /* ── Supersets: a cool hue no other state uses (accent = saved/done, warn = target/PR) ── */
+  --link: #9db4ff;
+  --link-rgb: 157, 180, 255;
+  --link-dim: #1a2238;
+  --link-line: rgba(var(--link-rgb), 0.42);
+
+  /* ── Cardio pills: a cool slate next to the green lifting pills ── */
+  --cardio: #a3b6c9;
+  --cardio-dim: #17222e;
+
+  /* ── Share card (canvas; js/shareCard.js reads these plus --bg, --border,
+        --accent, --warn, --text, --text-2, --link) ── */
+  --share-ink: #e8f0f7;                       /* date + exercise names */
+  --share-dim: #5f7388;                       /* superset round numbers */
+  --share-rule: #1a2130;                      /* superset rail / dashed divider / drop rule */
+  --share-glow: rgba(var(--accent-rgb), 0.07); /* top-of-card gradient, start */
+  --share-glow-end: rgba(var(--accent-rgb), 0);
+}

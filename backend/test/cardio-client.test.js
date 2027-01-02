@@ -410,7 +410,7 @@ test('share card: cardio rows get time / distance / pace / incline; cardio total
     texts.some((t) => /57:00 cardio, 4\.2 mi/.test(t)),
     'subtitle',
   );
-  const amber = lay.items.filter((i) => i.kind === 'text' && i.color === '#f0a030').map((i) => i.text);
+  const amber = lay.items.filter((i) => i.kind === 'text' && i.color === 'warn').map((i) => i.text);
   assert.ok(amber.includes('2:00 · 500'), 'the record interval is amber in the intervals line');
   assert.ok(!amber.includes('2:27'), 'the average pace is not the record');
   // a one-interval elliptical with no distance: just a time cell

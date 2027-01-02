@@ -1,12 +1,4 @@
-:root {
-  --bg: #080b0f;
-  --card: #141920;
-  --border: #1e2530;
-  --border-h: #2e3a48;
-  --accent: #4af0b0;
-  --text: #e8edf2;
-  --muted: #6b7888;
-}
+/* colours: css/theme.css (loaded first by login.html) */
 * { box-sizing: border-box; touch-action: manipulation; }  /* no double-tap zoom; pinch still works */
 body {
   margin: 0;
@@ -15,7 +7,7 @@ body {
   align-items: center;
   justify-content: center;
   background: var(--bg);
-  color: var(--text);
+  color: var(--text-strong);
   font-family: 'JetBrains Mono', ui-monospace, monospace;
   padding: 24px;
 }
@@ -41,7 +33,7 @@ body {
   display: block;
   font-size: 10px;
   letter-spacing: 1px;
-  color: var(--muted);
+  color: var(--text-label);
   margin-bottom: 6px;
   text-transform: uppercase;
 }
@@ -50,7 +42,7 @@ body {
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 8px;
-  color: var(--text);
+  color: var(--text-strong);
   padding: 12px;
   font-family: inherit;
   font-size: 16px;   /* < 16px makes iOS Safari zoom in on focus */
@@ -60,7 +52,7 @@ body {
   width: 100%;
   margin-top: 8px;
   background: var(--accent);
-  color: #04110b;
+  color: var(--on-accent);
   border: none;
   border-radius: 8px;
   padding: 13px;
@@ -72,7 +64,7 @@ body {
   cursor: pointer;
 }
 .login-error {
-  color: #ff6b6b;
+  color: var(--error-text);
   font-size: 12px;
   min-height: 16px;
   margin-top: 12px;

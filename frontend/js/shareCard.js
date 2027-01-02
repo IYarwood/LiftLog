@@ -4,7 +4,7 @@
 //   buildShareModel(session, history, username) -> what goes on the card
 //   shareCaption(model)                         -> the one-line share text
 //   layoutCard(model, measure)                  -> a draw list + canvas height
-//   drawCard(ctx, layout)                       -> paints the draw list
+//   drawCard(ctx, layout, palette)              -> paints the draw list (palette: role -> colour)
 //   renderShareImage(model)                     -> { blob } PNG (browser only)
 //
 // The card is 1080 wide and exactly as tall as its content (a typical
@@ -27,6 +27,7 @@ import {
   toMiles,
   hasWeight,
 } from './timed.js?v=dev';
+import { readColors } from './theme.js?v=dev';
 
 // ─── Pure logic ──────────────────────────────────────────────────────────────
 const sameName = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
@@ -322,18 +323,27 @@ export function shareFileName(session) {
 // ─── Layout ──────────────────────────────────────────────────────────────────
 export const W = 1080,
   SETS_PER_LINE = 5;
-export const COLORS = {
-  bg: '#080b0f',
-  border: '#1e2530',
-  accent: '#4af0b0',
-  warn: '#f0a030',
-  text: '#c8d8e8',
-  text2: '#8299ac',
-  ink: '#e8f0f7',
-  link: '#9db4ff',
-  dim: '#5f7388',
-  dash: '#1a2130', // superset rail / round numbers / divider
+// Colours are theme tokens (css/theme.css). The layout stores the role name
+// (COLORS.warn === 'warn'); drawCard resolves roles to colours through a
+// palette read from the page's CSS variables (COLOR_VARS) at render time.
+export const COLOR_VARS = {
+  bg: '--bg',
+  border: '--border',
+  accent: '--accent',
+  warn: '--warn',
+  text: '--text',
+  text2: '--text-2',
+  ink: '--share-ink',
+  link: '--link',
+  dim: '--share-dim',
+  dash: '--share-rule', // superset rail / round numbers / divider
+  glow: '--share-glow',
+  glowEnd: '--share-glow-end',
 };
+const COLOR_FALLBACK = { ink: 'text', text2: 'text', dim: 'text2', dash: 'border', link: 'accent', warn: 'accent' };
+// Roles the card can't be drawn without (renderShareImage throws, like a missing font).
+export const REQUIRED_COLORS = ['bg', 'text', 'accent', 'border'];
+export const COLORS = Object.fromEntries(Object.keys(COLOR_VARS).map((k) => [k, k]));
 const DISP = "'Barlow Condensed'",
   MONO = "'JetBrains Mono'";
 export const FONTS = {
@@ -807,23 +817,28 @@ function badge(items, text, x, y, measure) {
 }
 
 // ─── Drawing ─────────────────────────────────────────────────────────────────
-export function drawCard(ctx, layout) {
+export function drawCard(ctx, layout, palette) {
   const { width, height } = layout;
-  ctx.fillStyle = COLORS.bg;
+  // A role with no value (theme token missing) falls back to a related one;
+  // the glow is decoration and is skipped (addColorStop('') throws in WebKit).
+  const col = (role) => palette[role] || palette[COLOR_FALLBACK[role]] || palette.text || '';
+  ctx.fillStyle = col('bg');
   ctx.fillRect(0, 0, width, height);
-  const g = ctx.createLinearGradient(0, 0, 0, 420);
-  g.addColorStop(0, 'rgba(74,240,176,0.07)');
-  g.addColorStop(1, 'rgba(74,240,176,0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, width, 420);
+  if (palette.glow && palette.glowEnd) {
+    const g = ctx.createLinearGradient(0, 0, 0, 420);
+    g.addColorStop(0, palette.glow);
+    g.addColorStop(1, palette.glowEnd);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, width, 420);
+  }
   ctx.textBaseline = 'alphabetic';
   for (const it of layout.items) {
     if (it.kind === 'rect') {
-      ctx.fillStyle = it.color;
+      ctx.fillStyle = col(it.color);
       roundRect(ctx, it.x, it.y, it.w, it.h, it.r);
       ctx.fill();
     } else if (it.kind === 'line') {
-      ctx.fillStyle = it.color;
+      ctx.fillStyle = col(it.color);
       if (it.dash) {
         // dashed divider between exercises of one superset
         for (let x = it.x1; x < it.x2; x += 21) ctx.fillRect(x, Math.round(it.y) - 1.5, Math.min(12, it.x2 - x), 3);
@@ -832,7 +847,7 @@ export function drawCard(ctx, layout) {
       }
     } else {
       ctx.font = it.font;
-      ctx.fillStyle = it.color;
+      ctx.fillStyle = col(it.color);
       if (it.spacing) {
         // Letter-spaced text drawn glyph by glyph (ctx.letterSpacing isn't in
         // every Safari we care about).
@@ -868,6 +883,8 @@ export async function renderShareImage(model) {
     await document.fonts.ready;
     if (!FONT_LOADS.every((f) => document.fonts.check(f, 'LIFTLOG@×0'))) throw new Error('share fonts not loaded');
   }
+  const palette = readColors(COLOR_VARS);
+  if (!REQUIRED_COLORS.every((r) => palette[r])) throw new Error('share colours not loaded (css/theme.css)');
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
   const measure = (t, font, spacing = 0) => {
@@ -877,7 +894,7 @@ export async function renderShareImage(model) {
   const layout = layoutCard(model, measure);
   canvas.width = layout.width;
   canvas.height = layout.height;
-  drawCard(ctx, layout);
+  drawCard(ctx, layout, palette);
   const blob = await new Promise((res, rej) =>
     canvas.toBlob((b) => (b ? res(b) : rej(new Error('toBlob failed'))), 'image/png'),
   );

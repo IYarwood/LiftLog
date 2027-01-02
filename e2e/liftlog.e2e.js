@@ -221,6 +221,10 @@ for (const project of PROJECTS) {
       await page.click('#ex-list .ex-pick-btn[data-name="Zze2e Press"]');
       await page.waitForSelector('#overlay', { state: 'hidden' });
       await page.waitForSelector('#pe-list :text("Zze2e Press")');
+      // The new card is scrolled into view 120 ms later (flashPlanCard), and a
+      // smooth scroll may not have begun when shot() starts watching: wait for
+      // the flash class, which is set in the same tick as the scroll starts.
+      await page.waitForSelector('#pe-list .ex-flash');
       await shot('09-plan-edit');
       await page.click('#pe-save');
       await page.waitForSelector(
@@ -230,8 +234,10 @@ for (const project of PROJECTS) {
       await page.click(':is(#plans-list, #home-plans) button:text-matches("start", "i")');
       await view('workout');
       await page.waitForSelector('#exercises-list :text("Zze2e Press")');
-      // A started plan's start time is the SERVER's clock (not frozen): masked.
-      await shot('11-plan-workout', { mask: [page.locator('#workout-title'), page.locator('#workout-time')] });
+      // A started plan's title (date) and time come from the SERVER's clock
+      // (not frozen): mask their whole row, a full-width box, so the mask's
+      // size doesn't change with the length of today's date.
+      await shot('11-plan-workout', { mask: [page.locator('#workout-title').locator('xpath=..')] });
       await page.click('#discard-btn');
       await view('home');
       await shot('12-home-after-discard');

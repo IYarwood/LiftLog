@@ -8,30 +8,11 @@
 <meta name="apple-mobile-web-app-title" content="LiftLog">
 <meta name="theme-color" content="#080b0f">
 <title>LiftLog</title>
+<link rel="stylesheet" href="css/theme.css?v=dev">
 <link rel="stylesheet" href="css/fonts.css?v=dev">
 <style>
+  /* colours: css/theme.css */
   :root {
-    --bg: #080b0f;
-    --surface: #0f1318;
-    --card: #141920;
-    --border: #1e2530;
-    --border-h: #2e3a48;
-    --accent: #4af0b0;
-    --accent-dim: #1a3d30;
-    --accent-t: #2dd896;
-    --muted: #3a4a58;
-    --text: #c8d8e8;
-    --text-d: #5a7080;
-    --text-f: #2e3e4e;
-    --text-m: #7d93a3;   /* secondary labels that must pass 4.5:1 (group tags, chips) */
-    --danger: #ff4455;
-    --warn: #f0a030;
-    --warn-dim: #1a150d;                 /* overtime surface (rest timer) */
-    --warn-line: rgba(240,160,48,0.45);  /* overtime border / flash */
-    /* Supersets: a cool hue no other state uses (accent = saved/done, warn = target/PR). */
-    --link: #9db4ff;
-    --link-dim: #1a2238;
-    --link-line: rgba(157,180,255,0.42);
     --mono: 'JetBrains Mono', monospace;
     --disp: 'Barlow Condensed', sans-serif;
     --safe-top: env(safe-area-inset-top, 0px);
@@ -96,7 +77,7 @@
     border-radius: 12px; padding: 16px; margin-bottom: 10px;
     transition: border-color 0.15s;
   }
-  .card:active { border-color: var(--border-h); background: #171e26; }
+  .card:active { border-color: var(--border-h); background: var(--card-press); }
   .card.clickable { cursor: pointer; }
 
   .btn-primary {
@@ -165,7 +146,7 @@
   body.finishing #discard-btn { pointer-events: none; opacity: 0.55; }
   #finish-btn:disabled { opacity: 0.7; }
   .set-save-btn {
-    background: var(--accent-dim); border: 1px solid rgba(74,240,176,0.2);
+    background: var(--accent-dim); border: 1px solid rgba(var(--accent-rgb),0.2);
     border-radius: 5px; color: var(--accent-t); font-size: 10px; padding: 8px 4px; width: 100%; min-height: 44px;
   }
   .set-save-btn:active { opacity: 0.7; }
@@ -183,7 +164,7 @@
   .detail-cell.dim { color: var(--text-d); font-size: 10px; }
 
   #overlay, #assign-overlay {
-    display: none; position: fixed; top: 0; left: 0; right: 0; height: 100%; background: rgba(0,0,0,0.7);
+    display: none; position: fixed; top: 0; left: 0; right: 0; height: 100%; background: var(--scrim);
     z-index: 200; flex-direction: column; justify-content: flex-end;
   }
   #overlay.open, #assign-overlay.open { display: flex; }
@@ -206,7 +187,7 @@
   }
   .ex-pick-btn:active { background: var(--card); }
   .ex-create-btn {
-    width: 100%; background: var(--accent-dim); border: 1px solid rgba(74,240,176,0.25);
+    width: 100%; background: var(--accent-dim); border: 1px solid rgba(var(--accent-rgb),0.25);
     border-radius: 8px; padding: 12px 14px; color: var(--accent-t); font-family: var(--mono);
     font-size: 13px; text-align: left; margin-bottom: 8px; letter-spacing: 0.3px;
   }
@@ -265,7 +246,7 @@
     color: var(--text-m); font-size: 11px; letter-spacing: 0.5px; white-space: nowrap;
   }
   .chip i { font-style: normal; color: var(--text-d); font-size: 10px; }
-  .chip.on > span { background: var(--accent-dim); border-color: rgba(74,240,176,0.45); color: var(--accent-t); }
+  .chip.on > span { background: var(--accent-dim); border-color: rgba(var(--accent-rgb),0.45); color: var(--accent-t); }
   .chip.on i { color: var(--accent-t); opacity: 0.7; }
   .chip.empty0 > span { border-style: dashed; }
   .chip.on.empty0 > span { border-style: solid; }
@@ -283,7 +264,7 @@
   .empty-chip .t { font-family: var(--disp); font-size: 18px; letter-spacing: 1px; color: var(--text); margin-bottom: 4px; }
   .empty-chip .d { font-size: 11px; color: var(--text-m); line-height: 1.55; }
   /* new exercise from "all": pick its group (one tap creates it) */
-  .newgrp { background: var(--card); border: 1px solid rgba(74,240,176,0.25); border-radius: 10px; padding: 12px 12px 4px; margin-bottom: 8px; }
+  .newgrp { background: var(--card); border: 1px solid rgba(var(--accent-rgb),0.25); border-radius: 10px; padding: 12px 12px 4px; margin-bottom: 8px; }
   .newgrp .q { font-size: 12px; color: var(--text); margin-bottom: 2px; overflow-wrap: anywhere; }
   .newgrp .q b { color: var(--accent-t); font-weight: 400; }
   .newgrp .d { font-size: 11px; color: var(--text-m); margin-bottom: 2px; }
@@ -366,7 +347,7 @@
     flex-shrink: 0; background: none; border: 1px solid var(--border); border-radius: 6px;
     color: var(--text-d); font-size: 11px; letter-spacing: 0.5px; padding: 0 12px; height: 44px; min-width: 44px;
   }
-  .mini-btn.accent { background: var(--accent-dim); border-color: rgba(74,240,176,0.25); color: var(--accent-t); }
+  .mini-btn.accent { background: var(--accent-dim); border-color: rgba(var(--accent-rgb),0.25); color: var(--accent-t); }
   .mini-btn.danger:active { color: var(--danger); border-color: var(--danger); }
   .mini-btn:active { opacity: 0.75; }
   .mini-btn:disabled { opacity: 0.5; }
@@ -378,17 +359,17 @@
   /* Editing a finished workout */
   .edited-tag {
     display: inline-block; font-size: 9px; letter-spacing: 1px; text-transform: uppercase; color: var(--warn);
-    border: 1px solid rgba(240,160,48,0.35); border-radius: 4px; padding: 0 5px; margin-left: 6px;
+    border: 1px solid rgba(var(--warn-rgb),0.35); border-radius: 4px; padding: 0 5px; margin-left: 6px;
     line-height: 15px; vertical-align: middle; white-space: nowrap;
   }
   .edit-closed { font-size: 10px; color: var(--text-d); letter-spacing: 0.5px; padding: 14px 0 0; white-space: nowrap; }
   .edit-set-row { display: grid; grid-template-columns: 20px 1fr 1fr 44px; gap: 4px; margin-bottom: 6px; align-items: center; }
   .btn-danger {
-    width: 100%; background: none; border: 1px solid rgba(255,68,85,0.4); border-radius: 10px;
+    width: 100%; background: none; border: 1px solid rgba(var(--danger-rgb),0.4); border-radius: 10px;
     padding: 14px; min-height: 48px; font-family: var(--disp); font-size: 18px; letter-spacing: 2px;
     color: var(--danger); margin: 18px 0 10px;
   }
-  .btn-danger:active { background: rgba(255,68,85,0.1); }
+  .btn-danger:active { background: rgba(var(--danger-rgb),0.1); }
 
   /* Five tabs at 320px are 64px wide: keep the friends badge inside its tab. */
   @media (max-width: 360px) {
@@ -422,7 +403,7 @@
     color: var(--text); font-size: 14px; text-align: left;
   }
   .lb-row:active { border-color: var(--border-h); }
-  .lb-row.you { border-color: rgba(74,240,176,0.4); background: #0f1f19; }
+  .lb-row.you { border-color: rgba(var(--accent-rgb),0.4); background: var(--accent-bg); }
   .lb-row.open { border-radius: 10px 10px 0 0; margin-bottom: 0; }
   .lb-rank { flex-shrink: 0; width: 26px; text-align: center; font-family: var(--disp); font-size: 20px; color: var(--text-d); }
   .lb-rank.first { color: var(--accent-t); }
@@ -451,7 +432,7 @@
 
   /* Share workout as image */
   .actions-row { display: flex; gap: 6px; align-items: flex-start; }
-  #finished-card { border-color: rgba(74,240,176,0.3); margin-bottom: 16px; }
+  #finished-card { border-color: rgba(var(--accent-rgb),0.3); margin-bottom: 16px; }
   /* "Keep this plan?" under WORKOUT SAVED: a light question, keep is the default. */
   .kept-plan { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
   .kept-plan-q { font-size: 13px; color: var(--text); }
@@ -460,7 +441,7 @@
   .kept-plan-btns .mini-btn { flex: 1; }
   #share-overlay {
     display: none; position: fixed; top: 0; left: 0; right: 0; height: 100%; z-index: 210;
-    background: rgba(0,0,0,0.92); flex-direction: column; align-items: center; justify-content: center;
+    background: var(--scrim-strong); flex-direction: column; align-items: center; justify-content: center;
     padding: calc(var(--safe-top) + 16px) 16px calc(var(--safe-bot) + 16px);
   }
   #share-overlay.open { display: flex; }
@@ -468,7 +449,7 @@
     display: block; max-width: 100%; max-height: calc(100% - 120px); width: auto; height: auto;
     border: 1px solid var(--border); border-radius: 8px; -webkit-touch-callout: default;
   }
-  .share-hint { color: #8299ac; font-size: 11px; margin: 14px 0 12px; text-align: center; line-height: 1.5; }
+  .share-hint { color: var(--text-2); font-size: 11px; margin: 14px 0 12px; text-align: center; line-height: 1.5; }
   .share-actions { display: flex; gap: 8px; justify-content: center; }
   .share-actions .mini-btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; line-height: 1; }
   .share-actions .mini-btn:not(.accent) { background: var(--surface); }
@@ -486,8 +467,8 @@
     color: var(--text-d); border: 1px dashed var(--border-h); border-radius: 4px; padding: 0 5px;
     line-height: 15px; vertical-align: middle; white-space: nowrap; margin-right: 6px;
   }
-  .plan-tag.soon { color: var(--warn); border-color: rgba(240,160,48,0.45); }
-  .plan-tag.done { color: var(--accent-t); border-color: rgba(74,240,176,0.35); }
+  .plan-tag.soon { color: var(--warn); border-color: var(--warn-line); }
+  .plan-tag.done { color: var(--accent-t); border-color: rgba(var(--accent-rgb),0.35); }
   /* Your own done plan: a record, so dimmed like a past one, but the DONE tag
      stays full strength (0.55 on the whole card put it at 3.8:1). */
   .plan-card.done .plan-title, .plan-card.done .plan-lines { opacity: 0.6; }
@@ -679,7 +660,7 @@
   .round-done .c { min-width: 0; overflow-wrap: anywhere; line-height: 1.35; }   /* wraps (3 exercises at 320px), never "…" */
   .round-later {
     display: flex; align-items: center; width: 100%; min-height: 44px; padding: 0; background: none; border: 0;
-    border-bottom: 1px solid var(--border); font-family: var(--mono); font-size: 12px; color: #8299ac; text-align: left;   /* ~5:1 on the card */
+    border-bottom: 1px solid var(--border); font-family: var(--mono); font-size: 12px; color: var(--text-2); text-align: left;   /* ~5:1 on the card */
   }
   .round-later:active { background: var(--surface); }
   .btn-ghost.ss-add { color: var(--text-d); border-color: var(--border-h); }
@@ -730,7 +711,7 @@
   .set-input.tflash { animation: tflash 1.2s ease; }
   /* the optional timer: one "start timer" button per card, under the next set */
   .btn-ghost.timer {
-    color: var(--accent-t); border: 1px solid rgba(74,240,176,0.3); min-height: 44px;
+    color: var(--accent-t); border: 1px solid rgba(var(--accent-rgb),0.3); min-height: 44px;
     display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0 0 6px;
   }
   .tri { width: 0; height: 0; border-left: 8px solid currentColor; border-top: 5px solid transparent; border-bottom: 5px solid transparent; }
@@ -739,7 +720,7 @@
      a large STOP (easy to hit with a shaking hand); amber once past target */
   .run {
     display: grid; grid-template-columns: 20px minmax(0, 1fr) 92px; gap: 4px 8px; align-items: center;
-    background: var(--accent-dim); border: 1px solid rgba(74,240,176,0.35); border-radius: 10px;
+    background: var(--accent-dim); border: 1px solid rgba(var(--accent-rgb),0.35); border-radius: 10px;
     padding: 10px 10px 12px 2px; margin: 2px 0 8px;
   }
   .run .set-num { color: var(--accent-t); }
@@ -752,7 +733,7 @@
     font-family: var(--disp); font-size: 20px; letter-spacing: 2px; display: flex; align-items: center; justify-content: center; gap: 8px;
   }
   .run .stop:active { opacity: 0.8; }
-  .run .bar { grid-column: 2 / 4; height: 3px; background: rgba(74,240,176,0.15); border-radius: 2px; overflow: hidden; }
+  .run .bar { grid-column: 2 / 4; height: 3px; background: rgba(var(--accent-rgb),0.15); border-radius: 2px; overflow: hidden; }
   .run .bar i { display: block; height: 100%; background: var(--accent); transition: width 0.25s linear; }
   .run.over .big { color: var(--warn); }
   .run.over .bar i { background: var(--warn); }
@@ -798,7 +779,7 @@
   .cv-tot:empty { display: none; }
   .cvx { display: block; font-size: 10px; }
   /* cardio pills: a cool slate next to the green lifting pills, with the headline number */
-  .pill.cv { background: #17222e; color: #a3b6c9; }
+  .pill.cv { background: var(--cardio-dim); color: var(--cardio); }
   .pill.cv b { font-weight: 400; color: var(--text); }
   .wk-strip { display: flex; flex-wrap: wrap; gap: 8px 22px; padding: 12px 16px; margin-bottom: 12px; }
   .wk-strip .stat-tag { align-items: flex-start; }
@@ -876,7 +857,7 @@
   .nav-pill.over .np-bar b { background: var(--warn); }
 
   /* expanded: the big ring */
-  #rest-dim { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.7); z-index: 210; }
+  #rest-dim { display: none; position: fixed; inset: 0; background: var(--scrim); z-index: 210; }
   #rest-sheet {
     display: none; position: fixed; left: 0; right: 0; bottom: 0; z-index: 211; background: var(--surface);
     border-top: 1px solid var(--border); border-radius: 16px 16px 0 0;
@@ -927,7 +908,7 @@
     font-family: var(--mono); font-size: 11px; letter-spacing: .5px; color: var(--text-m); white-space: nowrap; }
   .sw { width: 34px; height: 20px; border-radius: 10px; border: 1px solid var(--border-h); background: var(--surface); position: relative; flex-shrink: 0; }
   .sw::after { content: ''; position: absolute; top: 3px; left: 3px; width: 12px; height: 12px; border-radius: 50%; background: var(--text-d); }
-  .auto-sw[aria-checked="true"] .sw { background: var(--accent-dim); border-color: rgba(74,240,176,.45); }
+  .auto-sw[aria-checked="true"] .sw { background: var(--accent-dim); border-color: rgba(var(--accent-rgb),.45); }
   .auto-sw[aria-checked="true"] .sw::after { left: 17px; background: var(--accent); }
   /* narrow phones: no clock icons, so "12 sets saved" and "start rest 2:30 · add drop"
      stay on one line (at 375px; 320px may wrap) */
@@ -983,7 +964,7 @@
 
   <!-- HOME -->
   <div class="view active" id="view-home">
-    <div id="in-progress-banner" class="card clickable" onclick="showView('workout')" style="border-color: rgba(74,240,176,0.3); margin-bottom:16px;">
+    <div id="in-progress-banner" class="card clickable" onclick="showView('workout')" style="border-color: rgba(var(--accent-rgb),0.3); margin-bottom:16px;">
       <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
         <div class="flex-fill">
           <span class="pill">IN PROGRESS</span>

@@ -340,6 +340,9 @@ export const COLOR_VARS = {
   glow: '--share-glow',
   glowEnd: '--share-glow-end',
 };
+const COLOR_FALLBACK = { ink: 'text', text2: 'text', dim: 'text2', dash: 'border', link: 'accent', warn: 'accent' };
+// Roles the card can't be drawn without (renderShareImage throws, like a missing font).
+export const REQUIRED_COLORS = ['bg', 'text', 'accent', 'border'];
 export const COLORS = Object.fromEntries(Object.keys(COLOR_VARS).map((k) => [k, k]));
 const DISP = "'Barlow Condensed'",
   MONO = "'JetBrains Mono'";
@@ -816,14 +819,18 @@ function badge(items, text, x, y, measure) {
 // ─── Drawing ─────────────────────────────────────────────────────────────────
 export function drawCard(ctx, layout, palette) {
   const { width, height } = layout;
-  const col = (role) => palette[role];
+  // A role with no value (theme token missing) falls back to a related one;
+  // the glow is decoration and is skipped (addColorStop('') throws in WebKit).
+  const col = (role) => palette[role] || palette[COLOR_FALLBACK[role]] || palette.text || '';
   ctx.fillStyle = col('bg');
   ctx.fillRect(0, 0, width, height);
-  const g = ctx.createLinearGradient(0, 0, 0, 420);
-  g.addColorStop(0, col('glow'));
-  g.addColorStop(1, col('glowEnd'));
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, width, 420);
+  if (palette.glow && palette.glowEnd) {
+    const g = ctx.createLinearGradient(0, 0, 0, 420);
+    g.addColorStop(0, palette.glow);
+    g.addColorStop(1, palette.glowEnd);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, width, 420);
+  }
   ctx.textBaseline = 'alphabetic';
   for (const it of layout.items) {
     if (it.kind === 'rect') {
@@ -876,6 +883,8 @@ export async function renderShareImage(model) {
     await document.fonts.ready;
     if (!FONT_LOADS.every((f) => document.fonts.check(f, 'LIFTLOG@×0'))) throw new Error('share fonts not loaded');
   }
+  const palette = readColors(COLOR_VARS);
+  if (!REQUIRED_COLORS.every((r) => palette[r])) throw new Error('share colours not loaded (css/theme.css)');
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
   const measure = (t, font, spacing = 0) => {
@@ -885,7 +894,7 @@ export async function renderShareImage(model) {
   const layout = layoutCard(model, measure);
   canvas.width = layout.width;
   canvas.height = layout.height;
-  drawCard(ctx, layout, readColors(COLOR_VARS));
+  drawCard(ctx, layout, palette);
   const blob = await new Promise((res, rej) =>
     canvas.toBlob((b) => (b ? res(b) : rej(new Error('toBlob failed'))), 'image/png'),
   );
